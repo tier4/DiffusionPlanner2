@@ -87,7 +87,7 @@ def apply_pose_augmentation(
 
 
 def augmented_future(input_data: FrameLike) -> NDArray[Any] | None:
-    """The ego future of a frame whose ego pose or steering was augmented, or None
+    """The ego future of a frame whose ego pose was augmented, or None
     when the frame was not augmented or has no future: what a refinement works on."""
     applied = input_data.get(EGO_STATE_AUGMENTATION_APPLIED_KEY)
     if applied is None or not bool(np.asarray(applied).item()):

@@ -29,8 +29,10 @@ class PlannerEgoStateAugmentation:
     """Move the ego pose, recenter the scene, then perturb the ego velocity and
     steering histories.
 
-    The future is not refined here; a refinement transform runs afterwards and
-    reconnects the future from the augmented ego state.
+    The future is not refined here. Only a pose offset marks the frame for the
+    refinement transform that runs afterwards, which reconnects the future from
+    the moved pose with the recorded speed and steering. The speed and steering
+    noise only perturbs the input history: the future stays the recorded one.
     """
 
     def __init__(
@@ -76,7 +78,9 @@ class PlannerEgoStateAugmentation:
         return output
 
     def _augment_speed(self, input_data: FrameLike) -> Frame:
-        """Randomly scale and offset only the ego velocity history."""
+        """Randomly scale and offset only the ego velocity history; the future keeps
+        the recorded speeds. A stopped ego that stays stopped (current speed 0 before
+        and after) is left as it is."""
         output = dict(input_data)
         if np.random.random() >= self.speed_probability:
             return output
@@ -86,20 +90,23 @@ class PlannerEgoStateAugmentation:
         past[..., EGO_VELOCITY_INDEX] = np.maximum(
             scale * past[..., EGO_VELOCITY_INDEX] + noise, 0.0
         )
+        if (
+            input_data["ego_agent_past"][-1, EGO_VELOCITY_INDEX] == 0.0
+            and past[-1, EGO_VELOCITY_INDEX] == 0.0
+        ):
+            return output
         output["ego_agent_past"] = past
         return output
 
     def _augment_steering(self, input_data: FrameLike) -> Frame:
-        """Offset the ego steering history and mark the frame for refinement, so the
-        future is rebuilt from the perturbed current steering angle even when the
-        pose was not moved."""
+        """Offset only the ego steering history; the future keeps the recorded
+        steering angles."""
         output = dict(input_data)
         if np.random.random() >= self.steering_probability:
             return output
         past = input_data["ego_agent_past"].copy()
         past[..., EGO_STEERING_INDEX] += self._sample(self.steering_offset_range)
         output["ego_agent_past"] = past
-        output[EGO_STATE_AUGMENTATION_APPLIED_KEY] = np.asarray(True)
         return output
 
     def _select_case(self, input_data: FrameLike) -> PoseAugmentationCase:
