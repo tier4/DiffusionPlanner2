@@ -76,7 +76,7 @@ class DiffusionPlanner(nn.Module):
         return self.turn_indicator_decoder(
             scene.detach(),
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             trajectory,
         )
 
@@ -115,7 +115,7 @@ class DiffusionPlanner(nn.Module):
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
             scene_keys,
         )
@@ -159,7 +159,7 @@ class DiffusionPlanner(nn.Module):
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             trajectory[:, 0],
         )
         return trajectory, turn_indicator_logits
