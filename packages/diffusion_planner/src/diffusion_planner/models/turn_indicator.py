@@ -19,6 +19,7 @@ class TurnIndicatorDecoder(nn.Module):
         hidden_dim: int = 256,
         num_heads: int = 8,
         dropout: float = 0.0,
+        depth: int = 1,
         trajectory_encoder_depth: int = 2,
         trajectory_mixer_hidden_dim: int = 128,
     ) -> None:
@@ -32,16 +33,9 @@ class TurnIndicatorDecoder(nn.Module):
         self.trajectory_scene_attention = nn.MultiheadAttention(
             hidden_dim, num_heads, dropout=dropout, batch_first=True
         )
-        self.cross_attention = nn.MultiheadAttention(
-            hidden_dim, num_heads, dropout=dropout, batch_first=True
-        )
         self.fusion_norm = nn.LayerNorm(hidden_dim)
-        self.norm = nn.LayerNorm(hidden_dim)
-        self.mlp = nn.Sequential(
-            nn.Linear(hidden_dim, hidden_dim * 4),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_dim * 4, hidden_dim),
+        self.blocks = nn.ModuleList(
+            TurnIndicatorBlock(hidden_dim, num_heads, dropout) for _ in range(depth)
         )
         self.output_norm = nn.LayerNorm(hidden_dim)
         self.classifier = nn.Linear(hidden_dim, 3)
@@ -87,8 +81,26 @@ class TurnIndicatorDecoder(nn.Module):
         trajectory_token = self.trajectory_encoder(trajectory.unsqueeze(1))
         trajectory_context = attend(self.trajectory_scene_attention, trajectory_token)
         trajectory_token = trajectory_token + trajectory_context
-        query = self.fusion_norm(current_token + trajectory_token)
-        attended = attend(self.cross_attention, query)
-        token = query + attended
-        token = token + self.mlp(self.norm(token))
+        token = self.fusion_norm(current_token + trajectory_token)
+        for block in self.blocks:
+            token = token + attend(block.cross_attention, block.attention_norm(token))
+            token = token + block.mlp(block.mlp_norm(token))
         return self.classifier(self.output_norm(token[:, 0]))
+
+
+class TurnIndicatorBlock(nn.Module):
+    """One pre-norm step of the turn-indicator query: attention to the scene, then an MLP."""
+
+    def __init__(self, hidden_dim: int, num_heads: int, dropout: float) -> None:
+        super().__init__()
+        self.attention_norm = nn.LayerNorm(hidden_dim)
+        self.cross_attention = nn.MultiheadAttention(
+            hidden_dim, num_heads, dropout=dropout, batch_first=True
+        )
+        self.mlp_norm = nn.LayerNorm(hidden_dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim * 4),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim * 4, hidden_dim),
+        )

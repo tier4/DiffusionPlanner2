@@ -60,6 +60,7 @@ class DiffusionPlanner(nn.Module):
             hidden_dim=hidden_dim,
             num_heads=num_heads,
             dropout=dropout,
+            depth=decoder_depth,
             trajectory_encoder_depth=trajectory_encoder_depth,
             trajectory_mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
