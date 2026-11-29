@@ -1,0 +1,124 @@
+# Diffusion Planner
+
+Diffusion Planner is an Autoware trajectory planner built with diffusion and flow
+matching models. This repository contains the training pipeline, dataset tools,
+ONNX export tools, and the ROS 2 inference node.
+
+## Components
+
+| Path | Role |
+| --- | --- |
+| `packages/diffusion_planner/` | Model, dataset, and visualization library |
+| `scripts/dataset/` | Rosbag-to-H5 dataset generation and checks |
+| `scripts/train/` | Hydra-based training |
+| `scripts/export/` | ONNX export and validation |
+| `configs/` | Dataset and training configuration |
+| `ros2_ws/src/ml_planner_data/` | Rosbag preprocessing and label generation |
+| `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/` | Autoware ROS 2 inference node |
+
+The dataset tools and ROS 2 node share their C++ preprocessing implementation so
+that training and inference use the same model inputs.
+
+## Setup
+
+Python packages use a shared [uv](https://docs.astral.sh/uv/) workspace. From the
+repository root, install them with:
+
+```bash
+uv sync
+```
+
+The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer and a Turing
+(sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
+
+Dataset generation also requires a built ROS 2 workspace. Import the repositories
+listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
+source it before running ROS-dependent commands:
+
+```bash
+source ros2_ws/install/setup.bash
+```
+
+## Dataset
+
+Generate one `frames.h5` shard per rosbag and one Parquet frame index per
+split (written to `indexes/<split>.parquet`). `splits` selects any of `train`,
+`valid`, `auto`, `sft_train`, `sft_valid` and defaults to `[train,valid]`:
+
+```bash
+source ros2_ws/install/setup.bash
+uv run python scripts/dataset/create_h5_dataset.py \
+  root=/data/rosbags \
+  output_root=/data/diffusion_planner_h5 \
+  vehicles_json=/path/to/vehicles.json
+```
+
+`sft_train` / `sft_valid` hold the bags labeled `dp:sft_training` /
+`dp:sft_validation`: a site-specific way of driving (e.g. always stopping at a
+crosswalk with nobody on it) that only the SFT for that site may learn, not the
+pretraining. Convert them in a separate run with an `index_root` of their own, e.g.
+`'splits=[sft_train,sft_valid]' index_root=<output_root>/indexes/excluded_from_pretraining`,
+so that their indexes stay apart from those the pretraining reads.
+
+The Parquet index includes the ego pose in the Odometry pose frame as
+`x`, `y`, `z`, `qx`, `qy`, `qz`, and `qw`. The `pose_frame_id` column records
+the source frame name; positions are in meters and quaternion components are
+unitless.
+
+Configuration is defined in `configs/dataset/create_h5_dataset.yaml`. Completed H5
+shards are reused when an interrupted index build is resumed.
+
+`vehicles_json` has no default and names a json of ego dimensions per project id:
+
+```json
+{"my_vehicle": {"ego_wheel_base": 2.79, "ego_front_overhang": 0.93,
+                "ego_length": 4.77, "ego_width": 1.83}}
+```
+
+measured the way a rosbag-to-npz converter states them, from the rear axle, so
+`base_link_to_front` is `ego_wheel_base + ego_front_overhang`.
+
+Inspect loading performance with:
+
+```bash
+uv run --package diffusion-planner python scripts/dataset/check_dataset.py \
+  /data/diffusion_planner_h5/indexes/train.parquet \
+  --jobs 32
+```
+
+The dataset format is documented in `docs/h5_dataset_schema.md`.
+
+### Validation data generation
+
+Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
+metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
+Validation selection, route windows and H5 publication are managed outside this repository.
+
+## Training
+
+Training is configured with Hydra under `configs/train/` and logs runs to Weights &
+Biases.
+
+```bash
+source ros2_ws/install/setup.bash
+uv run --package diffusion-planner python scripts/train/train.py \
+  experiment_name=my_experiment \
+  dataloader.dataset.parquet_path=/data/diffusion_planner_h5/indexes/train.parquet
+```
+
+Checkpoints are written to `checkpoints/` by default. Dataset tensors already contain
+the preprocessed map, agent, route, and vehicle-shape features; training does not read
+rosbags directly.
+
+## ONNX and Autoware
+
+Export a checkpoint for runtime inference with:
+
+```bash
+uv run --package diffusion-planner python scripts/export/export_onnx.py \
+  checkpoints/<checkpoint>
+```
+
+The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
+parameters, topics, model compatibility, and launch instructions, see
+`ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/README.md`.

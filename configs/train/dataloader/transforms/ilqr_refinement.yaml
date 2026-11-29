@@ -1,0 +1,17 @@
+_target_: diffusion_planner.data.transforms.PlannerILQRRefinement
+time_step_s: 0.1
+stop_speed_threshold: 0.1
+longitudinal_position_weight: 1.0
+lateral_position_weight: 1.0
+heading_weight: 0.5
+terminal_weight_scale: 3.0
+velocity_weight: 0.2
+steering_weight: 0.1
+acceleration_weight: 1.0
+steering_rate_weight: 10.0
+velocity_bounds: [0.0, 30.0]
+steering_limit_rad: 0.7
+acceleration_bounds: [-4.0, 3.0]
+steering_rate_limit_rps: 0.3
+max_iterations: 15
+convergence_tolerance: 0.0001

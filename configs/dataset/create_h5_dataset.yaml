@@ -1,0 +1,52 @@
+# @package _global_
+defaults:
+  - _self_
+
+# rosbags_from_label directory to scan. Any level down to one bag works.
+root: ???
+# Root under which the source bag directory hierarchy and frames.h5 files are written.
+output_root: ???
+# Splits to generate (any of train, valid, auto, sft_train, sft_valid).
+splits: [train, valid]
+# Directory that receives one <split>.parquet index per generated split.
+index_root: ${output_root}/indexes
+# Seconds between generated frames per split. Splits not listed use `default`.
+# sft_train / sft_valid follow train / valid: an SFT index puts their frames in one index with
+# train / valid ones.
+frame_interval:
+  default: 0.1
+  train: 0.5
+  valid: 0.1
+  sft_train: ${.train}
+  sft_valid: ${.valid}
+jobs: 200
+# Optional cap on the number of bags processed per split.
+limit: null
+
+# Existing complete H5 shards can be reused to reconstruct a new Parquet index.
+resume: true
+# Regenerate existing H5 shards and replace an existing index.
+overwrite: false
+compression: zstd
+
+# Ego dimensions per project id, as a json of {"<project_id>": {"ego_wheel_base": m,
+# "ego_front_overhang": m, "ego_length": m, "ego_width": m}}. Entries missing a key, and
+# keys beyond these four, are ignored.
+vehicles_json: ???
+
+traffic_light_timeout_s: 0.2
+neighbor_observation_timeout_s: 0.3
+# true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
+# Bounding Box, which covers the mirrors (ml_planner_data.BIG_BOUNDING_BOX). Give it only when all
+# the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
+# recorded.
+big_bounding_box: false
+
+topic_drop_thresholds:
+  kinematic_state: 0.1
+  tracked_objects: 0.2
+  turn_indicators: 0.2
+  steering_status: 0.2
+  traffic_signals: 1.0
+
+min_travel_distance: 200.0

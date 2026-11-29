@@ -1,0 +1,2 @@
+_target_: diffusion_planner.data.transforms.PlannerDataNormalizer
+# The scales are constants in diffusion_planner/data/constant.py.

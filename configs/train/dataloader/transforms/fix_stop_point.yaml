@@ -1,0 +1,3 @@
+_target_: diffusion_planner.data.transforms.PlannerFixStopPoint
+stop_speed_threshold: 0.1
+stopped_ego_search_start_index: 15
