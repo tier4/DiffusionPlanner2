@@ -94,8 +94,10 @@ unitless.
 The generator reads each rosbag into a T4Scene window at each selected
 odometry anchor, converts that window to model inputs and recorded labels, and
 writes raw `float32` tensors to H5. It does not create an intermediate Scene
-file. The [sampling profile](ml_planner_adapter/config/window.yaml) is shared
-with online inference, which requests zero future rows. Dataset curation and
+file. Past features only see observations available at the anchor odometry
+receipt, and future labels use the subsequent recording. The
+[sampling profile](ml_planner_adapter/config/window.yaml) is shared with online
+inference, which requests zero future rows. Dataset curation and
 shard settings are in `configs/dataset/create_h5_dataset.yaml`.
 
 The generic reader retains the configured observations from one bag per worker.
