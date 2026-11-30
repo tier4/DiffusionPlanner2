@@ -4,14 +4,13 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from diffusion_planner_adapter import SceneInputBuilder
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
 from t4scene.data.objects import Annotations, BoxAnnotations, ObjectCategory
 from t4scene.data.route import RouteData, RouteSegment
-
-from diffusion_planner_adapter import SceneInputBuilder
 
 SHAPES = {
     "ego_agent_past": (31, 7),
