@@ -152,15 +152,13 @@ def _load_map(path: Path):
 
 
 def _enlarge_boxes(message, width_offsets, front_extensions) -> None:
-    from autoware_perception_msgs.msg import (
-        ObjectClassification,
-        TrackedObjectKinematics,
-    )
-
+    types = import_module("autoware_perception_msgs.msg")
+    classification_type = types.ObjectClassification
+    kinematics_type = types.TrackedObjectKinematics
     labels = {
-        ObjectClassification.CAR: "car",
-        ObjectClassification.TRUCK: "truck",
-        ObjectClassification.BUS: "bus",
+        classification_type.CAR: "car",
+        classification_type.TRUCK: "truck",
+        classification_type.BUS: "bus",
     }
     for item in message.objects:
         if not item.classification:
@@ -172,13 +170,10 @@ def _enlarge_boxes(message, width_offsets, front_extensions) -> None:
         item.shape.dimensions.y += width_offsets[label]
         front = front_extensions[label]
         motion = item.kinematics
-        if (
-            not front
-            or motion.orientation_availability == TrackedObjectKinematics.UNAVAILABLE
-        ):
+        if not front or motion.orientation_availability == kinematics_type.UNAVAILABLE:
             continue
         reversed_heading = (
-            motion.orientation_availability == TrackedObjectKinematics.SIGN_UNKNOWN
+            motion.orientation_availability == kinematics_type.SIGN_UNKNOWN
             and motion.twist_with_covariance.twist.linear.x < -0.5
         )
         pose = motion.pose_with_covariance.pose

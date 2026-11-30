@@ -32,6 +32,8 @@ the ego frame at `frame_time_ns`.
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
 | `format_version` | `7` |
+| `producer` | T4Scene feature producer revision, for resuming generation |
+| `generation_config_sha256` | Digest of the sampling profile, vehicle dimensions and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
 | `project_id` | Vehicle/project identifier |

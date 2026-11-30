@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,8 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # Candidates generated and written per step. One frame holds about 1.5 MB of tensors, so a
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
+# Change when the producer changes frame selection or the values it writes.
+SHARD_PRODUCER = "t4scene-ml-planner-v1"
 
 
 hdf5plugin.register(filters="zstd")
@@ -181,17 +185,34 @@ def validate_chunk(
     return num_frames
 
 
+def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
+    """Identify settings that affect the shard, independent of where it is written."""
+    settings = asdict(config)
+    for key in ("output_root", "index_root", "overwrite", "resume"):
+        settings.pop(key)
+    payload = json.dumps(
+        {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
+    ).encode()
+    profile = import_module("ml_planner_adapter").window_profile().read_bytes()
+    digest = hashlib.sha256(profile)
+    digest.update(payload)
+    return digest.hexdigest()
+
+
 def _open_h5(
     path: Path,
     entry: BagEntry,
     generator: Any,
     frames: Mapping[str, Any],
     config: WorkerConfig,
+    generation_id: str,
 ) -> tuple[h5py.File, h5py.Dataset, PackedLayout]:
     """Create the H5 file and its packed frame dataset sized for every candidate frame."""
     file = h5py.File(path, "w")
     file.attrs["format"] = DATASET_FORMAT_NAME
     file.attrs["format_version"] = DATASET_FORMAT_VERSION
+    file.attrs["producer"] = SHARD_PRODUCER
+    file.attrs["generation_config_sha256"] = generation_id
     file.attrs["source_bag_path"] = entry.relative_bag_path
     file.attrs["source_map_path"] = entry.map_path
     file.attrs["project_id"] = entry.project_id
@@ -227,6 +248,7 @@ def write_h5(
     entry: BagEntry,
     generator: Any,
     config: WorkerConfig,
+    generation_id: str,
 ) -> dict[str, np.ndarray] | None:
     """Generate the frames of one bag chunk by chunk, write them, and atomically publish
     the H5 file. Return the frame metadata, or None when no frame was created (and no
@@ -249,7 +271,7 @@ def write_h5(
                 continue
             if file is None:
                 file, dataset, layout = _open_h5(
-                    temporary, entry, generator, chunk["frames"], config
+                    temporary, entry, generator, chunk["frames"], config, generation_id
                 )
             assert dataset is not None and layout is not None
             dataset[num_frames : num_frames + count] = layout.pack(chunk["frames"])
@@ -279,7 +301,7 @@ def write_h5(
         raise
 
 
-def read_existing_h5(path: Path) -> dict[str, Any]:
+def read_existing_h5(path: Path, generation_id: str) -> dict[str, Any]:
     """Validate an existing shard and load the metadata needed to rebuild its index."""
     with h5py.File(path, "r") as file:
         if file.attrs.get("format") != DATASET_FORMAT_NAME:
@@ -290,6 +312,14 @@ def read_existing_h5(path: Path) -> dict[str, Any]:
         if int(format_version) != DATASET_FORMAT_VERSION:
             raise ValueError(
                 f"unsupported H5 format version: {path}; regenerate with overwrite=true"
+            )
+        if (
+            file.attrs.get("producer") != SHARD_PRODUCER
+            or file.attrs.get("generation_config_sha256") != generation_id
+        ):
+            raise ValueError(
+                f"cannot resume {path}: shard uses a different generator or configuration. "
+                "Use a separate output_root or regenerate with overwrite=true"
             )
         if "metadata" not in file:
             raise ValueError(f"missing metadata group: {path}")
@@ -383,11 +413,12 @@ def process_bag(
     relative_h5 = h5_relative_path(entry)
     output_path = Path(config.output_root) / relative_h5
     index_root = Path(config.index_root)
+    generation_id = generation_fingerprint(config, vehicle)
     if output_path.exists():
         if config.overwrite:
             pass
         elif config.resume:
-            existing = read_existing_h5(output_path)
+            existing = read_existing_h5(output_path, generation_id)
             table = make_index_table(
                 entry,
                 output_path,
@@ -414,7 +445,7 @@ def process_bag(
         min_travel_distance=config.min_travel_distance,
         topic_drop_thresholds=config.topic_drop_thresholds,
     )
-    metadata = write_h5(output_path, entry, generator, config)
+    metadata = write_h5(output_path, entry, generator, config, generation_id)
     created_frames = 0 if metadata is None else len(metadata["frame_time_ns"])
     table = (
         None
