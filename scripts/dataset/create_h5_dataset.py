@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -15,7 +14,6 @@ from typing import Any
 import h5py
 import hdf5plugin
 import hydra
-import ml_planner_data as mpd
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -28,6 +26,13 @@ from diffusion_planner.data.h5_layout import (
     create_packed_dataset,
     packed_layout,
 )
+from diffusion_planner.data.scene_h5 import (
+    BIG_BOUNDING_BOX,
+    VEHICLE_LABELS,
+    BagFrameGenerator,
+    RosbagFrameReader,
+    VehicleParameters,
+)
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
 
 # sft_train / sft_valid hold the bags labeled dp:sft_training / dp:sft_validation: a
@@ -36,20 +41,9 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # Candidates generated and written per step. One frame holds about 1.5 MB of tensors, so a
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
-# The labels, in order, of DatasetBuilderParam.agent_width_offsets and agent_front_extensions.
-VEHICLE_LABELS = ("car", "truck", "bus")
+
 
 hdf5plugin.register(filters="zstd")
-
-
-@dataclass(frozen=True)
-class VehicleParameters:
-    """Vehicle dimensions used while preprocessing source bags."""
-
-    base_link_to_front: float
-    vehicle_length: float
-    vehicle_width: float
-    wheel_base: float
 
 
 @dataclass(frozen=True)
@@ -118,38 +112,6 @@ def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
         for project, values in entries.items()
         if all(key in values for key in needed)
     }
-
-
-def build_builder_param(config: WorkerConfig) -> Any:
-    """Build the native whole-bag generation parameters."""
-    if not math.isfinite(config.frame_interval_s) or config.frame_interval_s <= 0.0:
-        raise ValueError(
-            f"frame_interval must be finite and positive: {config.frame_interval_s}"
-        )
-    if (
-        not math.isfinite(config.min_travel_distance)
-        or config.min_travel_distance < 0.0
-    ):
-        raise ValueError(
-            f"min_travel_distance must be finite and non-negative: {config.min_travel_distance}"
-        )
-
-    thresholds = mpd.TopicDropThresholds()
-    for topic, limit in config.topic_drop_thresholds.items():
-        if not hasattr(thresholds, topic):
-            raise ValueError(f"unknown topic in topic_drop_thresholds: {topic}")
-        setattr(thresholds, topic, float(limit))
-
-    param = mpd.DatasetBuilderParam()
-    param.frame_interval_s = config.frame_interval_s
-    param.min_travel_distance = config.min_travel_distance
-    param.topic_drop_thresholds = thresholds
-    param.traffic_light_timeout_s = config.traffic_light_timeout_s
-    param.neighbor_observation_timeout_s = config.neighbor_observation_timeout_s
-    for name in ("agent_width_offsets", "agent_front_extensions"):
-        values = getattr(config, name)
-        setattr(param, name, [values[label] for label in VEHICLE_LABELS])
-    return param
 
 
 def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
@@ -437,17 +399,20 @@ def process_bag(
         else:
             raise FileExistsError(f"H5 output already exists: {output_path}")
 
-    spec = mpd.VehicleSpec(
-        base_link_to_front=vehicle.base_link_to_front,
-        vehicle_length=vehicle.vehicle_length,
-        vehicle_width=vehicle.vehicle_width,
-        wheel_base=vehicle.wheel_base,
+    reader = RosbagFrameReader(
+        entry.bag_path,
+        entry.map_path,
+        vehicle,
+        frame_interval_s=config.frame_interval_s,
+        traffic_light_timeout_s=config.traffic_light_timeout_s,
+        neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
+        agent_width_offsets=config.agent_width_offsets,
+        agent_front_extensions=config.agent_front_extensions,
     )
-    generator = mpd.BagFrameGenerator(
-        bag_path=entry.bag_path,
-        map_path=entry.map_path,
-        vehicle_spec=spec,
-        param=build_builder_param(config),
+    generator = BagFrameGenerator(
+        reader,
+        min_travel_distance=config.min_travel_distance,
+        topic_drop_thresholds=config.topic_drop_thresholds,
     )
     metadata = write_h5(output_path, entry, generator, config)
     created_frames = 0 if metadata is None else len(metadata["frame_time_ns"])
@@ -525,9 +490,9 @@ def main(config: DictConfig) -> None:
             f"big_bounding_box must be true or false: {config.big_bounding_box!r}"
         )
     enlargement = (
-        mpd.BIG_BOUNDING_BOX
+        BIG_BOUNDING_BOX
         if config.big_bounding_box
-        else {name: dict.fromkeys(VEHICLE_LABELS, 0.0) for name in mpd.BIG_BOUNDING_BOX}
+        else {name: dict.fromkeys(VEHICLE_LABELS, 0.0) for name in BIG_BOUNDING_BOX}
     )
     worker_configs = {
         split: WorkerConfig(

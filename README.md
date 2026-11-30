@@ -2,7 +2,7 @@
 
 Diffusion Planner is an Autoware trajectory planner built with diffusion and flow
 matching models. This repository contains the training pipeline, dataset tools,
-ONNX export tools, and the ROS 2 inference node.
+ONNX export tools, and the adapter used by the Autoware inference node.
 
 ## Components
 
@@ -13,11 +13,11 @@ ONNX export tools, and the ROS 2 inference node.
 | `scripts/train/` | Hydra-based training |
 | `scripts/export/` | ONNX export and validation |
 | `configs/` | Dataset and training configuration |
-| `ros2_ws/src/ml_planner_data/` | Rosbag preprocessing and label generation |
-| `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/` | Autoware ROS 2 inference node |
+| [`ml_planner_adapter/`](ml_planner_adapter/README.md) | Standalone Scene-to-tensor adapter and shared sampling profile |
 
-The dataset tools and ROS 2 node share their C++ preprocessing implementation so
-that training and inference use the same model inputs.
+The dataset tools and ROS 2 node call the same C++ converter. From a T4Scene
+window, the converter builds model inputs for inference and recorded targets
+for training.
 
 ## Setup
 
@@ -31,23 +31,49 @@ uv sync
 The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer and a Turing
 (sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
 
-Dataset generation also requires a built ROS 2 workspace. Import the repositories
-listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
-source it before running ROS-dependent commands:
-
-```bash
-source ros2_ws/install/setup.bash
-```
+Existing H5 training and ONNX export use only the Python workspace. Generating
+new shards from rosbags also requires the runtime described below.
 
 ## Dataset
+
+### Build the bag conversion runtime
+
+Use the same Python minor version as the ROS installation (Python 3.10 on
+Humble). Install the ROS message packages, rosbag2 storage plugins, and other
+prerequisites in the [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation).
+Import the [pinned SDK](configs/dataset/t4scene.repos) into a separate workspace
+and build only the core and generic ROS generator.
+
+```bash
+source /opt/ros/humble/setup.bash
+sdk_ws="$PWD/build/t4scene_ws"
+mkdir -p "$sdk_ws/src"
+vcs import "$sdk_ws/src" --input configs/dataset/t4scene.repos
+(
+  cd "$sdk_ws"
+  colcon build --packages-up-to t4scene_generation \
+    --cmake-args -DCMAKE_BUILD_TYPE=Release -DT4SCENE_WITH_MAPS=ON \
+    -DT4SCENE_GENERATION_PYTHON=ON -DPython3_EXECUTABLE=/usr/bin/python3
+)
+source "$sdk_ws/install/setup.bash"
+source .venv/bin/activate
+uv pip install "$sdk_ws/src/T4Scene[maps]" "pybind11>=2.12"
+```
+
+Install the [adapter Python binding](ml_planner_adapter/README.md#python-for-evaluation)
+into the same environment, using the SDK built above. Use `uv run --no-sync`
+to retain these locally installed bindings. The C++ converter is ROS-free.
+The bag reader requires the sourced ROS environment, and the adapter's Python
+map loader needs the Autoware regulatory-element library.
+
+### Generate H5 shards
 
 Generate one `frames.h5` shard per rosbag and one Parquet frame index per
 split (written to `indexes/<split>.parquet`). `splits` selects any of `train`,
 `valid`, `auto`, `sft_train`, `sft_valid` and defaults to `[train,valid]`:
 
 ```bash
-source ros2_ws/install/setup.bash
-uv run python scripts/dataset/create_h5_dataset.py \
+uv run --no-sync python scripts/dataset/create_h5_dataset.py \
   root=/data/rosbags \
   output_root=/data/diffusion_planner_h5 \
   vehicles_json=/path/to/vehicles.json
@@ -65,8 +91,18 @@ The Parquet index includes the ego pose in the Odometry pose frame as
 the source frame name; positions are in meters and quaternion components are
 unitless.
 
-Configuration is defined in `configs/dataset/create_h5_dataset.yaml`. Completed H5
-shards are reused when an interrupted index build is resumed.
+The generator reads each rosbag into a T4Scene window at each selected
+odometry anchor, converts that window to model inputs and recorded labels, and
+writes raw `float32` tensors to H5. It does not create an intermediate Scene
+file. The [sampling profile](ml_planner_adapter/config/window.yaml) is shared
+with online inference, which requests zero future rows. Dataset curation and
+shard settings are in `configs/dataset/create_h5_dataset.yaml`.
+
+The generic reader retains the configured observations from one bag per worker.
+Set `jobs` according to available memory and bag length. The writer continues
+to stream H5 chunks and resume completed shards. Existing H5 v7 shards remain
+readable. Use a separate output root to compare new shards with the previous
+producer, since the shared sampling rules can change selected observations.
 
 `vehicles_json` has no default and names a json of ego dimensions per project id:
 
@@ -90,8 +126,22 @@ The dataset format is documented in `docs/h5_dataset_schema.md`.
 
 ### Validation data generation
 
-Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
-metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
+Use `diffusion_planner.data.scene_h5.RosbagFrameReader` to construct raw features,
+labels and metadata at selected timestamps:
+
+```python
+from diffusion_planner.data.scene_h5 import RosbagFrameReader, VehicleParameters
+
+vehicle = VehicleParameters(3.55, 4.65, 1.85, 2.75)
+reader = RosbagFrameReader("path/to/bag", "path/to/lanelet2_map.osm", vehicle)
+record = reader.create_frame_record(frame_time_ns)
+print(record["frames"]["ego_agent_future"].shape)  # (80, 7)
+```
+
+The result also contains `metadata` and `pose_frame_id`. A request snaps to the
+preceding recent odometry stamp and needs a valid route and full future ego
+motion. This API does not apply the whole-bag training curation rules.
+
 Validation selection, route windows and H5 publication are managed outside this repository.
 
 ## Training
@@ -100,7 +150,6 @@ Training is configured with Hydra under `configs/train/` and logs runs to Weight
 Biases.
 
 ```bash
-source ros2_ws/install/setup.bash
 uv run --package diffusion-planner python scripts/train/train.py \
   experiment_name=my_experiment \
   dataloader.dataset.parquet_path=/data/diffusion_planner_h5/indexes/train.parquet
@@ -120,5 +169,5 @@ uv run --package diffusion-planner python scripts/export/export_onnx.py \
 ```
 
 The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
-parameters, topics, model compatibility, and launch instructions, see
-`ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/README.md`.
+parameters, topics, model compatibility, and launch instructions, see the
+[Autoware ML-Planner package](https://github.com/tier4/pilot_auto_planning/tree/dev/universe/autoware_ml_planner).

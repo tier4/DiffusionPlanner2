@@ -5,20 +5,22 @@
 Diffusion Planner is an autonomous-driving planner using diffusion models for trajectory generation.
 
 - Python dependencies are managed with `uv`.
-- `ros2_ws` is a ROS 2 workspace root.
 
 ## Key Paths
 
 - packages/diffusion_planner/
   - Core Python package: datasets, models, diffusion logic, visualization.
 
-- ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/
-  - ROS 2 data processing and inference package. Git repository root of this package is `ros2_ws/src/deps/autoware_universe/`
+- ml_planner_adapter/
+  - Standalone C++ and Python adapter for ML-Planner features and training labels.
+  - `config/window.yaml` is shared by offline bag conversion and online inference.
 
-- ros2_ws/src/ml_planner_data/
-  - C++/pybind11 tools for generating model inputs and labels from rosbags.
+- scripts/dataset/create_h5_dataset.py
+  - Builds H5 from ROS 2 bags through the generic T4Scene generator and shared adapter.
 
-The ROS 2 inference node and `ml_planner_data` share preprocessing logic. When changing model inputs, feature definitions, normalization, tensor shapes, or preprocessing behavior, check both sides for consistency.
+Keep the model feature contract aligned across the adapter, H5 dataset and the
+Autoware planning consumer. Existing H5 readers and model training do not need
+a ROS workspace.
 
 ## Rules
 

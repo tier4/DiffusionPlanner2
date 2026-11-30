@@ -1,0 +1,5 @@
+repositories:
+  T4Scene:
+    type: git
+    url: https://github.com/tier4/T4Scene.git
+    version: 287cb24f16e61eb457338e294ead43bf7e75e044
