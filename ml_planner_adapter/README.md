@@ -1,0 +1,120 @@
+# ML-Planner input adapter
+
+Convert a T4Scene decision window to the 16 unbatched `float32` features for the
+ML-Planner 7.0 vehicle model, including `route_waypoints` and four-value lane
+boundary points. Use a 0.1 s grid with the current ego pose and at least 30
+history rows, current longitudinal velocity and yaw rate, vehicle dimensions,
+a loaded Lanelet2 map, a preferred route and a goal. Scene and map
+registrations are applied per window. Supply identity registrations when they
+already share a world frame.
+
+The C++ converter takes a native Scene and a resolved Lanelet2 map. It selects
+features and transforms coordinates. C++ callers explicitly normalize the
+result. The optional Python binding calls the same converter and returns
+normalized NumPy arrays by default.
+
+## C++ converter
+
+Build with a C++17 compiler, CMake, the installed T4Scene SDK, Lanelet2 Core,
+Boost, Eigen3, xtensor and tl-expected. Set `CMAKE_PREFIX_PATH` to the install
+prefixes of any dependencies outside the system search path. From this checkout:
+
+```sh
+cmake -S extensions/ml_planner -B build/ml_planner -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$PWD/install"
+cmake --build build/ml_planner --parallel
+cmake --install build/ml_planner
+```
+
+A colcon workspace can also build this CMake package with
+`colcon build --packages-up-to ml_planner_adapter`.
+In a consumer project, call `find_package(ml_planner_adapter CONFIG REQUIRED)`
+and link `ml_planner::adapter`. When a Lanelet2 map arrives, call
+`auto context = planner::build_map_context(lanelet_map);` with its non-null
+shared pointer. Pass `*context` to the following function for each decision
+window that uses this map.
+
+```cpp
+#include <ml_planner_adapter/scene_input_builder.hpp>
+
+namespace planner = ml_planner::adapter;
+
+planner::SceneInputBuilderResult prepare_window(
+  const t4scene::T4Scene & scene, const planner::LaneSegmentContext & context)
+{
+  auto result = planner::build_scene_input(scene, context);
+  if (result) {
+    planner::normalize_input_data(result->tensors);
+  }
+  return result;
+}
+```
+
+`build_scene_input` returns raw features, selected track IDs and the ego-to-map
+transform. On failure, `result.error()` describes the invalid input. The
+inference caller supplies batching and the sampler's `initial_noise` tensor.
+
+## Python for evaluation
+
+Install the T4Scene C++ SDK with `-DT4SCENE_WITH_MAPS=ON`. The binding also
+needs Python development headers, pybind11 2.12 or later, and the
+`autoware_lanelet2_extension` shared library to register regulatory elements
+when reading OSM geometry. The Humble distribution of that library links to
+ROS 2 runtime libraries.
+
+With a Python virtual environment active, install the binding into that environment:
+
+```sh
+python -m pip install '.[maps]' 'pybind11>=2.12'
+cmake -S extensions/ml_planner -B build/ml_planner_python \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
+  -DML_PLANNER_ADAPTER_WITH_PYTHON=ON \
+  -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
+  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+cmake --build build/ml_planner_python --parallel
+cmake --install build/ml_planner_python
+export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
+To convert a saved window, run the following Python script with the window's
+Scene Protobuf as its first argument and its MapResource Protobuf as its second.
+Register the map before decoding the Scene so the adapter receives loaded geometry.
+
+```python
+import sys
+from pathlib import Path
+
+from t4scene import T4Scene
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
+from ml_planner_adapter import SceneInputBuilder
+
+scene_path, map_path = map(Path, sys.argv[1:])
+resources = MapResourceStore()
+resources.register(t4_scene_pb2.MapResource.FromString(map_path.read_bytes()))
+message = t4_scene_pb2.T4Scene.FromString(scene_path.read_bytes())
+scene = T4Scene.from_proto(message, map_resources=resources)
+
+builder = SceneInputBuilder(scene.map)
+result = builder.build(scene)
+batch = {name: array[None, ...] for name, array in result["tensors"].items()}
+print(batch["ego_agent_past"].shape)  # (1, 31, 7)
+```
+
+Decode further windows from the same map with the same `resources` and reuse
+the builder. Rebuild the context when the geometry changes. Each window supplies
+its own coordinate registration. The [Python adapter tests](tests/test_python_adapter.py)
+also show how to construct a map and window in memory. Pass `normalize=False`
+to `build()` for raw features.
+
+Set `validate=False` only for windows that have already passed SDK scene
+validation. The C++ converter still checks the model input requirements.
+
+Both interfaces infer future traffic-light features from observations through
+the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
+`TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic
+lights. Other inputs do not read those future rows.
+
+The adapter uses the signal batch timestamp for every element in the batch.
+Element timestamps, when present, must match that batch timestamp. The ROS 2
+generator supplies this shared timestamp for each message.
