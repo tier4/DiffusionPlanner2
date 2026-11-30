@@ -1,4 +1,4 @@
-# Minimal set of repositories required by `colcon build --packages-up-to ml_planner_data`.
+# Autoware workspace and T4Scene bag conversion dependencies.
 repositories:
   # core
   deps/autoware_msgs:
@@ -46,3 +46,7 @@ repositories:
     type: git
     url: https://github.com/tier4/pilot_auto_sensing_perception.git
     version: b37e69bd71b0ff9929e0a5a3b320a57f35dd0e85 # dev
+  deps/T4Scene:
+    type: git
+    url: https://github.com/tier4/T4Scene.git
+    version: 889cd26105a24f85876c04017b7a8b87e4fb9027

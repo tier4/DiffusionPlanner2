@@ -38,33 +38,59 @@ new shards from rosbags also requires the runtime described below.
 
 ### Build the bag conversion runtime
 
-Use the same Python minor version as the ROS installation (Python 3.10 on
-Humble). Install the ROS message packages, rosbag2 storage plugins, and other
-prerequisites in the [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation).
-Import the [pinned SDK](configs/dataset/t4scene.repos) into a separate workspace
-and build only the core and generic ROS generator.
+Use a fresh shell and the same Python minor version as the ROS installation
+(Python 3.10 on Humble). The
+[`ros2_ws/diffusion_planner.repos`](ros2_ws/diffusion_planner.repos) pins the
+Autoware messages, map extensions and T4Scene used by this data workspace.
+This manifest imports external dependencies; colcon reads the adapter directly
+from `ml_planner_adapter/` in this checkout. Recordings must use message schemas
+compatible with the pinned message version.
+Install the system prerequisites in the
+[T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation),
+then import and build the selected packages:
 
 ```bash
 source /opt/ros/humble/setup.bash
-sdk_ws="$PWD/build/t4scene_ws"
-mkdir -p "$sdk_ws/src"
-vcs import "$sdk_ws/src" --input configs/dataset/t4scene.repos
+uv sync --python /usr/bin/python3
+mkdir -p ros2_ws/src
+vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
+rosdep install --from-paths ros2_ws/src ml_planner_adapter --ignore-src -r -y
 (
-  cd "$sdk_ws"
-  colcon build --packages-up-to t4scene_generation \
-    --cmake-args -DCMAKE_BUILD_TYPE=Release -DT4SCENE_WITH_MAPS=ON \
-    -DT4SCENE_GENERATION_PYTHON=ON -DPython3_EXECUTABLE=/usr/bin/python3
+  cd ros2_ws
+  colcon build --base-paths src ../ml_planner_adapter \
+    --packages-up-to ml_planner_adapter t4scene_generation autoware_lanelet2_extension_python \
+    --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+    -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
+    -DPython3_EXECUTABLE=/usr/bin/python3
 )
-source "$sdk_ws/install/setup.bash"
+source ros2_ws/install/setup.bash
 source .venv/bin/activate
-uv pip install "$sdk_ws/src/T4Scene[maps]" "pybind11>=2.12"
+uv pip install ros2_ws/src/deps/T4Scene "pybind11>=2.12"
 ```
 
-Install the [adapter Python binding](ml_planner_adapter/README.md#python-for-evaluation)
-into the same environment, using the SDK built above. Use `uv run --no-sync`
-to retain these locally installed bindings. The C++ converter is ROS-free.
-The bag reader requires the sourced ROS environment, and the adapter's Python
-map loader needs the Autoware regulatory-element library.
+The map extension's Python package supplies the regulatory elements and map
+projectors used by the H5 reader. Use the Lanelet2 Python bindings from this
+ROS environment; the SDK's separate `maps` extra is unnecessary here.
+
+Install the adapter's optional Python binding into the same virtual environment:
+
+```bash
+cmake -S ml_planner_adapter -B build/ml_planner_python \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
+  -DML_PLANNER_ADAPTER_WITH_PYTHON=ON \
+  -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
+  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+cmake --build build/ml_planner_python --parallel
+cmake --install build/ml_planner_python
+export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Use `uv run --no-sync` to retain these locally installed bindings. The C++
+adapter itself is ROS-free; bag I/O, message decoding and Python map loading
+use this workspace's ROS and map packages. Autoware builds the same adapter
+source and sampling profile in its own workspace through its dependency
+manifest. Build and source the two workspaces separately so each uses its own
+ROS distribution and message versions; their installed binaries are separate.
 
 ### Generate H5 shards
 

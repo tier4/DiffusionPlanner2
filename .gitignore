@@ -9,7 +9,8 @@ wheels/
 # Virtual environments
 .venv
 
-# ROS2 build artifacts
+# ROS2 imported dependencies and build artifacts
+ros2_ws/src/
 build/
 install/
 log/
