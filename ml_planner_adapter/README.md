@@ -68,7 +68,7 @@ For standalone evaluation with a Python virtual environment active, install
 the binding into that environment:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@4e426d5d7fd0a98e3ec03e520679bd75aba0f773' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@d40b93573a2ee40898838683be67493f9bce137d' 'pybind11>=2.12'
 cmake -S ml_planner_adapter -B build/ml_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DML_PLANNER_ADAPTER_WITH_PYTHON=ON \
