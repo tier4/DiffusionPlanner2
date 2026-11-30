@@ -50,4 +50,10 @@ SceneInputBuilderResult build_scene_input(
   TrafficLightFuture traffic_light_future = TrafficLightFuture::Infer,
   double traffic_light_timeout_s = 0.2);
 
+/// Add recorded future targets to the unnormalized features. Neighbor targets follow
+/// the row order selected from the current observation, using only post-anchor measurements.
+SceneInputBuilderResult build_training_sample(
+  const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
+  double traffic_light_timeout_s = 0.2, double neighbor_observation_timeout_s = 0.3);
+
 }  // namespace ml_planner::adapter

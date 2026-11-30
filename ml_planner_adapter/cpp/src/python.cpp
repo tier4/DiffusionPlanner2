@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -48,7 +49,8 @@ public:
 
   py::dict build(
     const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize) const
+    double traffic_light_timeout_s, bool normalize,
+    std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
   {
     const auto bytes = std::string(scene);
     const auto output = [&] {
@@ -57,8 +59,13 @@ public:
       if (!message.has_map() || message.map().sha256() != map_sha256_) {
         throw std::invalid_argument("Scene does not reference the builder's map resource");
       }
-      auto result = build_scene_input(
-        pb::from_proto(message), *map_context_, traffic_light_future, traffic_light_timeout_s);
+      const auto window = pb::from_proto(message);
+      auto result = neighbor_observation_timeout_s
+                      ? build_training_sample(
+                          window, *map_context_, traffic_light_timeout_s,
+                          *neighbor_observation_timeout_s)
+                      : build_scene_input(
+                          window, *map_context_, traffic_light_future, traffic_light_timeout_s);
       if (!result) {
         throw std::invalid_argument(result.error());
       }
@@ -108,6 +115,7 @@ PYBIND11_MODULE(_native, module)
     .def(
       "build", &SceneInputBuilder::build, py::arg("scene"),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false);
+      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
+      py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace ml_planner::adapter
