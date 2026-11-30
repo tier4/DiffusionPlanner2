@@ -9,11 +9,11 @@ ONNX export tools, and the adapter used by the Autoware inference node.
 | Path | Role |
 | --- | --- |
 | `packages/diffusion_planner/` | Model, dataset, and visualization library |
+| [`packages/diffusion_planner_adapter/`](packages/diffusion_planner_adapter/README.md) | Standalone Scene-to-tensor adapter and shared sampling profile |
 | `scripts/dataset/` | Rosbag-to-H5 dataset generation and checks |
 | `scripts/train/` | Hydra-based training |
 | `scripts/export/` | ONNX export and validation |
 | `configs/` | Dataset and training configuration |
-| [`diffusion_planner_adapter/`](diffusion_planner_adapter/README.md) | Standalone Scene-to-tensor adapter and shared sampling profile |
 
 The dataset tools and ROS 2 node call the same C++ converter. From a T4Scene
 window, the converter builds model inputs for inference and recorded targets
@@ -43,7 +43,7 @@ Use a fresh shell and the same Python minor version as the ROS installation
 [`ros2_ws/diffusion_planner.repos`](ros2_ws/diffusion_planner.repos) pins the
 Autoware messages, map extensions and T4Scene used by this data workspace.
 This manifest imports external dependencies; colcon reads the adapter directly
-from `diffusion_planner_adapter/` in this checkout. Recordings must use message schemas
+from `packages/diffusion_planner_adapter/` in this checkout. Recordings must use message schemas
 compatible with the pinned message version.
 Install the system prerequisites in the
 [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation),
@@ -54,10 +54,10 @@ source /opt/ros/humble/setup.bash
 uv sync --python /usr/bin/python3
 mkdir -p ros2_ws/src
 vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
-rosdep install --from-paths ros2_ws/src diffusion_planner_adapter --ignore-src -r -y
+rosdep install --from-paths ros2_ws/src packages/diffusion_planner_adapter --ignore-src -r -y
 (
   cd ros2_ws
-  colcon build --base-paths src ../diffusion_planner_adapter \
+  colcon build --base-paths src ../packages/diffusion_planner_adapter \
     --packages-up-to diffusion_planner_adapter t4scene_generation autoware_lanelet2_extension_python \
     --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
@@ -75,7 +75,7 @@ ROS environment; the SDK's separate `maps` extra is unnecessary here.
 Install the adapter's optional Python binding into the same virtual environment:
 
 ```bash
-cmake -S diffusion_planner_adapter -B build/diffusion_planner_python \
+cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
   -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
@@ -122,7 +122,7 @@ odometry anchor, converts that window to model inputs and recorded labels, and
 writes raw `float32` tensors to H5. It does not create an intermediate Scene
 file. Past features only see observations available at the anchor odometry
 receipt, and future labels use the subsequent recording. The
-[sampling profile](diffusion_planner_adapter/config/window.yaml) is shared with online
+[sampling profile](packages/diffusion_planner_adapter/config/window.yaml) is shared with online
 inference, which requests zero future rows. Dataset curation and
 shard settings are in `configs/dataset/create_h5_dataset.yaml`.
 
