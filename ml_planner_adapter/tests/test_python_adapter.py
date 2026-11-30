@@ -10,6 +10,7 @@ from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
 from t4scene.data.objects import Annotations, BoxAnnotations, ObjectCategory
 from t4scene.data.route import RouteData, RouteSegment
+
 from ml_planner_adapter import SceneInputBuilder
 
 SHAPES = {
@@ -43,7 +44,9 @@ def scene():
     lane.attributes["speed_limit"] = "36"
     native_map = LaneletMap()
     native_map.add(lane)
-    map_data = MapData(native_map, scope="full", has_elevation=False, global_origin_3d=np.eye(4))
+    map_data = MapData(
+        native_map, scope="full", has_elevation=False, global_origin_3d=np.eye(4)
+    )
     route = RouteData([RouteSegment([100], 100)], timestamp_ns=0)
     shape = EgoShape(length=4.0, width=2.0, wheel_base=2.5, base_link_to_front=3.0)
     goal = np.eye(4)
@@ -88,12 +91,19 @@ def test_vehicle_inputs(scene):
     result = builder.build(scene)
     tensors = result["tensors"]
     assert {name: value.shape for name, value in tensors.items()} == SHAPES
-    assert all(value.dtype == np.float32 and np.isfinite(value).all() for value in tensors.values())
+    assert all(
+        value.dtype == np.float32 and np.isfinite(value).all()
+        for value in tensors.values()
+    )
     assert result["selected_track_ids"] == ["ahead"]
     np.testing.assert_allclose(result["ego_to_map"][:3, 3], [13, 0, 0])
     np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3 / 50, 0])
-    np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10 / 50, 0, 1, 0])
-    np.testing.assert_allclose(tensors["route_waypoints"][1], [5 / 50, 0, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(
+        tensors["neighbor_agents_past"][0, -1, :], [10 / 50, 0, 1, 0]
+    )
+    np.testing.assert_allclose(
+        tensors["route_waypoints"][1], [5 / 50, 0, 1, 0], atol=1e-6
+    )
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10 / 15])
     np.testing.assert_allclose(tensors["goal_pose"], [67 / 50, 0, 1, 0])
 
@@ -107,7 +117,9 @@ def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
     first = frames[0]
     frames[0] = replace(
         first,
-        annotations=replace(first.annotations, timestamp_ns=first.timestamp_ns - 900_000_000),
+        annotations=replace(
+            first.annotations, timestamp_ns=first.timestamp_ns - 900_000_000
+        ),
     )
     current = frames[-1]
     future_timestamp = current.timestamp_ns + 100_000_000
@@ -118,7 +130,9 @@ def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
         annotations=replace(
             current.annotations,
             timestamp_ns=future_timestamp,
-            boxes=replace(current.annotations.boxes, positions=np.array([[500.0, 0.0, 0.0]])),
+            boxes=replace(
+                current.annotations.boxes, positions=np.array([[500.0, 0.0, 0.0]])
+            ),
         ),
     )
     window = T4Scene.from_frames(scene.scene_metadata, frames, [future])
