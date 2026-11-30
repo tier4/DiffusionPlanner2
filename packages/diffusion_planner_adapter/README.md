@@ -67,7 +67,7 @@ For standalone evaluation, activate your Python environment and install the SDK
 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@d40b93573a2ee40898838683be67493f9bce137d' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e6a066dbe3e0d4b0212a69570000eedcf66f61e4' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
