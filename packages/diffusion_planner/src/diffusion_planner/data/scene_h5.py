@@ -367,6 +367,7 @@ class RosbagFrameReader:
         scene.map = self._map
         scene.global_origin_3d = np.eye(4)
         scene.ego.shape = self._ego_shape
+        assert self._adapter is not None
         sample = self._adapter.build_training(
             scene,
             traffic_light_timeout_s=self.traffic_light_timeout_s,
