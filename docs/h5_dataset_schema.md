@@ -22,7 +22,7 @@ frame stored in those H5 shards.
         └── sft_valid.parquet
 ```
 
-Every H5 frame tensor uses `float32`. The first dimension, `N`, is the number of
+Every H5 frame tensor uses raw, unnormalized `float32` values. The first dimension, `N`, is the number of
 valid frames generated from the source rosbag. Tensor coordinates are expressed in
 the ego frame at `frame_time_ns`.
 
@@ -101,7 +101,7 @@ rejects any other shard.
 
 `steering_tire_angle` is `SteeringReport.steering_tire_angle` in radians from the
 `steering_status` topic (`/vehicle/status/steering_status`), linearly interpolated on the
-ego time grid and held at the edge values outside the message range.
+ego time grid using the limits in the [shared T4Scene sampling profile](../ml_planner_adapter/config/window.yaml).
 
 ### Lane geometry and type separation
 

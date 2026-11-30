@@ -247,4 +247,55 @@ TEST(SceneInputBuilder, ReadsSlicedNeighborPoseColumnsAndMasks)
   EXPECT_FLOAT_EQ(history(0, current_index, 2), -1.0F);
 }
 
+TEST(SceneInputBuilder,
+     TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObservations) {
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets =
+      t4scene::Array<int64_t>({sample_count + 1});
+  scene.ego->poses_3d->set((current_index + 1) * 16 + 3, 3.0);
+  scene.ego->turn_indicators->set(current_index + 1, 2);
+  auto &annotations = scene.annotations.emplace();
+  annotations.available = t4scene::Array<bool>({sample_count});
+  annotations.available.set(current_index, true);
+  annotations.available.set(current_index + 2, true);
+  annotations.box_offsets.emplace(std::vector<uint64_t>{sample_count + 1});
+  for (size_t row = current_index + 1; row <= sample_count; ++row) {
+    annotations.box_offsets->set(row, row <= current_index + 2 ? 1 : 3);
+  }
+  auto &boxes = annotations.values.boxes.emplace();
+  boxes.positions = t4scene::Array<double>::from_values(
+      {4.0, 0.0, 0.0, 0.1, 0.0, 0.0, 6.0, 0.0, 0.0}, {3, 3});
+  boxes.orientations = t4scene::Array<double>::from_values(
+      {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0}, {3, 4});
+  boxes.labels = t4scene::Array<int64_t>::from_values({2, 2, 2}, {3});
+  boxes.dimensions = t4scene::Array<double>::from_values(
+      {2.0, 4.0, 1.5, 2.0, 4.0, 1.5, 2.0, 4.0, 1.5}, {3, 3});
+  boxes.track_ids =
+      std::vector<std::optional<std::string>>{"selected", "new", "selected"};
+  scene.validate();
+
+  const auto result = build_training_sample(scene, *context, 0.2, 0.15);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_EQ(result->tensors.size(), 19U);
+  EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"selected"}));
+  EXPECT_FLOAT_EQ(result->tensors.at("ego_agent_future")(0, 0), 2.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("turn_indicators_future")(0), 2.0F);
+  const auto &future = result->tensors.at("neighbor_agents_future");
+  EXPECT_FLOAT_EQ(future(0, 0, 2), 0.0F);
+  EXPECT_FLOAT_EQ(future(0, 1, 0), 5.0F);
+  EXPECT_FLOAT_EQ(future(0, 2, 0), 5.0F);
+  EXPECT_FLOAT_EQ(future(0, 3, 2), 0.0F);
+
+  scene.ego->odometry_timestamps_ns = scene.timestamps_ns.clone();
+  scene.ego->odometry_timestamps_ns->set(
+      sample_count - 1, scene.timestamps_ns.at(sample_count - 2));
+  EXPECT_FALSE(build_training_sample(scene, *context).has_value());
+  EXPECT_TRUE(build_scene_input(scene, *context, TrafficLightFuture::Recorded)
+                  .has_value());
+}
+
 }  // namespace ml_planner::adapter
