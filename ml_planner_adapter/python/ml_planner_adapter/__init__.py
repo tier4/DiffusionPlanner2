@@ -47,12 +47,31 @@ class SceneInputBuilder:
         validate: bool = True,
     ) -> SceneInput:
         """Build one window's features. Keep recorded signal futures opt-in."""
+        return self._builder.build(
+            self._payload(scene, validate), traffic_light_future, traffic_light_timeout_s, normalize
+        )
+
+    def build_training(
+        self,
+        scene: T4Scene,
+        *,
+        traffic_light_timeout_s: float = 0.2,
+        neighbor_observation_timeout_s: float = 0.3,
+        validate: bool = True,
+    ) -> SceneInput:
+        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
+        return self._builder.build(
+            self._payload(scene, validate),
+            TrafficLightFuture.RECORDED,
+            traffic_light_timeout_s,
+            False,
+            neighbor_observation_timeout_s,
+        )
+
+    def _payload(self, scene: T4Scene, validate: bool) -> bytes:
         if not isinstance(scene.map, MapData) or scene.map.lanelet_map is not self._geometry:
             raise ValueError("Scene must use the builder's Lanelet2 map geometry")
         observations = replace(scene, cameras=None, lidar=None, model_data=None)
-        payload = observations.to_proto(
+        return observations.to_proto(
             map_resources=self._resources, validate=validate
         ).SerializeToString()
-        return self._builder.build(
-            payload, traffic_light_future, traffic_light_timeout_s, normalize
-        )
