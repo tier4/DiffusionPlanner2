@@ -51,17 +51,8 @@ if(ML_PLANNER_ADAPTER_WITH_PYTHON)
     message(FATAL_ERROR "The Python interface needs pybind11 >= 2.12 for NumPy 2 support")
   endif()
 
-  # Keep the OSM regulatory-element registrars loaded when reading Python map resources.
-  find_library(lanelet2_registrars NAMES autoware_lanelet2_extension_lib)
-  if(NOT lanelet2_registrars)
-    message(FATAL_ERROR "The Python map reader needs the autoware_lanelet2_extension library")
-  endif()
-
   pybind11_add_module(_native MODULE NO_EXTRAS cpp/src/python.cpp)
-  target_link_libraries(_native PRIVATE
-    ${PROJECT_NAME} t4scene::protobuf_maps
-    "-Wl,--push-state,--no-as-needed" ${lanelet2_registrars} "-Wl,--pop-state"
-  )
+  target_link_libraries(_native PRIVATE ${PROJECT_NAME} t4scene::protobuf_maps)
   set(python_package_dir
     "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/${PROJECT_NAME}")
   install(FILES python/${PROJECT_NAME}/__init__.py DESTINATION "${python_package_dir}")

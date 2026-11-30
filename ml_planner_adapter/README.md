@@ -59,11 +59,8 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
-Install the T4Scene C++ SDK with `-DT4SCENE_WITH_MAPS=ON`. The binding also
-needs Python development headers, pybind11 2.12 or later, and the
-`autoware_lanelet2_extension` shared library to register regulatory elements
-when reading OSM geometry. The Humble distribution of that library links to
-ROS 2 runtime libraries.
+Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
+Python development headers and pybind11 2.12 or later.
 
 For bag-to-H5 generation, first build the pinned ROS and map packages using
 the [data workspace instructions](../README.md#build-the-bag-conversion-runtime).
@@ -84,6 +81,23 @@ export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
 Use `ml_planner_adapter.window_profile()` to find the installed sampling profile from Python.
+
+For maps with Autoware regulatory elements, register those types in native
+Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
+DP2's rosbag reader does this when it imports the ROS package
+`autoware_lanelet2_extension_python.regulatory_elements`. When using the
+`simple-lanelet2` Python wheel, use `ctypes` to load the compatible native
+extension in each worker that reads Autoware maps.
+
+```python
+import ctypes
+
+autoware_map_extension = ctypes.CDLL("libautoware_lanelet2_extension_lib.so")
+```
+
+Keep the library loaded for the worker's lifetime. Maps that use only standard
+Lanelet2 elements can use the binding directly.
+
 To convert a saved window, run the following Python script with the window's
 Scene Protobuf as its first argument and its MapResource Protobuf as its second.
 Register the map before decoding the Scene so the adapter receives loaded geometry.
