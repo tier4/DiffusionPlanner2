@@ -20,7 +20,7 @@ Boost, Eigen3, xtensor and tl-expected. Set `CMAKE_PREFIX_PATH` to the install
 prefixes of any dependencies outside the system search path. From this checkout:
 
 ```sh
-cmake -S extensions/ml_planner -B build/ml_planner -DCMAKE_BUILD_TYPE=Release \
+cmake -S ml_planner_adapter -B build/ml_planner -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PWD/install"
 cmake --build build/ml_planner --parallel
 cmake --install build/ml_planner
@@ -28,6 +28,9 @@ cmake --install build/ml_planner
 
 A colcon workspace can also build this CMake package with
 `colcon build --packages-up-to ml_planner_adapter`.
+The package installs its shared sampling profile at `share/ml_planner_adapter/config/window.yaml`.
+The core library neither reads bags nor subscribes to ROS topics.
+
 In a consumer project, call `find_package(ml_planner_adapter CONFIG REQUIRED)`
 and link `ml_planner::adapter`. When a Lanelet2 map arrives, call
 `auto context = planner::build_map_context(lanelet_map);` with its non-null
@@ -65,8 +68,8 @@ ROS 2 runtime libraries.
 With a Python virtual environment active, install the binding into that environment:
 
 ```sh
-python -m pip install '.[maps]' 'pybind11>=2.12'
-cmake -S extensions/ml_planner -B build/ml_planner_python \
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@46ba4310495dcb26963c5f5ca6367c2c75c2acb5' 'pybind11>=2.12'
+cmake -S ml_planner_adapter -B build/ml_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DML_PLANNER_ADAPTER_WITH_PYTHON=ON \
   -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
@@ -77,6 +80,7 @@ export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
+Use `ml_planner_adapter.window_profile()` to find the installed sampling profile from Python.
 To convert a saved window, run the following Python script with the window's
 Scene Protobuf as its first argument and its MapResource Protobuf as its second.
 Register the map before decoding the Scene so the adapter receives loaded geometry.
