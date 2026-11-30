@@ -192,11 +192,11 @@ def _open_with_box_enlargement(path, profile, width_offsets, front_extensions):
     """Apply the legacy ROS orientation policy before the generic Scene drops that flag."""
     import rosbag2_py  # pyright: ignore[reportMissingImports]
     import yaml
-    from rclpy.serialization import (
-        deserialize_message,  # pyright: ignore[reportMissingImports]
+    from rclpy.serialization import (  # pyright: ignore[reportMissingImports]
+        deserialize_message,
     )
-    from rosidl_runtime_py.utilities import (
-        get_message,  # pyright: ignore[reportMissingImports]
+    from rosidl_runtime_py.utilities import (  # pyright: ignore[reportMissingImports]
+        get_message,
     )
     from t4scene_generation import SceneBuilder  # pyright: ignore[reportMissingImports]
 
@@ -298,8 +298,8 @@ class RosbagFrameReader:
     ):
         import yaml
         from t4scene.data.ego import EgoShape  # pyright: ignore[reportMissingImports]
-        from t4scene_generation import (
-            SceneBuilder,  # pyright: ignore[reportMissingImports]
+        from t4scene_generation import (  # pyright: ignore[reportMissingImports]
+            SceneBuilder,
         )
 
         if not math.isfinite(frame_interval_s) or frame_interval_s < 1 / SECOND_NS:
