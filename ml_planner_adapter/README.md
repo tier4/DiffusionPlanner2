@@ -65,10 +65,13 @@ needs Python development headers, pybind11 2.12 or later, and the
 when reading OSM geometry. The Humble distribution of that library links to
 ROS 2 runtime libraries.
 
-With a Python virtual environment active, install the binding into that environment:
+For bag-to-H5 generation, first build the pinned ROS and map packages using
+the [data workspace instructions](../README.md#build-the-bag-conversion-runtime).
+For standalone evaluation with a Python virtual environment active, install
+the binding into that environment:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@46ba4310495dcb26963c5f5ca6367c2c75c2acb5' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@889cd26105a24f85876c04017b7a8b87e4fb9027' 'pybind11>=2.12'
 cmake -S ml_planner_adapter -B build/ml_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DML_PLANNER_ADAPTER_WITH_PYTHON=ON \
