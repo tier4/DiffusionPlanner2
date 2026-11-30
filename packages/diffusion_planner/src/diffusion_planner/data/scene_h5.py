@@ -334,6 +334,14 @@ class RosbagFrameReader:
             self.source.observation_timestamps_ns(component), dtype=np.int64
         )
 
+    def _prepare_map(self) -> None:
+        if self._adapter is None:
+            geometry = _load_map(self.map_path)
+            self._adapter = import_module("ml_planner_adapter").SceneInputBuilder(
+                geometry
+            )
+            self._map = geometry
+
     def create_frame_record(self, frame_time_ns: int):
         """Use the preceding odometry stamp, rejecting a stale request or incomplete future."""
         from scipy.spatial.transform import Rotation
@@ -346,12 +354,10 @@ class RosbagFrameReader:
             raise ValueError(
                 f"Ego odometry does not cover the future horizon at {anchor}"
             )
-        if self._adapter is None:
-            self._map = _load_map(self.map_path)
-            self._adapter = import_module("ml_planner_adapter").SceneInputBuilder(
-                self._map
-            )
-        scene = self.source.build_window(anchor, f"{self.bag_path.name}-{anchor}")
+        self._prepare_map()
+        scene = self.source.build_recorded_window(
+            anchor, f"{self.bag_path.name}-{anchor}"
+        )
         scene.map = self._map
         scene.global_origin_3d = np.eye(4)
         scene.ego.shape = self._ego_shape
@@ -491,6 +497,8 @@ class BagFrameGenerator:
     def next_chunk(self, max_candidates: int):
         results = []
         until = min(self._index + max_candidates, self.num_candidates)
+        if until > self._index:
+            self._reader._prepare_map()
         for value in self._candidates[self._index : until]:
             anchor = int(value)
             try:

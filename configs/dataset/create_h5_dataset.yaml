@@ -19,7 +19,8 @@ frame_interval:
   valid: 0.1
   sft_train: ${.train}
   sft_valid: ${.valid}
-jobs: 200
+# Each worker keeps one bag of accepted observations in memory.
+jobs: 8
 # Optional cap on the number of bags processed per split.
 limit: null
 
