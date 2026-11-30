@@ -29,7 +29,6 @@ cmake --install build/diffusion_planner
 A colcon workspace can also build this CMake package with
 `colcon build --packages-up-to diffusion_planner_adapter`.
 The package installs its shared sampling profile at `share/diffusion_planner_adapter/config/window.yaml`.
-The core library neither reads bags nor subscribes to ROS topics.
 
 In a consumer project, call `find_package(diffusion_planner_adapter CONFIG REQUIRED)`
 and link `diffusion_planner::adapter`. When a Lanelet2 map arrives, call
@@ -64,11 +63,18 @@ Python development headers and pybind11 2.12 or later.
 
 For bag-to-H5 generation, first build the pinned ROS and map packages using
 the [data workspace instructions](../../README.md#build-the-bag-conversion-runtime).
-For standalone evaluation with a Python virtual environment active, install
-the binding into that environment:
+For standalone evaluation, activate your Python environment and install the SDK
+with its Lanelet2 bindings:
 
 ```sh
 python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@d40b93573a2ee40898838683be67493f9bce137d' 'pybind11>=2.12'
+```
+
+### Install the Python binding
+
+From the repository root, build and install into the active virtual environment.
+
+```sh
 cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
@@ -81,6 +87,8 @@ export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
 Use `diffusion_planner_adapter.window_profile()` to find the installed sampling profile from Python.
+
+### Convert a saved window
 
 For maps with Autoware regulatory elements, register those types in native
 Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
