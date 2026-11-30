@@ -26,6 +26,7 @@ members = [
 
 [tool.ruff]
 target-version = "py310"
+extend-exclude = ["ros2_ws"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -51,6 +52,7 @@ include = [
     "packages/diffusion_planner/src",
 ]
 exclude = [
+    "ros2_ws",
     "outputs",
     "checkpoints",
     "**/node_modules",

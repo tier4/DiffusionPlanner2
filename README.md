@@ -38,16 +38,11 @@ new shards from rosbags also requires the runtime described below.
 
 ### Build the bag conversion runtime
 
-Use a fresh shell and the same Python minor version as the ROS installation
-(Python 3.10 on Humble). The
-[`ros2_ws/diffusion_planner.repos`](ros2_ws/diffusion_planner.repos) pins the
-Autoware messages, map extensions and T4Scene used by this data workspace.
-This manifest imports external dependencies; colcon reads the adapter directly
-from `packages/diffusion_planner_adapter/` in this checkout. Recordings must use message schemas
-compatible with the pinned message version.
-Install the system prerequisites in the
-[T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation),
-then import and build the selected packages:
+Use the ROS installation's Python version in a fresh shell (Python 3.10 on
+Humble). The [workspace manifest](ros2_ws/diffusion_planner.repos) pins T4Scene
+and the Autoware messages and map extensions used to read recordings. Install
+the prerequisites in the [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation)
+before building the workspace.
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -68,29 +63,10 @@ source .venv/bin/activate
 uv pip install ros2_ws/src/deps/T4Scene "pybind11>=2.12"
 ```
 
-The map extension's Python package supplies the regulatory elements and map
-projectors used by the H5 reader. Use the Lanelet2 Python bindings from this
-ROS environment; the SDK's separate `maps` extra is unnecessary here.
-
-Install the adapter's optional Python binding into the same virtual environment:
-
-```bash
-cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
-  -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
-  -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
-  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
-cmake --build build/diffusion_planner_python --parallel
-cmake --install build/diffusion_planner_python
-export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-```
-
-Use `uv run --no-sync` to retain these locally installed bindings. The C++
-adapter itself is ROS-free; bag I/O, message decoding and Python map loading
-use this workspace's ROS and map packages. Autoware builds the same adapter
-source and sampling profile in its own workspace through its dependency
-manifest. Build and source the two workspaces separately so each uses its own
-ROS distribution and message versions; their installed binaries are separate.
+With the workspace sourced and the virtual environment active,
+[install the adapter's Python binding](packages/diffusion_planner_adapter/README.md#install-the-python-binding).
+Bag conversion uses the Lanelet2 bindings from this ROS environment. Run the
+exporter with `uv run --no-sync` to retain the locally installed bindings.
 
 ### Generate H5 shards
 
@@ -117,14 +93,11 @@ The Parquet index includes the ego pose in the Odometry pose frame as
 the source frame name; positions are in meters and quaternion components are
 unitless.
 
-The generator reads each rosbag into a T4Scene window at each selected
-odometry anchor, converts that window to model inputs and recorded labels, and
-writes raw `float32` tensors to H5. It does not create an intermediate Scene
-file. Past features only see observations available at the anchor odometry
-receipt, and future labels use the subsequent recording. The
-[sampling profile](packages/diffusion_planner_adapter/config/window.yaml) is shared with online
-inference, which requests zero future rows. Dataset curation and
-shard settings are in `configs/dataset/create_h5_dataset.yaml`.
+Each H5 sample contains raw model inputs and future labels from one T4Scene
+window. Inputs use observations available at the anchor odometry receipt.
+The [sampling profile](packages/diffusion_planner_adapter/config/window.yaml)
+is shared with online inference. Dataset curation and shard settings are in
+`configs/dataset/create_h5_dataset.yaml`.
 
 The generic reader retains the configured observations from one bag per worker.
 Set `jobs` according to available memory and bag length. The writer continues
@@ -197,6 +170,5 @@ uv run --package diffusion-planner python scripts/export/export_onnx.py \
   checkpoints/<checkpoint>
 ```
 
-The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
-parameters, topics, model compatibility, and launch instructions, see the
-[Autoware planning integration](https://github.com/tier4/pilot_auto_planning/pull/63).
+The exporter validates the generated ONNX models with ONNX Runtime. The ROS 2
+inference node is maintained in [pilot_auto_planning](https://github.com/tier4/pilot_auto_planning).

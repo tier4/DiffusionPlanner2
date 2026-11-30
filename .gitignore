@@ -10,7 +10,7 @@ wheels/
 .venv
 
 # ROS2 imported dependencies and build artifacts
-ros2_ws/src/
+ros2_ws/src/deps/
 build/
 install/
 log/
