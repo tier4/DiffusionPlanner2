@@ -44,7 +44,7 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
-SHARD_PRODUCER = "t4scene-ml-planner-v1"
+SHARD_PRODUCER = "t4scene-diffusion-planner-v1"
 
 
 hdf5plugin.register(filters="zstd")
@@ -193,7 +193,7 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     payload = json.dumps(
         {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
     ).encode()
-    profile = import_module("ml_planner_adapter").window_profile().read_bytes()
+    profile = import_module("diffusion_planner_adapter").window_profile().read_bytes()
     digest = hashlib.sha256(profile)
     digest.update(payload)
     return digest.hexdigest()

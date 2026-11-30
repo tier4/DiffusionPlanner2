@@ -11,8 +11,8 @@ Diffusion Planner is an autonomous-driving planner using diffusion models for tr
 - packages/diffusion_planner/
   - Core Python package: datasets, models, diffusion logic, visualization.
 
-- ml_planner_adapter/
-  - Standalone C++ and Python adapter for ML-Planner features and training labels.
+- diffusion_planner_adapter/
+  - Standalone C++ and Python adapter for Diffusion Planner features and training labels.
   - `config/window.yaml` is shared by offline bag conversion and online inference.
 
 - scripts/dataset/create_h5_dataset.py

@@ -85,7 +85,7 @@ def _load_map(path: Path):
             )
             point.set("lat", repr(gps.lat))
             point.set("lon", repr(gps.lon))
-        with TemporaryDirectory(prefix="ml-planner-local-osm-") as directory:
+        with TemporaryDirectory(prefix="diffusion-planner-local-osm-") as directory:
             osm = Path(directory) / "map.osm"
             ET.ElementTree(nodes).write(osm, encoding="utf-8")
             geometry, errors = lanelet2.io.loadRobust(str(osm), projector)
@@ -257,7 +257,7 @@ def _open_with_box_enlargement(path, profile, width_offsets, front_extensions):
     if mode == "file":
         # Humble decompresses next to the input files. Stage links to avoid writes
         # in the recording, which may live in read-only shared storage.
-        with TemporaryDirectory(prefix="ml-planner-file-bag-") as directory:
+        with TemporaryDirectory(prefix="diffusion-planner-file-bag-") as directory:
             staging = Path(directory)
             links = {}
             version = info["version"]
@@ -337,7 +337,7 @@ class RosbagFrameReader:
             wheel_base=vehicle_spec.wheel_base,
             base_link_to_rear_axle=0.0,
         )
-        profile = import_module("ml_planner_adapter").window_profile()
+        profile = import_module("diffusion_planner_adapter").window_profile()
         configuration = yaml.safe_load(profile.read_text())
         grid = configuration["grid"]
         self.history_ns = grid["history_steps"] * grid["interval_ns"]
@@ -360,9 +360,9 @@ class RosbagFrameReader:
     def _prepare_map(self) -> None:
         if self._adapter is None:
             geometry = _load_map(self.map_path)
-            self._adapter = import_module("ml_planner_adapter").SceneInputBuilder(
-                geometry
-            )
+            self._adapter = import_module(
+                "diffusion_planner_adapter"
+            ).SceneInputBuilder(geometry)
             self._map = geometry
 
     def create_frame_record(self, frame_time_ns: int):
