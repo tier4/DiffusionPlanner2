@@ -60,12 +60,11 @@ public:
         throw std::invalid_argument("Scene does not reference the builder's map resource");
       }
       const auto window = pb::from_proto(message);
-      auto result = neighbor_observation_timeout_s
-                      ? build_training_sample(
-                          window, *map_context_, traffic_light_timeout_s,
-                          *neighbor_observation_timeout_s)
-                      : build_scene_input(
-                          window, *map_context_, traffic_light_future, traffic_light_timeout_s);
+      auto result =
+        neighbor_observation_timeout_s
+          ? build_training_sample(
+              window, *map_context_, traffic_light_timeout_s, *neighbor_observation_timeout_s)
+          : build_scene_input(window, *map_context_, traffic_light_future, traffic_light_timeout_s);
       if (!result) {
         throw std::invalid_argument(result.error());
       }

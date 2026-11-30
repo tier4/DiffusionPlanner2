@@ -62,9 +62,10 @@ TrafficLightFeature select_traffic_light(
     return element.shape == TrafficLightShape::Circle ? 2 : 1;
   };
 
-  const auto best = std::max_element(
-    elements.begin(), elements.end(), [&](const auto & a, const auto & b) {
-      return std::make_tuple(priority(a), a.confidence) < std::make_tuple(priority(b), b.confidence);
+  const auto best =
+    std::max_element(elements.begin(), elements.end(), [&](const auto & a, const auto & b) {
+      return std::make_tuple(priority(a), a.confidence) <
+             std::make_tuple(priority(b), b.confidence);
     });
   if (best == elements.end() || best->color == TrafficLightColor::Unknown) {
     return {};

@@ -114,8 +114,7 @@ public:
    *
    * @param lanelet_map_ptr Shared pointer to the lanelet map.
    */
-  explicit LaneSegmentContext(
-    const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr);
+  explicit LaneSegmentContext(const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr);
 
   /// Select up to max_segments (nonnegative) from the preferred lane IDs in route order.
   std::vector<int64_t> select_route_segment_indices(

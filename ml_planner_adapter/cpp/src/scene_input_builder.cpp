@@ -409,7 +409,8 @@ std::vector<std::string> add_neighbor_tensors(
     const auto anchor = scene.timestamps_ns.at(current);
     const auto & annotations = *scene.annotations;
     // The producer has already checked tracking freshness for each available row.
-    rows = observation_rows(scene, first, current, annotations.available, annotations.timestamps_ns);
+    rows =
+      observation_rows(scene, first, current, annotations.available, annotations.timestamps_ns);
     rows.erase(rows.upper_bound(anchor), rows.end());
     const auto current_stamp =
       measurement_time(value_at(annotations.timestamps_ns, current), anchor);
@@ -441,9 +442,9 @@ std::vector<std::string> add_neighbor_tensors(
     }
   }
   tensors.emplace(
-    "neighbor_agents_past",
-    neighbor_poses(scene, rows, track_ids, scene_to_ego, scene.current_index - INPUT_T, kInputRows,
-                   std::nullopt));
+    "neighbor_agents_past", neighbor_poses(
+                              scene, rows, track_ids, scene_to_ego, scene.current_index - INPUT_T,
+                              kInputRows, std::nullopt));
   tensors.emplace("agent_shape", std::move(shapes));
   tensors.emplace("agent_label", std::move(labels));
   return track_ids;
@@ -666,7 +667,8 @@ SceneInputBuilderResult build_training_sample(
   const double traffic_light_timeout_s, const double neighbor_observation_timeout_s)
 {
   if (!std::isfinite(neighbor_observation_timeout_s) || neighbor_observation_timeout_s < 0.0) {
-    return tl::unexpected(std::string("neighbor observation timeout must be finite and nonnegative"));
+    return tl::unexpected(
+      std::string("neighbor observation timeout must be finite and nonnegative"));
   }
   auto sample =
     build_scene_input(scene, map_context, TrafficLightFuture::Recorded, traffic_light_timeout_s);
@@ -700,9 +702,9 @@ SceneInputBuilderResult build_training_sample(
     sample->tensors.emplace("ego_agent_future", std::move(motion));
     sample->tensors.emplace("turn_indicators_future", std::move(indicators));
     sample->tensors.emplace(
-      "neighbor_agents_future",
-      neighbor_poses(scene, observations, sample->selected_track_ids, scene_to_ego, current + 1,
-                     kOutputRows, neighbor_observation_timeout_s));
+      "neighbor_agents_future", neighbor_poses(
+                                  scene, observations, sample->selected_track_ids, scene_to_ego,
+                                  current + 1, kOutputRows, neighbor_observation_timeout_s));
     return sample;
   } catch (const std::logic_error & error) {
     return tl::unexpected(std::string(error.what()));
