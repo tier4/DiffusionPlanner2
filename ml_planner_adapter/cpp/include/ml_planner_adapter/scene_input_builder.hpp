@@ -43,8 +43,9 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 
 /// Convert one 10 Hz T4Scene window at current_index. Map context must use scene.map's
 /// native geometry; the Scene's map registration is applied for each window.
-/// Produces raw model features for one frame, with no batch dimension. Call normalize_input_data for inference
-/// and supply initial_noise separately. Recorded mode reads only future traffic lights.
+/// Produces raw model features for one frame, with no batch dimension. Call normalize_input_data
+/// for inference and supply initial_noise separately. Recorded mode reads only future traffic
+/// lights.
 SceneInputBuilderResult build_scene_input(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
   TrafficLightFuture traffic_light_future = TrafficLightFuture::Infer,
