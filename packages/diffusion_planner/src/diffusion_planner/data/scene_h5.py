@@ -50,8 +50,6 @@ def _load_map(path: Path):
     from t4scene.data.map import MapData  # pyright: ignore[reportMissingImports]
 
     info = path.with_name("map_projector_info.yaml")
-    details = yaml.safe_load(info.read_text()) if info.is_file() else {}
-    details = details or {}
     nodes = ET.parse(path).getroot()
     points = nodes.findall("node")
     tags = {
@@ -60,23 +58,28 @@ def _load_map(path: Path):
         }
         for point in points
     }
-    local_tags = bool(tags) and all(
-        "local_x" in tag and "local_y" in tag for tag in tags.values()
-    )
-    kind = details.get("projector_type", "Local" if local_tags else "MGRS")
-    if kind == "Local":
-        if not local_tags:
-            raise ValueError(
-                f"Local projection needs local_x and local_y on every OSM node: {path}"
-            )
+    if info.is_file():
+        details = yaml.safe_load(info.read_text())
+        kind = details["projector_type"]
+    else:
+        details = {}
+        # Autoware recognizes a legacy local map by zero GPS on every node.
+        has_gps = any(
+            float(p.attrib["lat"]) != 0.0 or float(p.attrib["lon"]) != 0.0
+            for p in points
+        )
+        kind = "MGRS" if has_gps else "Local"
+    local = kind in ("Local", "local")
+    xy_scale = 1.0
+    if local:
         projector = lanelet2.projection.MercatorProjector(lanelet2.io.Origin(0.0, 0.0))
         # Use local coordinates to assemble the topology even if the GPS tags are placeholders.
         for point in points:
             coordinates = tags[int(point.attrib["id"])]
             gps = projector.reverse(
                 lanelet2.core.BasicPoint3d(
-                    float(coordinates["local_x"]),
-                    float(coordinates["local_y"]),
+                    float(coordinates.get("local_x", 0.0)),
+                    float(coordinates.get("local_y", 0.0)),
                     float(coordinates.get("ele", 0.0)),
                 )
             )
@@ -86,31 +89,12 @@ def _load_map(path: Path):
             osm = Path(directory) / "map.osm"
             ET.ElementTree(nodes).write(osm, encoding="utf-8")
             geometry, errors = lanelet2.io.loadRobust(str(osm), projector)
-        for point in geometry.pointLayer:
-            coordinates = tags[point.id]
-            point.x = float(coordinates["local_x"])
-            point.y = float(coordinates["local_y"])
-        for lane in geometry.laneletLayer:
-            lane.resetCache()
-        # The first load built search indices before restoring the exact local coordinates.
-        rebuilt = lanelet2.core.LaneletMap()
-        for layer in (
-            "pointLayer",
-            "lineStringLayer",
-            "polygonLayer",
-            "regulatoryElementLayer",
-            "laneletLayer",
-            "areaLayer",
-        ):
-            for item in getattr(geometry, layer):
-                rebuilt.add(item)
-        geometry = rebuilt
     else:
         projectors = {
             "MGRS": projection.MGRSProjector,
             "TransverseMercator": projection.TransverseMercatorProjector,
             "LocalCartesian": lanelet2.projection.LocalCartesianProjector,
-            "UTM": lanelet2.projection.UtmProjector,
+            "LocalCartesianUTM": lanelet2.projection.UtmProjector,
         }
         if kind not in projectors:
             raise ValueError(f"Unsupported map projection {kind!r}: {path}")
@@ -129,14 +113,47 @@ def _load_map(path: Path):
                 origin = lanelet2.io.Origin(
                     float(origin["latitude"]),
                     float(origin["longitude"]),
-                    float(origin.get("altitude", 0.0)),
+                    0.0,  # Autoware sets the map projection origin at zero altitude.
                 )
             except KeyError as error:
                 raise ValueError(f"Missing map origin for {kind}: {path}") from error
             projector = projectors[kind](origin)
+            if kind == "TransverseMercator":
+                # The Python binding fixes k0 at 0.9996. Both axes of the native
+                # origin-relative projection are linear in k0; elevation is independent.
+                scale = float(np.float32(details.get("scale_factor", 0.9996)))
+                if not math.isfinite(scale) or scale <= 0:
+                    raise ValueError(
+                        f"Invalid TransverseMercator scale factor: {scale}"
+                    )
+                xy_scale = scale / 0.9996
         geometry, errors = lanelet2.io.loadRobust(str(path), projector)
     if errors:
         raise ValueError(f"Could not load Lanelet2 map {path}: {errors[:3]}")
+    if local or xy_scale != 1.0:
+        for point in geometry.pointLayer:
+            if local:
+                coordinates = tags[point.id]
+                point.x = float(coordinates.get("local_x", 0.0))
+                point.y = float(coordinates.get("local_y", 0.0))
+            else:
+                point.x *= xy_scale
+                point.y *= xy_scale
+        # The Lanelet2 layers index positions at insertion time.
+        for lane in geometry.laneletLayer:
+            lane.resetCache()
+        rebuilt = lanelet2.core.LaneletMap()
+        for layer in (
+            "pointLayer",
+            "lineStringLayer",
+            "polygonLayer",
+            "regulatoryElementLayer",
+            "laneletLayer",
+            "areaLayer",
+        ):
+            for item in getattr(geometry, layer):
+                rebuilt.add(item)
+        geometry = rebuilt
     if not all(
         math.isfinite(value)
         for point in geometry.pointLayer
