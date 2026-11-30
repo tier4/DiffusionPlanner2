@@ -17,10 +17,10 @@ normalized NumPy arrays by default.
 
 Build with a C++17 compiler, CMake, the installed T4Scene SDK, Lanelet2 Core,
 Boost, Eigen3, xtensor and tl-expected. Set `CMAKE_PREFIX_PATH` to the install
-prefixes of any dependencies outside the system search path. From this checkout:
+prefixes of any dependencies outside the system search path. From the repository root:
 
 ```sh
-cmake -S diffusion_planner_adapter -B build/diffusion_planner -DCMAKE_BUILD_TYPE=Release \
+cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PWD/install"
 cmake --build build/diffusion_planner --parallel
 cmake --install build/diffusion_planner
@@ -63,13 +63,13 @@ Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
 Python development headers and pybind11 2.12 or later.
 
 For bag-to-H5 generation, first build the pinned ROS and map packages using
-the [data workspace instructions](../README.md#build-the-bag-conversion-runtime).
+the [data workspace instructions](../../README.md#build-the-bag-conversion-runtime).
 For standalone evaluation with a Python virtual environment active, install
 the binding into that environment:
 
 ```sh
 python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@d40b93573a2ee40898838683be67493f9bce137d' 'pybind11>=2.12'
-cmake -S diffusion_planner_adapter -B build/diffusion_planner_python \
+cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
   -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
   -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \

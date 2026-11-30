@@ -103,7 +103,7 @@ rejects any other shard.
 
 `steering_tire_angle` is `SteeringReport.steering_tire_angle` in radians from the
 `steering_status` topic (`/vehicle/status/steering_status`), linearly interpolated on the
-ego time grid using the limits in the [shared T4Scene sampling profile](../diffusion_planner_adapter/config/window.yaml).
+ego time grid using the limits in the [shared T4Scene sampling profile](../packages/diffusion_planner_adapter/config/window.yaml).
 
 ### Lane geometry and type separation
 
