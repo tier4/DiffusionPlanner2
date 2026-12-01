@@ -220,7 +220,8 @@ def _open_with_box_enlargement(path, profile, width_offsets, front_extensions):
     builder = SceneBuilder(profile)
     tracked = builder.topic("annotations")
     topics = [
-        builder.topic(component) for component in (*TOPIC_COMPONENTS.values(), "route")
+        builder.topic(component)
+        for component in (*TOPIC_COMPONENTS.values(), "route", "acceleration")
     ]
     info = yaml.safe_load((path / "metadata.yaml").read_text())[
         "rosbag2_bagfile_information"
