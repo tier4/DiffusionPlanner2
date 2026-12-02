@@ -41,7 +41,7 @@ new shards from rosbags also requires the runtime described below.
 Use the ROS installation's Python version in a fresh shell (Python 3.10 on
 Humble). The [workspace manifest](ros2_ws/diffusion_planner.repos) pins T4Scene
 and the Autoware messages and map extensions used to read recordings. Install
-the prerequisites in the [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/main/ros2/t4scene_generation)
+the prerequisites in the [T4Scene generation guide](https://github.com/tier4/T4Scene/tree/v0.1.0/ros2/t4scene_generation)
 before building the workspace.
 
 ```bash
