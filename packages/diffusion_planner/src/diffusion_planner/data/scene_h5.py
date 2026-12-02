@@ -212,6 +212,10 @@ def validate_timeouts(
             raise ValueError(f"{name} must be finite and nonnegative: {value}")
 
 
+class _NoActiveRoute(ValueError):
+    """The recording has no active route at the decision receipt."""
+
+
 class RosbagFrameReader:
     """Read selected anchors and retain one adapter map context for the bag."""
 
@@ -295,10 +299,14 @@ class RosbagFrameReader:
             raise ValueError(
                 f"Ego odometry does not cover the future horizon at {anchor}"
             )
-        self._prepare_map()
         scene = self.source.build_recorded_window(
             anchor, f"{self.bag_path.name}-{anchor}"
         )
+        if scene.route is None:
+            raise _NoActiveRoute(
+                f"No active route at the odometry receipt for {anchor}"
+            )
+        self._prepare_map()
         scene.map = self._map
         scene.global_origin_3d = np.eye(4)
         scene.ego.shape = self._ego_shape
@@ -446,6 +454,8 @@ class BagFrameGenerator:
             anchor = int(value)
             try:
                 results.append(self._reader.create_frame_record(anchor))
+            except _NoActiveRoute:
+                continue
             except ValueError as error:
                 self.failed_frames += 1
                 self.warnings.append(f"frame {anchor} could not be created: {error}")
