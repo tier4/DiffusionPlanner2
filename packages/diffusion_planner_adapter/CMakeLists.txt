@@ -7,7 +7,7 @@ find_package(tl-expected CONFIG REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(xtensor REQUIRED)
 find_package(lanelet2_core REQUIRED)
-find_package(t4scene CONFIG REQUIRED)
+find_package(t4scene 0.1.0 EXACT CONFIG REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   cpp/src/map.cpp
