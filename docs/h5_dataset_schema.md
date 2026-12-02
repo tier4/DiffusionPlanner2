@@ -43,8 +43,8 @@ the ego frame at `frame_time_ns`.
 | `num_frames` | Number of stored frames, `N` |
 | `frame_interval_s` | Interval used when selecting frames |
 | `pose_frame_id` | Source Odometry pose frame name |
-| `traffic_light_timeout_s` | Maximum accepted traffic-light observation age |
-| `neighbor_observation_timeout_s` | Maximum accepted tracked-object observation age |
+| `traffic_light_timeout_s` | Adapter limit on traffic-light observation age, in seconds. The bundled offline profile retains groups for at most 0.2 s. |
+| `neighbor_observation_timeout_s` | Maximum tracked-object observation age for future labels, in seconds |
 | `agent_width_offsets` | JSON `{"car": m, "truck": m, "bus": m}` added to the tracked vehicle box widths |
 | `agent_front_extensions` | JSON `{"car": m, "truck": m, "bus": m}` added to the front of the tracked vehicle boxes (older files have neither attribute: nothing added) |
 | `packed_frame_layout` | JSON `{"keys": [...], "shapes": [...]}` of the packed frame row |
@@ -99,7 +99,7 @@ rejects any other shard.
 | `road_borders` | `(N, 30, 20, 2)` | `[x, y]` polyline points |
 | `goal_pose` | `(N, 4)` | `[x, y, cos_yaw, sin_yaw]` |
 | `ego_shape` | `(N, 4)` | `[base_link_to_front, vehicle_length, vehicle_width, wheel_base]` |
-| `turn_indicators` | `(N, 31)` | `TurnIndicatorsReport.report` history |
+| `turn_indicators` | `(N, 31)` | History encoded as 0 for unknown, 1 for disabled, 2 for left and 3 for right. T4Scene hazard maps to 0. |
 
 `steering_tire_angle` is `SteeringReport.steering_tire_angle` in radians from the
 `steering_status` topic (`/vehicle/status/steering_status`), linearly interpolated on the
@@ -160,7 +160,7 @@ additional binary attribute.
 |---|---:|---|
 | `ego_agent_future` | `(N, 80, 7)` | `[x, y, cos_yaw, sin_yaw, velocity, steering_tire_angle, yaw_rate]` |
 | `neighbor_agents_future` | `(N, 320, 80, 4)` | `[x, y, cos_yaw, sin_yaw]` |
-| `turn_indicators_future` | `(N, 80)` | `TurnIndicatorsReport.report` future sequence |
+| `turn_indicators_future` | `(N, 80)` | Future indicators use the history encoding. Indicator loss ignores 0. |
 | `lane_traffic_light_future` | `(N, 140, 80, 6)` | Future lane-associated traffic-light states |
 
 Unused or unavailable padded elements are all-zero. For pose sequences, a valid pose

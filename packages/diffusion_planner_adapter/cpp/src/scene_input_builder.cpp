@@ -176,9 +176,10 @@ void write_ego_row(
   const auto steering = value_at(ego.tire_steering_angles, row).value_or(0.0);
   const auto indicator = value_at(ego.turn_indicators, row).value_or(0);
   require(std::isfinite(steering), "invalid T4Scene steering angle");
-  require(indicator >= 0 && indicator <= 3, "invalid T4Scene turn indicator");
+  require(indicator >= 0 && indicator <= 4, "invalid T4Scene turn indicator");
   motions(i, EGO_AGENT_PAST_IDX_STEERING) = static_cast<float>(steering);
-  indicators(i) = static_cast<float>(indicator);
+  // The model has no hazard class. Use its unknown input and ignore the indicator target.
+  indicators(i) = indicator == 4 ? 0.0F : static_cast<float>(indicator);
 }
 
 void add_ego_tensors(
@@ -436,6 +437,7 @@ std::vector<std::string> add_neighbor_tensors(
       }
     }
   }
+  // Online and training both hold the last pose through history gaps for anchor tracks.
   tensors.emplace(
     "neighbor_agents_past", neighbor_poses(
                               scene, rows, track_ids, scene_to_ego, scene.current_index - INPUT_T,
@@ -590,8 +592,18 @@ SceneInputBuilderResult build_scene_input(
     require(goal_pose.has_value(), "T4Scene requires a known current goal pose");
 
     const Eigen::Matrix4d ego_to_map = scene_to_map(scene) * *ego_pose;
-    const Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
+    const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
+    Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
+    if (!scene.map->has_elevation.value_or(true)) {
+      // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
+      // every in-range map feature eligible for the same-level selection.
+      map_to_ego.setIdentity();
+      map_to_ego.topLeftCorner<2, 2>() = Eigen::Rotation2Dd(-center_yaw).toRotationMatrix();
+      map_to_ego.block<2, 1>(0, 3) =
+        -map_to_ego.topLeftCorner<2, 2>() * ego_to_map.block<2, 1>(0, 3);
+      map_to_ego.row(2).setZero();
+    }
 
     TensorMap tensors;
     add_ego_tensors(tensors, scene, scene_to_ego);
@@ -616,7 +628,6 @@ SceneInputBuilderResult build_scene_input(
     tensors.emplace("lane_traffic_light_future", std::move(future));
 
     const auto route = current_route_lane_ids(scene);
-    const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     const auto route_segments = map_context.select_route_segment_indices(
       route, map_to_ego, static_cast<float>(ego_to_map(0, 3)), static_cast<float>(ego_to_map(1, 3)),
       center_yaw, NUM_SEGMENTS_IN_ROUTE);

@@ -44,7 +44,7 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
-SHARD_PRODUCER = "t4scene-diffusion-planner-v2"
+SHARD_PRODUCER = "t4scene-diffusion-planner-v3"
 
 
 hdf5plugin.register(filters="zstd")
@@ -614,8 +614,11 @@ def main(config: DictConfig) -> None:
                 split_frames[entry.split] += result.table.num_rows
                 total_frames += result.table.num_rows
                 progress.set_postfix(frames=total_frames, resumed=resumed_bags)
-        if not writers and not config.overwrite:
-            raise RuntimeError("no bag produced any valid frame")
+        if not writers:
+            raise RuntimeError(
+                f"no bag produced any valid frame ({failed_frames} frame generation failures). "
+                f"Bag log at {warning_log_path}"
+            )
         written_splits = [split for split in splits if split in writers]
         for writer in writers.values():
             writer.close()

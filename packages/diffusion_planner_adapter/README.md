@@ -143,6 +143,10 @@ to `build()` for raw features.
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
+With `scene.map.has_elevation = false`, all map features use the ego position
+and heading in XY. Maps with elevation use the full pose and the same-level
+filter for lane geometry, intersection areas, stop lines and road borders.
+
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
 `TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic
@@ -152,3 +156,6 @@ The Scene generator selects the groups available in each traffic-light row.
 The adapter does not fill missing groups from other rows. It checks freshness
 using each group's source timestamp, or the batch timestamp if the group has
 no element timestamps. Source timestamps must agree within a group.
+The bundled online and offline profiles retain traffic-light groups for up to
+200 ms. A smaller `traffic_light_timeout_s` tightens that limit. To use older
+observations, generate the Scene with a larger group age limit as well.

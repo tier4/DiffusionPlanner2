@@ -16,8 +16,11 @@
 
 #include "diffusion_planner_adapter/dimensions.hpp"
 
+#include <Eigen/Geometry>
+
 #include <gtest/gtest.h>
 #include <lanelet2_core/primitives/BasicRegulatoryElements.h>
+#include <lanelet2_core/primitives/Polygon.h>
 
 #include <cstdint>
 #include <memory>
@@ -119,6 +122,53 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   EXPECT_EQ(result->tensors.count("initial_noise"), 0U);
 }
 
+TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
+{
+  const auto map = make_map();
+  const auto point = [](double x, double y) {
+    return lanelet::Point3d(lanelet::utils::getId(), x, y, 0.0);
+  };
+  lanelet::LineString3d border(lanelet::utils::getId(), {point(0.0, 3.0), point(30.0, 3.0)});
+  border.setAttribute("type", "road_border");
+  map->add(border);
+  lanelet::LineString3d stop(lanelet::utils::getId(), {point(5.0, -2.0), point(5.0, 2.0)});
+  stop.setAttribute("type", "stop_line");
+  map->add(stop);
+  lanelet::Polygon3d intersection(
+    lanelet::utils::getId(), {point(5.0, -3.0), point(5.0, 3.0), point(9.0, 0.0)});
+  intersection.setAttribute("type", "intersection_area");
+  map->add(intersection);
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.map->has_elevation = false;
+  const auto level = build_scene_input(scene, *context);
+  ASSERT_TRUE(level.has_value()) << level.error();
+
+  const Eigen::Isometry3d anchor = Eigen::Translation3d(1.0, 0.0, 25.0) *
+                                   Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitY()) *
+                                   Eigen::AngleAxisd(0.1, Eigen::Vector3d::UnitX());
+  for (size_t row = 0; row < 4; ++row) {
+    for (size_t column = 0; column < 4; ++column) {
+      scene.ego->poses_3d->set(current_index * 16 + row * 4 + column, anchor.matrix()(row, column));
+    }
+  }
+  const auto tilted = build_scene_input(scene, *context);
+  ASSERT_TRUE(tilted.has_value()) << tilted.error();
+  EXPECT_DOUBLE_EQ(tilted->ego_to_map(2, 3), 25.0);
+  EXPECT_EQ(tilted->tensors.at("route_waypoints"), level->tensors.at("route_waypoints"));
+
+  scene.map->has_elevation = true;
+  const auto elevated = build_scene_input(scene, *context);
+  ASSERT_TRUE(elevated.has_value()) << elevated.error();
+  for (const auto * key : {"lanes", "road_borders", "stop_lines", "intersection_area"}) {
+    const auto & reference = level->tensors.at(key);
+    const xt::xarray<float> zeros = xt::zeros<float>(reference.shape());
+    EXPECT_NE(reference, zeros) << key;
+    EXPECT_EQ(tilted->tensors.at(key), reference) << key;
+    EXPECT_EQ(elevated->tensors.at(key), zeros) << key;
+  }
+}
+
 TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)
 {
   const auto map = make_map();
@@ -140,6 +190,40 @@ TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)
   const auto changed = build_scene_input(scene, *context, TrafficLightFuture::Recorded);
   ASSERT_TRUE(changed.has_value()) << changed.error();
   EXPECT_EQ(baseline->tensors, changed->tensors);
+}
+
+TEST(SceneInputBuilder, HazardIndicatorsPreserveTheWindow)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  scene.ego->turn_indicators->set(current_index - 2, 2);
+  scene.ego->turn_indicators->set(current_index - 1, 4);
+  scene.ego->turn_indicators->set(current_index, 4);
+  scene.ego->turn_indicators->set(current_index + 1, 4);
+  scene.ego->turn_indicators->set(current_index + 2, 3);
+  scene.validate();
+
+  const auto online = build_scene_input(scene, *context);
+  ASSERT_TRUE(online.has_value()) << online.error();
+  const auto & history = online->tensors.at("turn_indicators");
+  EXPECT_FLOAT_EQ(history(INPUT_T - 2), 2.0F);
+  EXPECT_FLOAT_EQ(history(INPUT_T - 1), 0.0F);
+  EXPECT_FLOAT_EQ(history(INPUT_T), 0.0F);
+
+  const auto training = build_training_sample(scene, *context);
+  ASSERT_TRUE(training.has_value()) << training.error();
+  EXPECT_EQ(training->tensors.at("turn_indicators"), history);
+  EXPECT_FLOAT_EQ(training->tensors.at("turn_indicators_future")(0), 0.0F);
+  EXPECT_FLOAT_EQ(training->tensors.at("turn_indicators_future")(1), 3.0F);
+
+  scene.ego->turn_indicators->set(current_index, 5);
+  const auto invalid = build_scene_input(scene, *context);
+  ASSERT_FALSE(invalid.has_value());
+  EXPECT_EQ(invalid.error(), "invalid T4Scene turn indicator");
 }
 
 TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
