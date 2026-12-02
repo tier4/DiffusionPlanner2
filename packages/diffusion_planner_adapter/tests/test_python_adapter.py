@@ -167,3 +167,56 @@ def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
     actual = builder.build(scene, validate=False)["tensors"]
     for name, value in baseline.items():
         np.testing.assert_array_equal(actual[name], value)
+
+
+def test_build_windows_of_an_opened_range_by_anchor(scene):
+    # 41 rows: the fixture's 31 and ten more, so anchors 30 to 40 have a full history.
+    frames = scene.frames
+    last = frames[-1]
+    for step in range(1, 11):
+        timestamp = last.timestamp_ns + step * 100_000_000
+        pose = last.ego_status.ego_pose_3d.copy()
+        pose[0, 3] += step / 10
+        frames.append(
+            replace(
+                last,
+                frame_index=last.frame_index + step,
+                timestamp_ns=timestamp,
+                ego_status=replace(
+                    last.ego_status, ego_pose_3d=pose, odometry_timestamp_ns=timestamp
+                ),
+                annotations=replace(
+                    last.annotations,
+                    timestamp_ns=timestamp,
+                    boxes=replace(
+                        last.annotations.boxes,
+                        positions=np.array([[pose[0, 3] + 10, 0.0, 0.0]]),
+                    ),
+                ),
+            )
+        )
+    recording = T4Scene.from_frames(scene.scene_metadata, frames)
+    builder = SceneInputBuilder(recording.map)
+    opened = builder.open_range(recording)
+    assert len(opened) == 41
+
+    for anchor in (40, 30, 35):  # any order: a range keeps no state between anchors
+        recording.current_index = anchor
+        expected = builder.build(recording)
+        actual = builder.build_at(opened, anchor)
+        assert actual["selected_track_ids"] == expected["selected_track_ids"]
+        np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
+        for name, value in expected["tensors"].items():
+            np.testing.assert_array_equal(actual["tensors"][name], value)
+
+    # The stored bytes of the Scene open the same range without a Python decode.
+    stored = builder._payload(recording, True)
+    from_bytes = builder.build_at(builder.open_range(stored), 35)
+    recording.current_index = 35
+    for name, value in builder.build(recording)["tensors"].items():
+        np.testing.assert_array_equal(from_bytes["tensors"][name], value)
+
+    with pytest.raises(ValueError, match="outside the Scene range"):
+        builder.build_at(opened, 41)
+    with pytest.raises(ValueError):
+        builder.build_at(opened, 5)  # fewer than 30 history rows
