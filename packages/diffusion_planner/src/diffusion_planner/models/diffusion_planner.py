@@ -108,7 +108,6 @@ class DiffusionPlanner(nn.Module):
             x,
             scene,
             scene_mask,
-            input_data["ego_agent_past"][:, -1, :TRAJECTORY_DIM],
             time,
             scene_keys,
         )
@@ -139,10 +138,9 @@ class DiffusionPlanner(nn.Module):
         (neighbors are not predicted).
         """
         scene, scene_mask = self.scene_encoder(input_data)
-        ego_pose = input_data["ego_agent_past"][:, -1, :TRAJECTORY_DIM]
         ego = sample(
             x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, ego_pose, time
+                state, scene, scene_mask, time
             ),
             initial_state=initial_noise[:, 0],
             num_steps=num_steps,
