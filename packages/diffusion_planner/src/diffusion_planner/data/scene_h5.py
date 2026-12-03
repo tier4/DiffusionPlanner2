@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,6 +36,15 @@ class VehicleParameters:
     vehicle_length: float
     vehicle_width: float
     wheel_base: float
+
+
+@lru_cache(maxsize=4)
+def _map_adapter(path: Path, _map_stamp: int, _projection_stamp: int | None):
+    """Share a native map and its feature context across bags on the same worker."""
+    geometry = _load_map(path)
+    return geometry, import_module("diffusion_planner_adapter").SceneInputBuilder(
+        geometry
+    )
 
 
 def _load_map(path: Path):
@@ -281,11 +291,13 @@ class RosbagFrameReader:
 
     def _prepare_map(self) -> None:
         if self._adapter is None:
-            geometry = _load_map(self.map_path)
-            self._adapter = import_module(
-                "diffusion_planner_adapter"
-            ).SceneInputBuilder(geometry)
-            self._map = geometry
+            path = self.map_path.resolve()
+            projector = path.with_name("map_projector_info.yaml")
+            self._map, self._adapter = _map_adapter(
+                path,
+                path.stat().st_mtime_ns,
+                projector.stat().st_mtime_ns if projector.is_file() else None,
+            )
 
     def create_frame_record(self, frame_time_ns: int):
         """Use the preceding odometry stamp, rejecting a stale request or incomplete future."""
@@ -391,7 +403,13 @@ class BagFrameGenerator:
         )
         self.all_frames = len(anchors)
         needed = ("turn_indicators", "steering_status", "tracked_objects")
-        if not route.size or any(not timestamps[key].size for key in needed):
+        missing = [key for key in needed if not timestamps[key].size]
+        if not route.size:
+            missing.append("route")
+        if missing:
+            self.warnings.append(
+                f"no observations for required components: {', '.join(missing)}"
+            )
             return
         first = (
             max(odometry[0], *(timestamps[name][0] for name in needed))

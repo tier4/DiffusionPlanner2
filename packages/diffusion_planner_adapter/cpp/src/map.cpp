@@ -638,14 +638,14 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
       transform_matrix * Eigen::Vector4d(point.x(), point.y(), point.z(), 1.0);
     return LanePoint(transformed_point.x(), transformed_point.y(), transformed_point.z());
   };
-  auto calc_distance = [&](const LanePoint & point) {
-    const LanePoint transformed_point = to_ego_frame(point);
-    return std::hypot(transformed_point.x(), transformed_point.y());
+  auto calc_distance = [](const LanePoint & point) {
+    return std::hypot(point.x(), point.y());
   };
 
   // Step 1: Compute distances
   std::vector<ColWithDistance> distances;
   distances.reserve(lanelet_map_.lane_segments.size());
+  Polyline centerline_in_ego_frame;
 
   for (size_t i = 0; i < lanelet_map_.lane_segments.size(); ++i) {
     const LaneSegment & segment = lanelet_map_.lane_segments[i];
@@ -660,7 +660,7 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
       continue;
     }
 
-    Polyline centerline_in_ego_frame;
+    centerline_in_ego_frame.clear();
     centerline_in_ego_frame.reserve(centerline.size());
     std::transform(
       centerline.begin(), centerline.end(), std::back_inserter(centerline_in_ego_frame),
@@ -674,7 +674,9 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
     // first point of the next segment, we use (centerline.size() - 2) to avoid obtaining the same
     // distance for adjacent segments.
     const float distance_squared =
-      std::min(calc_distance(centerline.front()), calc_distance(centerline[centerline.size() - 2]));
+      std::min(
+        calc_distance(centerline_in_ego_frame.front()),
+        calc_distance(centerline_in_ego_frame[centerline.size() - 2]));
     distances.push_back({static_cast<int64_t>(i), distance_squared});
   }
 
@@ -947,17 +949,20 @@ bool is_segment_inside(const LaneSegment & segment, const Eigen::Matrix4d & tran
 
 bool is_on_ego_level(const Polyline & points_in_ego_frame)
 {
-  const auto closest = std::min_element(
-    points_in_ego_frame.begin(), points_in_ego_frame.end(),
-    [](const LanePoint & a, const LanePoint & b) {
-      return std::hypot(a.x(), a.y()) < std::hypot(b.x(), b.y());
-    });
   using constants::MAX_SAME_LEVEL_HEIGHT_DIFF_M;
   using constants::SAME_LEVEL_HEIGHT_DIFF_PER_DISTANCE;
-  if (closest == points_in_ego_frame.end()) {
+  if (points_in_ego_frame.empty()) {
     return false;
   }
-  const double distance = std::hypot(closest->x(), closest->y());
+  auto closest = points_in_ego_frame.begin();
+  double distance = std::hypot(closest->x(), closest->y());
+  for (auto it = std::next(closest); it != points_in_ego_frame.end(); ++it) {
+    const double candidate = std::hypot(it->x(), it->y());
+    if (candidate < distance) {
+      closest = it;
+      distance = candidate;
+    }
+  }
   return std::abs(closest->z()) <=
          MAX_SAME_LEVEL_HEIGHT_DIFF_M + SAME_LEVEL_HEIGHT_DIFF_PER_DISTANCE * distance;
 }

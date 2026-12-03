@@ -9,7 +9,9 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import lru_cache
 from importlib import import_module
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +196,36 @@ def validate_chunk(
     return num_frames
 
 
+@lru_cache(maxsize=1)
+def native_producer_fingerprint() -> bytes:
+    """Hash the installed SDK and adapter code loaded by this Linux ROS worker."""
+    adapter = import_module("diffusion_planner_adapter")
+    generator = import_module("t4scene_generation")
+    modules = {
+        Path(adapter.__file__),
+        Path(generator.__file__),
+        Path(import_module("diffusion_planner_adapter._native").__file__),
+        Path(import_module("t4scene_generation._native").__file__),
+    }
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        parts = line.split(maxsplit=5)
+        if len(parts) == 6:
+            library = Path(parts[5])
+            if library.name.startswith(
+                ("libdiffusion_planner_adapter.so", "libt4scene")
+            ):
+                modules.add(library)
+    digest = hashlib.sha256(version("t4scene").encode())
+    for path in sorted(modules, key=lambda p: (p.name, str(p))):
+        digest.update(path.name.encode())
+        with path.open("rb") as binary:
+            content = hashlib.sha256()
+            for block in iter(lambda: binary.read(1024 * 1024), b""):
+                content.update(block)
+            digest.update(content.digest())
+    return digest.digest()
+
+
 def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
     """Identify settings that affect the shard, independent of where it is written."""
     settings = asdict(config)
@@ -210,6 +242,7 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     profile = import_module("diffusion_planner_adapter").window_profile().read_bytes()
     digest = hashlib.sha256(profile)
     digest.update(payload)
+    digest.update(native_producer_fingerprint())
     return digest.hexdigest()
 
 
@@ -577,7 +610,7 @@ def main(config: DictConfig) -> None:
         temporary_index.unlink(missing_ok=True)
     warning_log_path = index_root / datetime.now().strftime("%Y-%m-%d-%H-%M-%S.log")
     writers: dict[str, pq.ParquetWriter] = {}
-    empty_shards: list[Path] = []
+    empty_shards: list[tuple[str, Path]] = []
     split_frames = dict.fromkeys(splits, 0)
     split_bags = {split: sum(e.split == split for e in entries) for split in splits}
     total_frames = failed_frames = skipped_bags = empty_bags = resumed_bags = 0
@@ -595,24 +628,33 @@ def main(config: DictConfig) -> None:
             for entry, result in progress:
                 for warning in result.warnings:
                     warning_log.write(f"{entry.bag_path}: {warning}\n")
+                table = result.table
+                if table is not None and table.num_rows == 0:
+                    table = None
+                if table is None and not result.skipped:
+                    empty_bags += 1
+                    warning_log.write(
+                        f"{entry.bag_path}: bag produced no valid frames\n"
+                    )
                 warning_log.flush()
                 failed_frames += result.failed_frames
                 skipped_bags += int(result.skipped)
                 resumed_bags += int(result.resumed)
-                if result.table is None or result.table.num_rows == 0:
-                    empty_bags += int(not result.skipped)
+                if table is None:
                     if config.overwrite:
-                        empty_shards.append(output_root / h5_relative_path(entry))
+                        empty_shards.append(
+                            (entry.split, output_root / h5_relative_path(entry))
+                        )
                     continue
                 writer = writers.get(entry.split)
                 if writer is None:
                     writer = pq.ParquetWriter(
-                        temporary_indexes[entry.split], result.table.schema
+                        temporary_indexes[entry.split], table.schema
                     )
                     writers[entry.split] = writer
-                writer.write_table(result.table)
-                split_frames[entry.split] += result.table.num_rows
-                total_frames += result.table.num_rows
+                writer.write_table(table)
+                split_frames[entry.split] += table.num_rows
+                total_frames += table.num_rows
                 progress.set_postfix(frames=total_frames, resumed=resumed_bags)
         if not writers:
             raise RuntimeError(
@@ -626,11 +668,16 @@ def main(config: DictConfig) -> None:
         for split in splits:
             if split in written_splits:
                 temporary_indexes[split].replace(index_paths[split])
-            elif config.overwrite:
-                index_paths[split].unlink(missing_ok=True)
-        # Retire empty shards only after the published indexes no longer reference them.
-        for path in empty_shards:
-            path.unlink(missing_ok=True)
+        # Retire empty shards only in splits whose replacement index was published.
+        for split, path in empty_shards:
+            if split in written_splits:
+                path.unlink(missing_ok=True)
+        failed_splits = [split for split in splits if split not in written_splits]
+        if failed_splits:
+            raise RuntimeError(
+                f"no bag produced valid frames in {', '.join(failed_splits)}. "
+                f"Existing data for these splits was preserved. Bag log at {warning_log_path}"
+            )
     except BaseException:
         for writer in writers.values():
             writer.close()
