@@ -42,10 +42,7 @@ repositories:
     type: git
     url: https://github.com/tier4/pilot_auto_planning.git
     version: 037895243f1e0a32c80d13e7aad0a41075ab29eb
-  # cuda: autoware_cuda_utils, autoware_tensorrt_common (same as pilot_auto_planning/build_depends_cuda.repos)
-  # NOTE: autoware_cuda_dependency_meta duplicates pilot_auto_common's; ignore it with
-  #   touch src/deps/autoware_cuda/autoware_cuda_dependency_meta/COLCON_IGNORE
-  deps/autoware_cuda:
+  deps/pilot_auto_sensing_perception: # autoware_cuda_utils, autoware_tensorrt_common
     type: git
-    url: https://github.com/autowarefoundation/autoware_cuda.git
-    version: 1.0.0
+    url: https://github.com/tier4/pilot_auto_sensing_perception.git
+    version: b37e69bd71b0ff9929e0a5a3b320a57f35dd0e85 # dev
