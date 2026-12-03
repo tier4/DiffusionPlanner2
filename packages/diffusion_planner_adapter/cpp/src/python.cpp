@@ -71,21 +71,6 @@ public:
     map_sha256_ = resource.sha256();
   }
 
-  py::dict build(
-    const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize,
-    std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
-  {
-    const auto bytes = std::string(scene);
-    const auto output = [&] {
-      const py::gil_scoped_release release;
-      return build_input(
-        decode_scene(bytes), traffic_light_future, traffic_light_timeout_s, normalize,
-        neighbor_observation_timeout_s);
-    }();
-    return input_to_python(output);
-  }
-
   py::list build_batch(
     const py::sequence & scenes, const py::function & encode,
     TrafficLightFuture traffic_light_future, double traffic_light_timeout_s, bool normalize,
@@ -165,11 +150,6 @@ PYBIND11_MODULE(_native, module)
     .value("RECORDED", TrafficLightFuture::Recorded);
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
-    .def(
-      "build", &SceneInputBuilder::build, py::arg("scene"),
-      py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
-      py::arg("neighbor_observation_timeout_s") = py::none())
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,

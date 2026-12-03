@@ -209,10 +209,13 @@ def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch
     moved_goal = replace(scene, goal_poses_3d=goal)
     windows = [moved_goal, scene, moved_goal]
     builder = SceneInputBuilder(scene.map)
-    expected = [
-        builder._builder.build(builder._encode(window), normalize=True)
+    # A float32 goal takes the SDK wire path. The fixture's integral goal
+    # coordinates are exactly representable in both precisions.
+    wire_windows = [
+        replace(window, goal_poses_3d=window.goal_poses_3d.astype(np.float32))
         for window in windows
     ]
+    expected = builder.build_batch(wire_windows)
 
     def unexpected_serialization(*args, **kwargs):
         raise AssertionError("decoded windows should not be serialized")
