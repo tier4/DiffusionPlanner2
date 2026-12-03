@@ -1,5 +1,6 @@
 """Convert a T4Scene window into NumPy inputs for the vehicle Diffusion Planner."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict
@@ -47,11 +48,31 @@ class SceneInputBuilder:
         validate: bool = True,
     ) -> SceneInput:
         """Build one window's features. Keep recorded signal futures opt-in."""
-        return self._builder.build(
-            self._payload(scene, validate),
+        return self.build_batch(
+            (scene,),
+            traffic_light_future=traffic_light_future,
+            traffic_light_timeout_s=traffic_light_timeout_s,
+            normalize=normalize,
+            validate=validate,
+        )[0]
+
+    def build_batch(
+        self,
+        scenes: Sequence[T4Scene],
+        *,
+        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
+        traffic_light_timeout_s: float = 0.2,
+        normalize: bool = True,
+        validate: bool = True,
+    ) -> list[SceneInput]:
+        """Build windows in input order using this builder's shared map geometry."""
+        return self._builder.build_batch(
+            [self._observations(scene, validate) for scene in scenes],
+            self._encode,
             traffic_light_future,
             traffic_light_timeout_s,
             normalize,
+            None,
         )
 
     def build_training(
@@ -63,21 +84,30 @@ class SceneInputBuilder:
         validate: bool = True,
     ) -> SceneInput:
         """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
-        return self._builder.build(
-            self._payload(scene, validate),
+        return self._builder.build_batch(
+            [self._observations(scene, validate)],
+            self._encode,
             TrafficLightFuture.RECORDED,
             traffic_light_timeout_s,
             False,
             neighbor_observation_timeout_s,
-        )
+        )[0]
 
-    def _payload(self, scene: T4Scene, validate: bool) -> bytes:
+    def _observations(self, scene: T4Scene, validate: bool) -> T4Scene:
         if (
             not isinstance(scene.map, MapData)
             or scene.map.lanelet_map is not self._geometry
         ):
             raise ValueError("Scene must use the builder's Lanelet2 map geometry")
+        if not validate:
+            return scene
         observations = replace(scene, cameras=None, lidar=None, model_data=None)
-        return observations.to_proto(
-            map_resources=self._resources, validate=validate
-        ).SerializeToString()
+        observations.validate()
+        return observations
+
+    def _encode(self, scene: T4Scene) -> bytes:
+        return (
+            replace(scene, cameras=None, lidar=None, model_data=None)
+            .to_proto(map_resources=self._resources, validate=False)
+            .SerializeToString()
+        )
