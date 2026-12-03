@@ -611,6 +611,7 @@ def main(config: DictConfig) -> None:
     warning_log_path = index_root / datetime.now().strftime("%Y-%m-%d-%H-%M-%S.log")
     writers: dict[str, pq.ParquetWriter] = {}
     empty_shards: list[tuple[str, Path]] = []
+    failed_overwrites: dict[str, list[Path]] = {split: [] for split in splits}
     split_frames = dict.fromkeys(splits, 0)
     split_bags = {split: sum(e.split == split for e in entries) for split in splits}
     total_frames = failed_frames = skipped_bags = empty_bags = resumed_bags = 0
@@ -642,9 +643,11 @@ def main(config: DictConfig) -> None:
                 resumed_bags += int(result.resumed)
                 if table is None:
                     if config.overwrite:
-                        empty_shards.append(
-                            (entry.split, output_root / h5_relative_path(entry))
-                        )
+                        shard = output_root / h5_relative_path(entry)
+                        if result.failed_frames:
+                            failed_overwrites[entry.split].append(shard)
+                        else:
+                            empty_shards.append((entry.split, shard))
                     continue
                 writer = writers.get(entry.split)
                 if writer is None:
@@ -662,7 +665,20 @@ def main(config: DictConfig) -> None:
                 f"Bag log at {warning_log_path}"
             )
         written_splits = [split for split in splits if split in writers]
-        for writer in writers.values():
+        for split, writer in writers.items():
+            # Successful workers have replaced their shards. Keep the previous rows
+            # only for failed bags whose old shard is still present.
+            preserved = [
+                os.path.relpath(shard, index_root)
+                for shard in failed_overwrites[split]
+                if shard.is_file()
+            ]
+            if preserved and index_paths[split].is_file():
+                prior = pq.read_table(
+                    index_paths[split], filters=[("h5_path", "in", preserved)]
+                )
+                if prior.num_rows:
+                    writer.write_table(prior)
             writer.close()
         writers.clear()
         for split in splits:
@@ -677,6 +693,12 @@ def main(config: DictConfig) -> None:
             raise RuntimeError(
                 f"no bag produced valid frames in {', '.join(failed_splits)}. "
                 f"Existing data for these splits was preserved. Bag log at {warning_log_path}"
+            )
+        failed_bags = sum(len(paths) for paths in failed_overwrites.values())
+        if failed_bags:
+            raise RuntimeError(
+                f"{failed_bags} bag(s) failed every frame during overwrite. "
+                f"Existing shards and their index rows were retained. Bag log at {warning_log_path}"
             )
     except BaseException:
         for writer in writers.values():
