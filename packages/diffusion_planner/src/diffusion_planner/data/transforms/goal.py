@@ -1,4 +1,4 @@
-"""Goal-position correction from a nearby stopped ego future."""
+"""Ego time shift toward a stop near the goal."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ from .pose_augmentation import recenter_frame_to_pose
 
 
 class PlannerGoalTransform:
-    """Replace a nearby goal position with the stopped ego-future endpoint."""
+    """Shift ego time toward a stop near the goal, keeping the recorded goal pose.
+
+    The goal pose is not snapped to the stopped ego-future endpoint: at inference the
+    goal is the route's goal, so a goal moved to where the ego stopped would leak the
+    ego's own future.
+    """
 
     def __init__(
         self,
@@ -28,16 +33,6 @@ class PlannerGoalTransform:
         ego_future = input_data.get("ego_agent_future")
         if goal_pose is None or ego_future is None or len(ego_future) == 0:
             return output
-
-        terminal_state = ego_future[-1]
-        goal_distance = float(np.linalg.norm(terminal_state[:2] - goal_pose[:2]))
-        terminal_speed = float(terminal_state[EGO_VELOCITY_INDEX])
-        if (
-            goal_distance <= self.goal_tolerance_m
-            and terminal_speed <= self.stop_speed_threshold
-        ):
-            output["goal_pose"] = np.array(goal_pose, copy=True)
-            output["goal_pose"][:2] = terminal_state[:2]
 
         return self._shift_ego_time(output)
 
