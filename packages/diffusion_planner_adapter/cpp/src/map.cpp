@@ -638,9 +638,7 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
       transform_matrix * Eigen::Vector4d(point.x(), point.y(), point.z(), 1.0);
     return LanePoint(transformed_point.x(), transformed_point.y(), transformed_point.z());
   };
-  auto calc_distance = [](const LanePoint & point) {
-    return std::hypot(point.x(), point.y());
-  };
+  auto calc_distance = [](const LanePoint & point) { return std::hypot(point.x(), point.y()); };
 
   // Step 1: Compute distances
   std::vector<ColWithDistance> distances;
@@ -673,10 +671,9 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
     // Note: Because the last point (centerline.size() - 1) of the centerline is the same as the
     // first point of the next segment, we use (centerline.size() - 2) to avoid obtaining the same
     // distance for adjacent segments.
-    const float distance_squared =
-      std::min(
-        calc_distance(centerline_in_ego_frame.front()),
-        calc_distance(centerline_in_ego_frame[centerline.size() - 2]));
+    const float distance_squared = std::min(
+      calc_distance(centerline_in_ego_frame.front()),
+      calc_distance(centerline_in_ego_frame[centerline.size() - 2]));
     distances.push_back({static_cast<int64_t>(i), distance_squared});
   }
 
