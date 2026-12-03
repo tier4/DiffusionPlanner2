@@ -8,7 +8,7 @@ from typing import TypedDict
 import numpy as np
 from t4scene import T4Scene
 from t4scene.data.map import MapData
-from t4scene.protobuf import MapResourceStore
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 from . import _native
 from ._native import TrafficLightFuture
@@ -30,13 +30,23 @@ class SceneInput(TypedDict):
 class SceneInputBuilder:
     """Reuse one native map context for windows that share the same immutable geometry."""
 
-    def __init__(self, map_data: MapData):
+    def __init__(
+        self, map_data: MapData, *, map_resource: t4_scene_pb2.MapResource | None = None
+    ):
+        """Use a supplied OSM resource only when it represents this exact geometry."""
         if not isinstance(map_data, MapData):
             raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
         self._geometry = map_data.lanelet_map
         self._resources = MapResourceStore(max_maps=1)
-        resource = self._resources.export_map(map_data)
-        self._builder = _native.SceneInputBuilder(resource.SerializeToString())
+        if map_resource is None:
+            map_resource = self._resources.export_map(map_data)
+        else:
+            if not isinstance(map_resource, t4_scene_pb2.MapResource):
+                raise TypeError("map_resource must be a T4Scene MapResource")
+            if map_resource.encoding != t4_scene_pb2.MapResource.LANELET2_OSM:
+                raise ValueError("map_resource must use LANELET2_OSM encoding")
+            self._resources.adopt(map_data, map_resource)
+        self._builder = _native.SceneInputBuilder(map_resource.SerializeToString())
 
     def build(
         self,

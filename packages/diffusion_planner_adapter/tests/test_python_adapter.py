@@ -12,6 +12,7 @@ from t4scene.data.map import MapData
 from t4scene.data.objects import Annotations, BoxAnnotations, ObjectCategory
 from t4scene.data.route import RouteData, RouteSegment
 from t4scene.data.traffic_light import TrafficLights, TrafficLightSequence
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 SHAPES = {
     "ego_agent_past": (31, 7),
@@ -155,6 +156,34 @@ def test_reuse_map_with_new_registration(scene):
     other_map = replace(scene.map, lanelet_map=LaneletMap())
     with pytest.raises(ValueError, match="builder's Lanelet2 map"):
         builder.build(replace(scene, map=other_map))
+
+
+def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
+    resource = MapResourceStore().export_map(scene.map)
+    expected = SceneInputBuilder(scene.map).build(scene)
+
+    def unexpected_export(*args, **kwargs):
+        raise AssertionError("the stored map resource should be reused")
+
+    monkeypatch.setattr(MapResourceStore, "export_map", unexpected_export)
+    builder = SceneInputBuilder(scene.map, map_resource=resource)
+    # The legacy wire fallback also binds the supplied resource by its digest.
+    scene.ego.tire_steering_angles = np.zeros(
+        len(scene.timestamps_ns), dtype=np.float32
+    )
+    actual = builder.build(scene)
+    np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
+    assert actual["selected_track_ids"] == expected["selected_track_ids"]
+    for name, tensor in expected["tensors"].items():
+        np.testing.assert_array_equal(actual["tensors"][name], tensor)
+
+    resource.data += b"corruption"
+    with pytest.raises(ValueError, match="SHA-256"):
+        SceneInputBuilder(scene.map, map_resource=resource)
+
+    resource.encoding = t4_scene_pb2.MapResource.SIMPLE_LANELET2_SNAPSHOT
+    with pytest.raises(ValueError, match="LANELET2_OSM"):
+        SceneInputBuilder(scene.map, map_resource=resource)
 
 
 def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
