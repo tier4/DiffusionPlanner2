@@ -28,6 +28,7 @@ def test_turns_an_active_tail_off_and_keeps_the_label() -> None:
         lengths.add(_changed_tail(frame["turn_indicators"], after))
         assert after[-1] == 1
         assert np.array_equal(output["turn_indicators_future"], frame["turn_indicators_future"])
+    assert min(lengths) == 10
     assert max(lengths) == 20
 
 
@@ -47,6 +48,7 @@ def test_turns_an_all_disabled_history_left_or_right() -> None:
     for _ in range(50):
         after = PlannerTurnIndicatorAugmentation(1.0)(frame)["turn_indicators"]
         n = _changed_tail(frame["turn_indicators"], after)
+        assert n >= 10
         assert len(set(after[-n:].tolist())) == 1
         states.add(int(after[-1]))
     assert states == {2, 3}
