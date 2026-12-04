@@ -34,12 +34,10 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-# Adapter freshness limit in seconds. window.yaml retains each group for up to 0.2 s.
 traffic_light_timeout_s: 0.2
-# Maximum age of a tracked-object observation for future labels, in seconds.
 neighbor_observation_timeout_s: 0.3
 # true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
-# Bounding Box, which covers the mirrors (t4scene_generation.LEGACY_VEHICLE_BOX_EXPANSION). Give it only when all
+# Bounding Box, which covers the mirrors (ml_planner_data.BIG_BOUNDING_BOX). Give it only when all
 # the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
 # recorded.
 big_bounding_box: false

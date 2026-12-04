@@ -64,10 +64,8 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
 Python development headers and pybind11 2.12 or later.
 
-For bag-to-H5 generation, first build the pinned ROS and map packages using
-the [data workspace instructions](../../README.md#build-the-bag-conversion-runtime).
-For standalone evaluation, activate your Python environment and install the SDK
-with its Lanelet2 bindings:
+For standalone evaluation, activate your Python environment and install
+T4Scene v0.1.0 with its Lanelet2 bindings:
 
 ```sh
 python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.1.0' 'pybind11>=2.12'
@@ -96,10 +94,10 @@ sampling profile from Python.
 
 For maps with Autoware regulatory elements, register those types in native
 Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
-DP2's rosbag reader does this when it imports the ROS package
+In a ROS environment, import
 `autoware_lanelet2_extension_python.regulatory_elements`. When using the
-`simple-lanelet2` Python wheel, use `ctypes` to load the compatible native
-extension in each worker that reads Autoware maps.
+`simple-lanelet2` Python wheel, load the compatible native extension with
+`ctypes` in each worker that reads Autoware maps.
 
 ```python
 import ctypes
