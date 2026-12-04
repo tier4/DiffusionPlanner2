@@ -22,7 +22,7 @@ frame stored in those H5 shards.
         └── sft_valid.parquet
 ```
 
-Every H5 frame tensor uses raw, unnormalized `float32` values. The first dimension, `N`, is the number of
+Every H5 frame tensor uses `float32`. The first dimension, `N`, is the number of
 valid frames generated from the source rosbag. Tensor coordinates are expressed in
 the ego frame at `frame_time_ns`.
 
@@ -32,8 +32,6 @@ the ego frame at `frame_time_ns`.
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
 | `format_version` | `7` |
-| `producer` | T4Scene feature producer revision, for resuming generation |
-| `generation_config_sha256` | Digest of the sampling profile, vehicle dimensions and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
 | `project_id` | Vehicle/project identifier |
@@ -43,8 +41,8 @@ the ego frame at `frame_time_ns`.
 | `num_frames` | Number of stored frames, `N` |
 | `frame_interval_s` | Interval used when selecting frames |
 | `pose_frame_id` | Source Odometry pose frame name |
-| `traffic_light_timeout_s` | Adapter limit on traffic-light observation age, in seconds. The bundled offline profile retains groups for at most 0.2 s. |
-| `neighbor_observation_timeout_s` | Maximum tracked-object observation age for future labels, in seconds |
+| `traffic_light_timeout_s` | Maximum accepted traffic-light observation age |
+| `neighbor_observation_timeout_s` | Maximum accepted tracked-object observation age |
 | `agent_width_offsets` | JSON `{"car": m, "truck": m, "bus": m}` added to the tracked vehicle box widths |
 | `agent_front_extensions` | JSON `{"car": m, "truck": m, "bus": m}` added to the front of the tracked vehicle boxes (older files have neither attribute: nothing added) |
 | `packed_frame_layout` | JSON `{"keys": [...], "shapes": [...]}` of the packed frame row |
@@ -99,11 +97,11 @@ rejects any other shard.
 | `road_borders` | `(N, 30, 20, 2)` | `[x, y]` polyline points |
 | `goal_pose` | `(N, 4)` | `[x, y, cos_yaw, sin_yaw]` |
 | `ego_shape` | `(N, 4)` | `[base_link_to_front, vehicle_length, vehicle_width, wheel_base]` |
-| `turn_indicators` | `(N, 31)` | History encoded as 0 for unknown, 1 for disabled, 2 for left and 3 for right. T4Scene hazard maps to 0. |
+| `turn_indicators` | `(N, 31)` | `TurnIndicatorsReport.report` history |
 
 `steering_tire_angle` is `SteeringReport.steering_tire_angle` in radians from the
 `steering_status` topic (`/vehicle/status/steering_status`), linearly interpolated on the
-ego time grid using the limits in the [shared T4Scene sampling profile](../packages/diffusion_planner_adapter/config/window.yaml).
+ego time grid and held at the edge values outside the message range.
 
 ### Lane geometry and type separation
 
@@ -160,7 +158,7 @@ additional binary attribute.
 |---|---:|---|
 | `ego_agent_future` | `(N, 80, 7)` | `[x, y, cos_yaw, sin_yaw, velocity, steering_tire_angle, yaw_rate]` |
 | `neighbor_agents_future` | `(N, 320, 80, 4)` | `[x, y, cos_yaw, sin_yaw]` |
-| `turn_indicators_future` | `(N, 80)` | Future indicators use the history encoding. Indicator loss ignores 0. |
+| `turn_indicators_future` | `(N, 80)` | `TurnIndicatorsReport.report` future sequence |
 | `lane_traffic_light_future` | `(N, 140, 80, 6)` | Future lane-associated traffic-light states |
 
 Unused or unavailable padded elements are all-zero. For pose sequences, a valid pose
