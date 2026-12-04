@@ -175,7 +175,6 @@ class TrajectoryDecoder(nn.Module):
             depth=trajectory_encoder_depth,
             mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
-        self.ego_pose_embedding = nn.Linear(TRAJECTORY_DIM, hidden_dim)
         self.time_embedding = SinusoidalTimeEmbedding(hidden_dim)
         self.blocks = nn.ModuleList(
             TrajectoryDecoderBlock(hidden_dim, num_heads, feedforward_dim, dropout)
@@ -198,7 +197,6 @@ class TrajectoryDecoder(nn.Module):
         x: torch.Tensor,
         scene: torch.Tensor,
         scene_mask: torch.Tensor,
-        ego_pose: torch.Tensor,
         time: torch.Tensor,
         scene_keys: FrameKeys | None = None,
     ) -> torch.Tensor:
@@ -210,15 +208,15 @@ class TrajectoryDecoder(nn.Module):
             scene: Scene tokens with shape `(B, S, H)`, or scene rows `(M, H)`
                 with `scene_keys`.
             scene_mask: Invalid-scene-token mask with shape `(B, S)` or `(M,)`.
-            ego_pose: Normalized current ego pose `[x, y, cos_yaw, sin_yaw]`
-                with shape `(B, 4)`.
             time: Flow times with shape `(B,)` or `(B, 1)`.
             scene_keys: Each frame's valid scene rows, when `scene` holds rows.
 
         Returns:
             Predicted clean ego target `(B, T, 4)`.
         """
-        features = self.trajectory_encoder(x) + self.ego_pose_embedding(ego_pose)
+        # The scene is centered on the current ego pose, so it is always the origin and
+        # carries no information.
+        features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
         for block in self.blocks:
             features = block(features, scene, time_features, scene_mask, scene_keys)
