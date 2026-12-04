@@ -11,9 +11,15 @@ from t4scene.data.map import MapData
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 from . import _native
-from ._native import TrafficLightFuture
+from ._native import SceneRange, TrafficLightFuture
 
-__all__ = ["SceneInput", "SceneInputBuilder", "TrafficLightFuture", "window_profile"]
+__all__ = [
+    "SceneInput",
+    "SceneInputBuilder",
+    "SceneRange",
+    "TrafficLightFuture",
+    "window_profile",
+]
 
 
 def window_profile() -> Path:
@@ -102,6 +108,55 @@ class SceneInputBuilder:
             False,
             neighbor_observation_timeout_s,
         )[0]
+
+    def open_range(
+        self, scene: T4Scene | bytes, *, validate: bool = True
+    ) -> SceneRange:
+        """Prepare one recording range for repeated builds by anchor row.
+
+        Stored Protobuf bytes must reference the builder's map resource. A
+        decoded Scene uses the same observation conversion as ``build_batch``.
+        """
+        observations = (
+            scene if isinstance(scene, bytes) else self._observations(scene, validate)
+        )
+        return self._builder.open_range(observations, self._encode)
+
+    def build_at(
+        self,
+        scene_range: SceneRange,
+        current_index: int,
+        *,
+        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
+        traffic_light_timeout_s: float = 0.2,
+        normalize: bool = True,
+    ) -> SceneInput:
+        """``build`` for the window of an opened range anchored at ``current_index``."""
+        return self._builder.build_at(
+            scene_range,
+            current_index,
+            traffic_light_future,
+            traffic_light_timeout_s,
+            normalize,
+        )
+
+    def build_training_at(
+        self,
+        scene_range: SceneRange,
+        current_index: int,
+        *,
+        traffic_light_timeout_s: float = 0.2,
+        neighbor_observation_timeout_s: float = 0.3,
+    ) -> SceneInput:
+        """``build_training`` for the window of an opened range anchored at ``current_index``."""
+        return self._builder.build_at(
+            scene_range,
+            current_index,
+            TrafficLightFuture.RECORDED,
+            traffic_light_timeout_s,
+            False,
+            neighbor_observation_timeout_s,
+        )
 
     def _observations(self, scene: T4Scene, validate: bool) -> T4Scene:
         if (

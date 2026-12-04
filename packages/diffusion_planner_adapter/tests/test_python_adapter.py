@@ -244,3 +244,81 @@ def test_decoded_batch_checks_packed_offsets_even_without_python_validation(scen
     builder = SceneInputBuilder(scene.map)
     with pytest.raises(ValueError, match="offsets"):
         builder.build_batch([scene], validate=False)
+
+
+def test_build_windows_of_an_opened_range_by_anchor(scene, monkeypatch):
+    frames = scene.frames
+    last = frames[-1]
+    for step in range(1, 91):
+        timestamp = last.timestamp_ns + step * 100_000_000
+        pose = last.ego_status.ego_pose_3d.copy()
+        pose[0, 3] += step / 10
+        frames.append(
+            replace(
+                last,
+                frame_index=last.frame_index + step,
+                timestamp_ns=timestamp,
+                ego_status=replace(
+                    last.ego_status, ego_pose_3d=pose, odometry_timestamp_ns=timestamp
+                ),
+                annotations=replace(
+                    last.annotations,
+                    timestamp_ns=timestamp,
+                    boxes=replace(
+                        last.annotations.boxes,
+                        positions=np.array([[pose[0, 3] + 10, 0.0, 0.0]]),
+                    ),
+                ),
+            )
+        )
+    recording = T4Scene.from_frames(scene.scene_metadata, frames)
+    recording.traffic_lights = TrafficLightSequence(
+        values=TrafficLights(
+            group_ids=np.empty(0, dtype=np.int64),
+            element_offsets=np.array([0], dtype=np.int64),
+            element_colors=np.empty(0, dtype=np.int64),
+        ),
+        group_offsets=np.zeros(len(frames) + 1, dtype=np.int64),
+        available=np.ones(len(frames), dtype=np.bool_),
+    )
+    resources = MapResourceStore()
+    builder = SceneInputBuilder(
+        recording.map, map_resource=resources.export_map(recording.map)
+    )
+    message = recording.to_proto(map_resources=resources)
+    from_bytes = builder.open_range(message.SerializeToString())
+
+    def unexpected_serialization(*args, **kwargs):
+        raise AssertionError("a decoded recording should use the direct column reader")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(T4Scene, "to_proto", unexpected_serialization)
+        opened = builder.open_range(recording)
+    assert len(opened) == len(from_bytes) == 121
+
+    for anchor in (40, 30, 35):
+        window = replace(recording, current_index=anchor)
+        for build, build_at in (
+            (builder.build, builder.build_at),
+            (builder.build_training, builder.build_training_at),
+        ):
+            expected = build(window)
+            for stored_range in (opened, from_bytes):
+                actual = build_at(stored_range, anchor)
+                assert actual["selected_track_ids"] == expected["selected_track_ids"]
+                np.testing.assert_array_equal(
+                    actual["ego_to_map"], expected["ego_to_map"]
+                )
+                assert actual["tensors"].keys() == expected["tensors"].keys()
+                for name, value in expected["tensors"].items():
+                    np.testing.assert_array_equal(actual["tensors"][name], value)
+
+    with pytest.raises(ValueError, match="outside the Scene range"):
+        builder.build_at(opened, 121)
+    with pytest.raises(ValueError, match="30 T4Scene history rows"):
+        builder.build_at(opened, 5)
+    with pytest.raises(ValueError, match="80 future T4Scene rows"):
+        builder.build_training_at(opened, 41)
+    message.map.sha256 = "0" * 64
+    with pytest.raises(ValueError, match="builder's map resource"):
+        builder.open_range(message.SerializeToString())

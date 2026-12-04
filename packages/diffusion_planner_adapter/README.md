@@ -155,6 +155,26 @@ With `scene.map.has_elevation = false`, all map features use the ego position
 and heading in XY. Maps with elevation use the full pose and the same-level
 filter for lane geometry, intersection areas, stop lines and road borders.
 
+### Build many windows from one recording range
+
+To build several windows from one recording, open its Scene once and select
+each window by anchor row. The builder converts a decoded Scene with the same
+input path as `build_batch()`. Stored Scene Protobuf bytes can be opened directly
+when their map reference matches the OSM resource used by the builder.
+
+```python
+opened = builder.open_range(scene)
+for anchor in anchors:  # rows with 30 history rows before and 80 future rows after
+    sample = builder.build_training_at(opened, anchor)
+```
+
+`build_at()` and `build_training_at()` return what `build()` and `build_training()`
+return for the same range with `current_index` set to the anchor. A range that
+extends before the 30 history rows can fill neighbour history that a window cut to
+exactly those rows cannot, so compare against the uncut range. Reuse the opened
+range across anchors to amortize its conversion cost. Builds on the same range
+run one at a time.
+
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
 `TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic

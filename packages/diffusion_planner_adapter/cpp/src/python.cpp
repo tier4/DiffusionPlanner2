@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -59,6 +60,24 @@ py::dict input_to_python(const SceneInputBuilderOutput & output)
   return result;
 }
 
+class SceneRange
+{
+public:
+  SceneRange(t4scene::T4Scene scene, std::string map_sha256)
+  : scene_(std::move(scene)), map_sha256_(std::move(map_sha256))
+  {
+  }
+
+  size_t size() const { return scene_.size(); }
+
+private:
+  friend class SceneInputBuilder;
+
+  t4scene::T4Scene scene_;
+  const std::string map_sha256_;
+  std::mutex mutex_;
+};
+
 class SceneInputBuilder
 {
 public:
@@ -81,13 +100,7 @@ public:
     std::vector<t4scene::T4Scene> windows;
     windows.reserve(py::len(scenes));
     for (const auto scene : scenes) {
-      try {
-        windows.push_back(reader_.read(scene, map_sha256_));
-      } catch (const UseSceneCodec &) {
-        const auto bytes = encode(scene).cast<std::string>();
-        const py::gil_scoped_release release;
-        windows.push_back(decode_scene(bytes));
-      }
+      windows.push_back(read_scene(scene, encode));
     }
     std::vector<SceneInputBuilderOutput> outputs;
     outputs.reserve(windows.size());
@@ -107,9 +120,54 @@ public:
     return result;
   }
 
+  std::unique_ptr<SceneRange> open_range(
+    const py::handle & scene, const py::function & encode) const
+  {
+    if (py::isinstance<py::bytes>(scene)) {
+      return std::make_unique<SceneRange>(
+        decode_scene(std::string(py::reinterpret_borrow<py::bytes>(scene))), map_sha256_);
+    }
+    auto window = read_scene(scene, encode);
+    const py::gil_scoped_release release;
+    window.validate();
+    return std::make_unique<SceneRange>(std::move(window), map_sha256_);
+  }
+
+  py::dict build_at(
+    SceneRange & range, size_t current_index, TrafficLightFuture traffic_light_future,
+    double traffic_light_timeout_s, bool normalize,
+    std::optional<double> neighbor_observation_timeout_s) const
+  {
+    if (range.map_sha256_ != map_sha256_) {
+      throw std::invalid_argument("Scene does not reference the builder's map resource");
+    }
+    if (current_index >= range.size()) {
+      throw std::invalid_argument("current_index is outside the Scene range");
+    }
+    const auto output = [&] {
+      const py::gil_scoped_release release;
+      const std::lock_guard lock(range.mutex_);
+      range.scene_.current_index = current_index;
+      return build_input(
+        range.scene_, traffic_light_future, traffic_light_timeout_s, normalize,
+        neighbor_observation_timeout_s);
+    }();
+    return input_to_python(output);
+  }
+
 private:
+  t4scene::T4Scene read_scene(const py::handle & scene, const py::function & encode) const
+  {
+    try {
+      return reader_.read(scene, map_sha256_);
+    } catch (const UseSceneCodec &) {
+      return decode_scene(encode(scene).cast<std::string>());
+    }
+  }
+
   t4scene::T4Scene decode_scene(const std::string & bytes) const
   {
+    const py::gil_scoped_release release;
     const auto message = pb::parse<pb::T4Scene>(bytes);
     if (!message.has_map() || message.map().sha256() != map_sha256_) {
       throw std::invalid_argument("Scene does not reference the builder's map resource");
@@ -148,10 +206,17 @@ PYBIND11_MODULE(_native, module)
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
+  py::class_<SceneRange>(module, "SceneRange").def("__len__", &SceneRange::size);
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
+      py::arg("traffic_light_future") = TrafficLightFuture::Infer,
+      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
+      py::arg("neighbor_observation_timeout_s") = py::none())
+    .def("open_range", &SceneInputBuilder::open_range, py::arg("scene"), py::arg("encode"))
+    .def(
+      "build_at", &SceneInputBuilder::build_at, py::arg("scene_range"), py::arg("current_index"),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
       py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none());
