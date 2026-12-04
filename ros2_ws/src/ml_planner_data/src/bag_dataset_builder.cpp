@@ -49,6 +49,7 @@ FrameDataResult create_frame_data(BagFrameReader &reader,
   preprocess::InputBuilderParams input_params;
   input_params.traffic_light_group_msg_timeout_seconds =
       param.traffic_light_timeout_s;
+  input_params.route_type = param.route_type;
   preprocess::InputBuilderResult input_result =
       reader.create_input_data(frame_time, map, vehicle_spec, input_params);
   if (!input_result) {
