@@ -11,6 +11,8 @@ from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
 from t4scene.data.objects import Annotations, BoxAnnotations, ObjectCategory
 from t4scene.data.route import RouteData, RouteSegment
+from t4scene.data.traffic_light import TrafficLights, TrafficLightSequence
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 SHAPES = {
     "ego_agent_past": (31, 7),
@@ -156,6 +158,34 @@ def test_reuse_map_with_new_registration(scene):
         builder.build(replace(scene, map=other_map))
 
 
+def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
+    resource = MapResourceStore().export_map(scene.map)
+    expected = SceneInputBuilder(scene.map).build(scene)
+
+    def unexpected_export(*args, **kwargs):
+        raise AssertionError("the stored map resource should be reused")
+
+    monkeypatch.setattr(MapResourceStore, "export_map", unexpected_export)
+    builder = SceneInputBuilder(scene.map, map_resource=resource)
+    # The legacy wire fallback also binds the supplied resource by its digest.
+    scene.ego.tire_steering_angles = np.zeros(
+        len(scene.timestamps_ns), dtype=np.float32
+    )
+    actual = builder.build(scene)
+    np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
+    assert actual["selected_track_ids"] == expected["selected_track_ids"]
+    for name, tensor in expected["tensors"].items():
+        np.testing.assert_array_equal(actual["tensors"][name], tensor)
+
+    resource.data += b"corruption"
+    with pytest.raises(ValueError, match="SHA-256"):
+        SceneInputBuilder(scene.map, map_resource=resource)
+
+    resource.encoding = t4_scene_pb2.MapResource.SIMPLE_LANELET2_SNAPSHOT
+    with pytest.raises(ValueError, match="LANELET2_OSM"):
+        SceneInputBuilder(scene.map, map_resource=resource)
+
+
 def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
     builder = SceneInputBuilder(scene.map)
     baseline = builder.build(scene)["tensors"]
@@ -169,11 +199,57 @@ def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
         np.testing.assert_array_equal(actual[name], value)
 
 
-def test_build_windows_of_an_opened_range_by_anchor(scene):
-    # 41 rows: the fixture's 31 and ten more, so anchors 30 to 40 have a full history.
+def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch):
+    scene.ego.tire_steering_angles = np.ma.array(
+        np.linspace(0.0, 0.1, len(scene.timestamps_ns)),
+        mask=np.arange(len(scene.timestamps_ns)) % 2 == 0,
+    )
+    goal = scene.goal_poses_3d.copy()
+    goal[:, 0, 3] += 5.0
+    moved_goal = replace(scene, goal_poses_3d=goal)
+    windows = [moved_goal, scene, moved_goal]
+    builder = SceneInputBuilder(scene.map)
+    # A float32 goal takes the SDK wire path. The fixture's integral goal
+    # coordinates are exactly representable in both precisions.
+    wire_windows = [
+        replace(window, goal_poses_3d=window.goal_poses_3d.astype(np.float32))
+        for window in windows
+    ]
+    expected = builder.build_batch(wire_windows)
+
+    def unexpected_serialization(*args, **kwargs):
+        raise AssertionError("decoded windows should not be serialized")
+
+    monkeypatch.setattr(T4Scene, "to_proto", unexpected_serialization)
+    actual = builder.build_batch(windows)
+    assert builder.build_batch([]) == []
+    for first, second in zip(actual, expected, strict=True):
+        assert first["selected_track_ids"] == second["selected_track_ids"]
+        np.testing.assert_array_equal(first["ego_to_map"], second["ego_to_map"])
+        for name, value in second["tensors"].items():
+            np.testing.assert_array_equal(first["tensors"][name], value)
+
+
+def test_decoded_batch_checks_packed_offsets_even_without_python_validation(scene):
+    count = len(scene.timestamps_ns)
+    scene.traffic_lights = TrafficLightSequence(
+        TrafficLights(
+            group_ids=np.array([42], dtype=np.int64),
+            element_offsets=np.array([0, 1 << 60], dtype=np.int64),
+            element_colors=np.array([1], dtype=np.int64),
+        ),
+        group_offsets=np.r_[np.zeros(count, dtype=np.int64), 1],
+        available=np.ones(count, dtype=np.bool_),
+    )
+    builder = SceneInputBuilder(scene.map)
+    with pytest.raises(ValueError, match="offsets"):
+        builder.build_batch([scene], validate=False)
+
+
+def test_build_windows_of_an_opened_range_by_anchor(scene, monkeypatch):
     frames = scene.frames
     last = frames[-1]
-    for step in range(1, 11):
+    for step in range(1, 91):
         timestamp = last.timestamp_ns + step * 100_000_000
         pose = last.ego_status.ego_pose_3d.copy()
         pose[0, 3] += step / 10
@@ -196,27 +272,53 @@ def test_build_windows_of_an_opened_range_by_anchor(scene):
             )
         )
     recording = T4Scene.from_frames(scene.scene_metadata, frames)
-    builder = SceneInputBuilder(recording.map)
-    opened = builder.open_range(recording)
-    assert len(opened) == 41
+    recording.traffic_lights = TrafficLightSequence(
+        values=TrafficLights(
+            group_ids=np.empty(0, dtype=np.int64),
+            element_offsets=np.array([0], dtype=np.int64),
+            element_colors=np.empty(0, dtype=np.int64),
+        ),
+        group_offsets=np.zeros(len(frames) + 1, dtype=np.int64),
+        available=np.ones(len(frames), dtype=np.bool_),
+    )
+    resources = MapResourceStore()
+    builder = SceneInputBuilder(
+        recording.map, map_resource=resources.export_map(recording.map)
+    )
+    message = recording.to_proto(map_resources=resources)
+    from_bytes = builder.open_range(message.SerializeToString())
 
-    for anchor in (40, 30, 35):  # any order: a range keeps no state between anchors
-        recording.current_index = anchor
-        expected = builder.build(recording)
-        actual = builder.build_at(opened, anchor)
-        assert actual["selected_track_ids"] == expected["selected_track_ids"]
-        np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
-        for name, value in expected["tensors"].items():
-            np.testing.assert_array_equal(actual["tensors"][name], value)
+    def unexpected_serialization(*args, **kwargs):
+        raise AssertionError("a decoded recording should use the direct column reader")
 
-    # The stored bytes of the Scene open the same range without a Python decode.
-    stored = builder._payload(recording, True)
-    from_bytes = builder.build_at(builder.open_range(stored), 35)
-    recording.current_index = 35
-    for name, value in builder.build(recording)["tensors"].items():
-        np.testing.assert_array_equal(from_bytes["tensors"][name], value)
+    with monkeypatch.context() as patch:
+        patch.setattr(T4Scene, "to_proto", unexpected_serialization)
+        opened = builder.open_range(recording)
+    assert len(opened) == len(from_bytes) == 121
+
+    for anchor in (40, 30, 35):
+        window = replace(recording, current_index=anchor)
+        for build, build_at in (
+            (builder.build, builder.build_at),
+            (builder.build_training, builder.build_training_at),
+        ):
+            expected = build(window)
+            for stored_range in (opened, from_bytes):
+                actual = build_at(stored_range, anchor)
+                assert actual["selected_track_ids"] == expected["selected_track_ids"]
+                np.testing.assert_array_equal(
+                    actual["ego_to_map"], expected["ego_to_map"]
+                )
+                assert actual["tensors"].keys() == expected["tensors"].keys()
+                for name, value in expected["tensors"].items():
+                    np.testing.assert_array_equal(actual["tensors"][name], value)
 
     with pytest.raises(ValueError, match="outside the Scene range"):
-        builder.build_at(opened, 41)
-    with pytest.raises(ValueError):
-        builder.build_at(opened, 5)  # fewer than 30 history rows
+        builder.build_at(opened, 121)
+    with pytest.raises(ValueError, match="30 T4Scene history rows"):
+        builder.build_at(opened, 5)
+    with pytest.raises(ValueError, match="80 future T4Scene rows"):
+        builder.build_training_at(opened, 41)
+    message.map.sha256 = "0" * 64
+    with pytest.raises(ValueError, match="builder's map resource"):
+        builder.open_range(message.SerializeToString())

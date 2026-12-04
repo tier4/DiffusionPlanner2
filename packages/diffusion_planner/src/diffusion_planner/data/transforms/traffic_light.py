@@ -17,7 +17,10 @@ def _forward_fill_unknown(past: NDArray[Any], future: NDArray[Any]) -> NDArray[A
     """Replace future Unknown states with the preceding traffic-light state.
 
     Every future step takes the most recent known state at or before it, falling
-    back to the last past state when no earlier future step is known.
+    back to the last past state when no earlier future step is known. A light whose
+    current (last past) state is Unknown stays Unknown over the whole future, as at
+    inference: whether a light becomes visible later depends on where the ego drives,
+    so a recorded Unknown-to-known future would leak the ego's own future motion.
     """
     filled = np.empty(future.shape, dtype=future.dtype)
     _forward_fill_rows(
@@ -36,6 +39,10 @@ def _forward_fill_rows(
 ) -> None:
     """`_forward_fill_unknown` over `(N, T, C)` futures and their `(N, C)` last past states."""
     for row in range(future.shape[0]):
+        if last_past[row, UNKNOWN_INDEX] > 0.5:
+            for step in range(future.shape[1]):
+                out[row, step] = last_past[row]
+            continue
         for step in range(future.shape[1]):
             known = not future[row, step, UNKNOWN_INDEX] > 0.5
             for channel in range(future.shape[2]):

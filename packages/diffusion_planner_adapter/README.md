@@ -64,10 +64,8 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
 Python development headers and pybind11 2.12 or later.
 
-For bag-to-H5 generation, first build the pinned ROS and map packages using
-the [data workspace instructions](../../README.md#build-the-bag-conversion-runtime).
-For standalone evaluation, activate your Python environment and install the SDK
-with its Lanelet2 bindings:
+For standalone evaluation, activate your Python environment and install
+T4Scene v0.1.0 with its Lanelet2 bindings:
 
 ```sh
 python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.1.0' 'pybind11>=2.12'
@@ -96,10 +94,10 @@ sampling profile from Python.
 
 For maps with Autoware regulatory elements, register those types in native
 Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
-DP2's rosbag reader does this when it imports the ROS package
+In a ROS environment, import
 `autoware_lanelet2_extension_python.regulatory_elements`. When using the
-`simple-lanelet2` Python wheel, use `ctypes` to load the compatible native
-extension in each worker that reads Autoware maps.
+`simple-lanelet2` Python wheel, load the compatible native extension with
+`ctypes` in each worker that reads Autoware maps.
 
 ```python
 import ctypes
@@ -140,6 +138,16 @@ its own coordinate registration. The [Python adapter tests](tests/test_python_ad
 also show how to construct a map and window in memory. Pass `normalize=False`
 to `build()` for raw features.
 
+When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
+to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
+The builder verifies the resource digest and uses its bytes to create the native
+context. The caller supplies geometry and resource from the same map entry.
+
+Use `builder.build_batch(windows)` to process several windows that share this
+map. It returns one result per window in input order. Decoded NumPy columns
+are copied directly into the native converter, which assembles the batch
+with the Python GIL released.
+
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
@@ -149,12 +157,13 @@ filter for lane geometry, intersection areas, stop lines and road borders.
 
 ### Build many windows from one recording range
 
-`build()` and `build_training()` decode the Scene they are given on every call. A
-training loader that draws many anchors from the same recording range can decode the
-range once and build each window by its anchor row:
+To build several windows from one recording, open its Scene once and select
+each window by anchor row. The builder converts a decoded Scene with the same
+input path as `build_batch()`. Stored Scene Protobuf bytes can be opened directly
+when their map reference matches the OSM resource used by the builder.
 
 ```python
-opened = builder.open_range(scene)  # a T4Scene, or the stored bytes of a T4Scene message
+opened = builder.open_range(scene)
 for anchor in anchors:  # rows with 30 history rows before and 80 future rows after
     sample = builder.build_training_at(opened, anchor)
 ```
@@ -162,9 +171,9 @@ for anchor in anchors:  # rows with 30 history rows before and 80 future rows af
 `build_at()` and `build_training_at()` return what `build()` and `build_training()`
 return for the same range with `current_index` set to the anchor. A range that
 extends before the 30 history rows can fill neighbour history that a window cut to
-exactly those rows cannot, so compare against the uncut range. Use an opened range
-from one thread at a time, and draw anchors range by range: opening a range costs as
-much as several builds.
+exactly those rows cannot, so compare against the uncut range. Reuse the opened
+range across anchors to amortize its conversion cost. Builds on the same range
+run one at a time.
 
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
+#include "python_scene.hpp"
 
 #include <t4_scene/protobuf/maps.hpp>
 #include <t4_scene/protobuf/messages.hpp>
@@ -32,29 +33,49 @@
 
 namespace diffusion_planner::adapter
 {
-namespace py = pybind11;
 namespace pb = t4scene::protobuf;
 namespace
 {
-// A recording range decoded once. Windows are built from it by anchor row, so a loader
-// that draws many anchors from one range does not decode the range for each of them.
+py::dict input_to_python(const SceneInputBuilderOutput & output)
+{
+  py::dict tensors;
+  for (const auto & [name, tensor] : output.tensors) {
+    const std::vector<py::ssize_t> shape(tensor.shape().begin(), tensor.shape().end());
+    py::array_t<float> array(shape);
+    std::copy_n(tensor.data(), tensor.size(), array.mutable_data());
+    tensors[py::str(name)] = std::move(array);
+  }
+  py::array_t<double> ego_to_map({py::ssize_t{4}, py::ssize_t{4}});
+  auto matrix = ego_to_map.mutable_unchecked<2>();
+  for (Eigen::Index row = 0; row < 4; ++row) {
+    for (Eigen::Index column = 0; column < 4; ++column) {
+      matrix(row, column) = output.ego_to_map(row, column);
+    }
+  }
+
+  py::dict result;
+  result["tensors"] = std::move(tensors);
+  result["selected_track_ids"] = py::cast(output.selected_track_ids);
+  result["ego_to_map"] = std::move(ego_to_map);
+  return result;
+}
+
 class SceneRange
 {
 public:
-  explicit SceneRange(const py::bytes & scene)
+  SceneRange(t4scene::T4Scene scene, std::string map_sha256)
+  : scene_(std::move(scene)), map_sha256_(std::move(map_sha256))
   {
-    const auto bytes = std::string(scene);
-    const py::gil_scoped_release release;
-    const auto message = pb::parse<pb::T4Scene>(bytes);
-    map_sha256_ = message.has_map() ? message.map().sha256() : std::string();
-    scene_ = pb::from_proto(message);
   }
 
-  size_t size() const { return scene_.timestamps_ns.size(); }
+  size_t size() const { return scene_.size(); }
+
+private:
+  friend class SceneInputBuilder;
 
   t4scene::T4Scene scene_;
-  std::string map_sha256_;
-  std::mutex mutex_;  // build_at moves the range's anchor
+  const std::string map_sha256_;
+  std::mutex mutex_;
 };
 
 class SceneInputBuilder
@@ -69,52 +90,92 @@ public:
     map_sha256_ = resource.sha256();
   }
 
-  py::dict build(
-    const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize,
-    std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
+  py::list build_batch(
+    const py::sequence & scenes, const py::function & encode,
+    TrafficLightFuture traffic_light_future, double traffic_light_timeout_s, bool normalize,
+    std::optional<double> neighbor_observation_timeout_s) const
   {
-    const auto bytes = std::string(scene);
-    return to_python([&] {
+    // Complete all Python access first. Feature assembly can then keep the GIL
+    // released for the entire batch, including the training path.
+    std::vector<t4scene::T4Scene> windows;
+    windows.reserve(py::len(scenes));
+    for (const auto scene : scenes) {
+      windows.push_back(read_scene(scene, encode));
+    }
+    std::vector<SceneInputBuilderOutput> outputs;
+    outputs.reserve(windows.size());
+    {
       const py::gil_scoped_release release;
-      const auto message = pb::parse<pb::T4Scene>(bytes);
-      require_map(message.has_map() ? message.map().sha256() : std::string());
-      return convert(
-        pb::from_proto(message), traffic_light_future, traffic_light_timeout_s, normalize,
-        neighbor_observation_timeout_s);
-    }());
+      for (const auto & window : windows) {
+        window.validate();
+        outputs.push_back(build_input(
+          window, traffic_light_future, traffic_light_timeout_s, normalize,
+          neighbor_observation_timeout_s));
+      }
+    }
+    py::list result;
+    for (const auto & output : outputs) {
+      result.append(input_to_python(output));
+    }
+    return result;
   }
 
-  // The window anchored at ``current_index`` of a decoded range. Its tensors are those
-  // ``build`` returns for the same range with that anchor.
+  std::unique_ptr<SceneRange> open_range(
+    const py::handle & scene, const py::function & encode) const
+  {
+    if (py::isinstance<py::bytes>(scene)) {
+      return std::make_unique<SceneRange>(
+        decode_scene(std::string(py::reinterpret_borrow<py::bytes>(scene))), map_sha256_);
+    }
+    auto window = read_scene(scene, encode);
+    const py::gil_scoped_release release;
+    window.validate();
+    return std::make_unique<SceneRange>(std::move(window), map_sha256_);
+  }
+
   py::dict build_at(
     SceneRange & range, size_t current_index, TrafficLightFuture traffic_light_future,
     double traffic_light_timeout_s, bool normalize,
-    std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
+    std::optional<double> neighbor_observation_timeout_s) const
   {
-    require_map(range.map_sha256_);
+    if (range.map_sha256_ != map_sha256_) {
+      throw std::invalid_argument("Scene does not reference the builder's map resource");
+    }
     if (current_index >= range.size()) {
       throw std::invalid_argument("current_index is outside the Scene range");
     }
-    return to_python([&] {
+    const auto output = [&] {
       const py::gil_scoped_release release;
       const std::lock_guard lock(range.mutex_);
       range.scene_.current_index = current_index;
-      return convert(
+      return build_input(
         range.scene_, traffic_light_future, traffic_light_timeout_s, normalize,
         neighbor_observation_timeout_s);
-    }());
+    }();
+    return input_to_python(output);
   }
 
 private:
-  void require_map(const std::string & sha256) const
+  t4scene::T4Scene read_scene(const py::handle & scene, const py::function & encode) const
   {
-    if (sha256 != map_sha256_) {
-      throw std::invalid_argument("Scene does not reference the builder's map resource");
+    try {
+      return reader_.read(scene, map_sha256_);
+    } catch (const UseSceneCodec &) {
+      return decode_scene(encode(scene).cast<std::string>());
     }
   }
 
-  SceneInputBuilderOutput convert(
+  t4scene::T4Scene decode_scene(const std::string & bytes) const
+  {
+    const py::gil_scoped_release release;
+    const auto message = pb::parse<pb::T4Scene>(bytes);
+    if (!message.has_map() || message.map().sha256() != map_sha256_) {
+      throw std::invalid_argument("Scene does not reference the builder's map resource");
+    }
+    return pb::from_proto(message);
+  }
+
+  SceneInputBuilderOutput build_input(
     const t4scene::T4Scene & window, TrafficLightFuture traffic_light_future,
     double traffic_light_timeout_s, bool normalize,
     std::optional<double> neighbor_observation_timeout_s) const
@@ -127,37 +188,13 @@ private:
     if (!result) {
       throw std::invalid_argument(result.error());
     }
-    auto output = std::move(*result);
     if (normalize) {
-      normalize_input_data(output.tensors);
+      normalize_input_data(result->tensors);
     }
-    return output;
+    return std::move(*result);
   }
 
-  static py::dict to_python(const SceneInputBuilderOutput & output)
-  {
-    py::dict tensors;
-    for (const auto & [name, tensor] : output.tensors) {
-      const std::vector<py::ssize_t> shape(tensor.shape().begin(), tensor.shape().end());
-      py::array_t<float> array(shape);
-      std::copy_n(tensor.data(), tensor.size(), array.mutable_data());
-      tensors[py::str(name)] = std::move(array);
-    }
-    py::array_t<double> ego_to_map({py::ssize_t{4}, py::ssize_t{4}});
-    auto matrix = ego_to_map.mutable_unchecked<2>();
-    for (Eigen::Index row = 0; row < 4; ++row) {
-      for (Eigen::Index column = 0; column < 4; ++column) {
-        matrix(row, column) = output.ego_to_map(row, column);
-      }
-    }
-
-    py::dict result;
-    result["tensors"] = std::move(tensors);
-    result["selected_track_ids"] = py::cast(output.selected_track_ids);
-    result["ego_to_map"] = std::move(ego_to_map);
-    return result;
-  }
-
+  PythonSceneReader reader_;
   std::string map_sha256_;
   std::unique_ptr<LaneSegmentContext> map_context_;
 };
@@ -169,20 +206,19 @@ PYBIND11_MODULE(_native, module)
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
+  py::class_<SceneRange>(module, "SceneRange").def("__len__", &SceneRange::size);
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
-      "build", &SceneInputBuilder::build, py::arg("scene"),
+      "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
       py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none())
+    .def("open_range", &SceneInputBuilder::open_range, py::arg("scene"), py::arg("encode"))
     .def(
       "build_at", &SceneInputBuilder::build_at, py::arg("scene_range"), py::arg("current_index"),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
       py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none());
-  py::class_<SceneRange>(module, "SceneRange")
-    .def(py::init<const py::bytes &>(), py::arg("scene"))
-    .def("__len__", &SceneRange::size);
 }
 }  // namespace diffusion_planner::adapter
