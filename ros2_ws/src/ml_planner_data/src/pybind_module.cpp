@@ -256,6 +256,22 @@ PYBIND11_MODULE(_ml_planner_data, m) {
                      &mpd::DatasetBuilderParam::topic_drop_thresholds)
       .def_readwrite("traffic_light_timeout_s",
                      &mpd::DatasetBuilderParam::traffic_light_timeout_s)
+      .def_property(
+          "route_type",
+          [](const mpd::DatasetBuilderParam &param) -> std::string {
+            return param.route_type == preprocess::RouteType::SegmentStart
+                       ? "segment_start"
+                       : "ego_start";
+          },
+          [](mpd::DatasetBuilderParam &param, const std::string &value) {
+            const auto route_type = preprocess::parse_route_type(value);
+            if (!route_type) {
+              throw std::invalid_argument(
+                  "route_type must be 'ego_start' or 'segment_start', got '" +
+                  value + "'");
+            }
+            param.route_type = *route_type;
+          })
       .def_readwrite("neighbor_observation_timeout_s",
                      &mpd::DatasetBuilderParam::neighbor_observation_timeout_s)
       .def_readwrite("num_future_steps",
