@@ -16,7 +16,11 @@ from ..dimensions import (
     EGO_YAW_RATE_INDEX,
 )
 from .base import Frame, FrameLike
-from .pose_augmentation import augmented_future, stationary_future
+from .pose_augmentation import (
+    EGO_STATE_AUGMENTATION_RECORDED_STATE_KEY,
+    augmented_future,
+    stationary_future,
+)
 
 _LINE_SEARCH_STEPS = (1.0, 0.5, 0.25, 0.1, 0.05, 0.01)
 
@@ -34,8 +38,8 @@ class PlannerILQRRefinement:
         steering' = steering + steering_rate dt
 
     Position tracking uses longitudinal and lateral errors in each reference
-    pose's heading frame. The solver starts from the current velocity and
-    measured steering angle.
+    pose's heading frame. The solver starts from the recorded velocity and
+    steering angle, not from the speed and steering noise of the input history.
     """
 
     def __init__(
@@ -83,8 +87,9 @@ class PlannerILQRRefinement:
             raise ValueError("time_step_s must be positive")
 
     def __call__(self, input_data: FrameLike) -> Frame:
-        """Refine the future of a pose-augmented frame. When the solver fails, the
-        frame keeps the augmented pose with the recorded future."""
+        """Refine the future of a pose-augmented frame from the recorded current
+        velocity and steering angle. When the solver fails, the frame keeps the
+        augmented pose with the recorded future."""
         output = dict(input_data)
         future = augmented_future(input_data)
         if future is None:
@@ -93,7 +98,10 @@ class PlannerILQRRefinement:
             output["ego_agent_future"] = stationary_future(future)
             return output
         wheelbase = float(input_data["ego_shape"][EGO_SHAPE_WHEEL_BASE_INDEX])
-        refined = self.refine_future(future, input_data["ego_agent_past"], wheelbase)
+        # The recorded state, not ego_agent_past[-1]: the speed and steering noise of
+        # the input history must not change the future.
+        recorded_state = input_data[EGO_STATE_AUGMENTATION_RECORDED_STATE_KEY]
+        refined = self.refine_future(future, recorded_state[None], wheelbase)
         if refined is None:
             return output
         output["ego_agent_future"] = refined

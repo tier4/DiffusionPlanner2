@@ -19,6 +19,7 @@ from diffusion_planner.data.transforms import (
 )
 from diffusion_planner.data.transforms.pose_augmentation import (
     EGO_STATE_AUGMENTATION_APPLIED_KEY,
+    EGO_STATE_AUGMENTATION_RECORDED_STATE_KEY,
 )
 
 WHEEL_BASE = 2.75
@@ -144,6 +145,7 @@ class PlannerILQRRefinementTest(unittest.TestCase):
             "ego_agent_future": future,
             "ego_shape": EGO_SHAPE,
             EGO_STATE_AUGMENTATION_APPLIED_KEY: np.asarray(True),
+            EGO_STATE_AUGMENTATION_RECORDED_STATE_KEY: past[-1].copy(),
         }
 
         result = PlannerILQRRefinement()(frame)
