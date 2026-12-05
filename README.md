@@ -88,10 +88,56 @@ uv run --package diffusion-planner python scripts/dataset/check_dataset.py \
 
 The dataset format is documented in `docs/h5_dataset_schema.md`.
 
+### Generate with T4Scene
+
+Use `backend=t4scene` to generate H5 through the standalone adapter. For
+comparison with the legacy converter, set `route_type=ego_start` in both runs and
+use a separate output directory for each. The T4Scene adapter samples route
+waypoints from the ego projection on the route.
+
+Use the ROS distribution's Python. The following commands use Humble, with the
+[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/v0.1.0/ros2/t4scene_generation)
+installed.
+
+```bash
+source /opt/ros/humble/setup.bash
+uv sync --python /usr/bin/python3
+mkdir -p ros2_ws/src
+vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
+(
+  cd ros2_ws
+  colcon build --base-paths src ../packages/diffusion_planner_adapter \
+    --packages-up-to diffusion_planner_adapter t4scene_generation autoware_lanelet2_extension_python \
+    --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+    -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
+    -DPython3_EXECUTABLE=/usr/bin/python3
+)
+source ros2_ws/install/setup.bash
+source .venv/bin/activate
+uv pip install ros2_ws/src/deps/T4Scene "pybind11>=2.12"
+```
+
+Install the [adapter's Python binding](packages/diffusion_planner_adapter/README.md#install-the-python-binding)
+into the active environment, including its library path setup. Then run:
+
+```bash
+uv run --no-sync python scripts/dataset/create_h5_dataset.py \
+  backend=t4scene route_type=ego_start \
+  root=/data/rosbags output_root=/data/diffusion_planner_t4scene_h5 \
+  vehicles_json=/path/to/vehicles.json
+```
+
+T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
+It skips recordings without odometry and records their paths and failure
+reasons. A resumed index build reuses complete shards with a matching producer
+and configuration. Each worker holds the configured observations for one bag.
+Set `jobs` according to available memory and recording length.
+
 ### Validation data generation
 
 Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
 metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
+The corresponding T4Scene API is `RosbagFrameReader.create_frame_record()`.
 Validation selection, route windows and H5 publication are managed outside this repository.
 
 ## Training
