@@ -9,15 +9,15 @@ from .base import Frame, FrameLike
 TURN_INDICATOR_DISABLED = 1
 TURN_INDICATOR_LEFT = 2
 TURN_INDICATOR_RIGHT = 3
-# The fewest last steps (one second at 10 Hz) the augmentation rewrites: an indicator that switched
-# less than a second ago is never shown as wrong, so the model does not learn to undo a switch at once.
-MIN_REWRITTEN_STEPS = 10
+# The fewest last steps (two seconds at 10 Hz) the augmentation rewrites: an indicator that switched
+# less than two seconds ago is never shown as wrong, so the model does not learn to undo a switch at once.
+MIN_REWRITTEN_STEPS = 20
 
 
 class PlannerTurnIndicatorAugmentation:
     """Rewrite the last steps of the three-second indicator history, keeping the label.
 
-    With ``probability``, a uniformly drawn number of the last steps (one second up to the whole
+    With ``probability``, a uniformly drawn number of the last steps (two seconds up to the whole
     history) is set to another state, as if the indicator had switched that long ago:
     an active current indicator becomes disabled, and a disabled one becomes the most
     recent active indicator in its history, or left or right at random when there is
