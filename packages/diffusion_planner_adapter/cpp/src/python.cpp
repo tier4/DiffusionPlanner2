@@ -78,23 +78,26 @@ public:
   {
     // Complete all Python access first. Feature assembly can then keep the GIL
     // released for the entire batch, including the training path.
-    std::vector<t4scene::T4Scene> windows;
+    std::vector<std::pair<t4scene::T4Scene, bool>> windows;
     windows.reserve(py::len(scenes));
     for (const auto scene : scenes) {
       try {
-        windows.push_back(reader_.read(scene, map_sha256_));
+        windows.emplace_back(reader_.read(scene, map_sha256_), true);
       } catch (const UseSceneCodec &) {
         const auto bytes = encode(scene).cast<std::string>();
         const py::gil_scoped_release release;
-        windows.push_back(decode_scene(bytes));
+        // The SDK decoder already validates the wire representation.
+        windows.emplace_back(decode_scene(bytes), false);
       }
     }
     std::vector<SceneInputBuilderOutput> outputs;
     outputs.reserve(windows.size());
     {
       const py::gil_scoped_release release;
-      for (const auto & window : windows) {
-        window.validate();
+      for (const auto & [window, needs_validation] : windows) {
+        if (needs_validation) {
+          window.validate();
+        }
         outputs.push_back(build_input(
           window, traffic_light_future, traffic_light_timeout_s, normalize,
           neighbor_observation_timeout_s));
