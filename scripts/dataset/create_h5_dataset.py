@@ -675,13 +675,16 @@ def main(config: DictConfig) -> None:
     with ExitStack() as locks:
         for directory in sorted({output_root, index_root}):
             directory.mkdir(parents=True, exist_ok=True)
-            lock = locks.enter_context((directory / ".h5-export.lock").open("a"))
-            try:
-                flock(lock.fileno(), LOCK_EX | LOCK_NB)
-            except BlockingIOError as error:
-                raise RuntimeError(
-                    f"an H5 export is already using {directory}"
-                ) from error
+            for split in requested_splits:
+                lock = locks.enter_context(
+                    (directory / f".h5-export-{split}.lock").open("a")
+                )
+                try:
+                    flock(lock.fileno(), LOCK_EX | LOCK_NB)
+                except BlockingIOError as error:
+                    raise RuntimeError(
+                        f"an H5 export is already using {directory} for {split}"
+                    ) from error
         export_h5(config, root, output_root, index_root, requested_splits)
 
 
@@ -730,7 +733,9 @@ def export_h5(config, root, output_root, index_root, requested_splits):
 
     # A replacement export writes a different set of shards. Both running readers
     # and an interrupted export can keep using the previously published index.
-    in_progress = index_root / ".h5-export-in-progress.json"
+    in_progress = (
+        index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
+    )
     settings = OmegaConf.to_container(config, resolve=True)
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)

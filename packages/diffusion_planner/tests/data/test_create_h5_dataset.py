@@ -193,7 +193,7 @@ def test_interrupted_overwrite_preserves_index_and_resumes(export):
     assert times == [201, 202]
     assert not set(new_paths) & set(old_paths)
     assert export.generated == [str(export.bags[1])]
-    assert not (export.indexes / ".h5-export-in-progress.json").is_file()
+    assert not list(export.indexes.glob(".h5-export-*.in-progress.json"))
 
 
 @pytest.mark.parametrize("changed", ["map", "projector", "bag"])
