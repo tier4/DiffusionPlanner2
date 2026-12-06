@@ -1,10 +1,12 @@
 """Regression tests for publishing the generated dataset."""
 
-import os
+import json
 from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 
-import pyarrow as pa
+import h5py
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
 from omegaconf import OmegaConf
@@ -24,41 +26,52 @@ def test_t4scene_requires_ego_start(monkeypatch):
         generator.main.__wrapped__(config)
 
 
-@pytest.mark.parametrize("failed_split", ["train", "valid"])
-def test_overwrite_preserves_fully_failed_bag(tmp_path, monkeypatch, failed_split):
+@pytest.fixture
+def export(tmp_path, monkeypatch):
+    """Run the exporter with small synthetic inputs and real H5 and Parquet files."""
     repo = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(repo))
-    generator = import_module("scripts.dataset.create_h5_dataset")
-    names = {"train": "train", "train-empty": "train", "failing": failed_split}
-    entries = [
-        generator.BagEntry(bag, bag, "map", "car", "map", "v1", split)
-        for bag, split in names.items()
-    ]
-    monkeypatch.setattr(generator, "discover_bags", lambda *_: entries)
-    monkeypatch.setattr(
-        generator,
-        "load_vehicles_json",
-        lambda _: {"car": generator.VehicleParameters(3.0, 4.8, 2.0, 2.8)},
+    script = import_module("scripts.dataset.create_h5_dataset")
+    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
+    root = tmp_path / "input"
+    config.root = str(root)
+    config.output_root = str(tmp_path / "shards")
+    config.index_root = str(tmp_path / "indexes")
+    config.vehicles_json = str(tmp_path / "vehicles.json")
+    config.backend = "t4scene"
+    config.route_type = "ego_start"
+    config.compression = None
+    config.jobs = 1
+    Path(config.vehicles_json).write_text(
+        json.dumps(
+            {
+                "car": {
+                    "ego_wheel_base": 2.8,
+                    "ego_front_overhang": 0.8,
+                    "ego_length": 4.8,
+                    "ego_width": 2.0,
+                }
+            }
+        )
     )
-    indexes = tmp_path / "indexes"
-    shards = tmp_path / "out"
-    paths = [
-        os.path.relpath(shards / generator.h5_relative_path(e), indexes)
-        for e in entries
-    ]
-    new_rows = pa.table({"h5_path": [paths[0]] * 2, "frame": [41, 42]})
-    results = iter(
-        [
-            generator.BagResult(new_rows, [], 2, 2, 2, 0, False, False),
-            generator.BagResult(None, [], 0, 0, 0, 0, False, False),
-            generator.BagResult(
-                None, ["route was never observed"], 1, 1, 0, 1, False, False
-            ),
-        ]
-    )
+    map_path = root / "area" / "map" / "v1" / "lanelet2_map.osm"
+    map_path.parent.mkdir(parents=True)
+    map_path.write_text("original map")
+    bags = []
+    for i in range(2):
+        bag = root / "area" / "train" / "day" / str(i)
+        bag.mkdir(parents=True)
+        (bag / "metadata.yaml").write_text("metadata")
+        (bag / "input.mcap").write_text("recording")
+        (bag / "log_file_info.json").write_text(
+            json.dumps(
+                {"project_id": "car", "area_map_id": "map", "area_map_version_id": "v1"}
+            )
+        )
+        bags.append(bag)
 
     class InlinePool:
-        def __init__(self, **kwargs):
+        def __init__(self, **_):
             pass
 
         def __enter__(self):
@@ -67,50 +80,132 @@ def test_overwrite_preserves_fully_failed_bag(tmp_path, monkeypatch, failed_spli
         def __exit__(self, *_):
             return False
 
-        def map(self, _fn, _jobs, *, chunksize=1):
-            return results
+        def map(self, fn, jobs, *, chunksize):
+            return map(fn, jobs)
 
-    monkeypatch.setattr(generator, "ProcessPoolExecutor", InlinePool)
-    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
-    config.root = str(tmp_path)
-    config.output_root = str(shards)
-    config.index_root = str(indexes)
-    config.vehicles_json = str(tmp_path / "vehicles.json")
-    config.overwrite = True
-    config.backend = "t4scene"
-    config.route_type = "ego_start"
+    results = {str(bags[0]): 101, str(bags[1]): 102}
+    generated = []
 
-    indexes.mkdir()
-    old_index = indexes / f"{failed_split}.parquet"
-    old_rows = pa.table({"h5_path": [paths[2]], "frame": [12]})
-    if failed_split == "train":
-        prior = pa.table({"h5_path": paths, "frame": [10, 11, 12]})
-    else:
-        prior = old_rows
-    pq.write_table(prior, old_index)
-    original_index = old_index.read_bytes()
-    empty_shard, failed_shard = [indexes / path for path in paths[1:]]
-    for path in (empty_shard, failed_shard):
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"old shard")
+    def fake_generator(entry, vehicle, config):
+        generated.append(entry.bag_path)
+        frame = results[entry.bag_path]
+        if isinstance(frame, Exception):
+            raise frame
+        generator = SimpleNamespace(
+            num_candidates=1,
+            pose_frame_id="map",
+            done=False,
+            all_frames=1,
+            usable_frames=1,
+            failed_frames=0,
+            skipped=False,
+            warnings=[],
+        )
 
-    error = (
-        "failed every frame"
-        if failed_split == "train"
-        else "no bag produced valid frames in valid"
+        def next_chunk(_):
+            generator.done = True
+            metadata = {
+                key: np.zeros(1)
+                for key in (
+                    "x",
+                    "y",
+                    "z",
+                    "qx",
+                    "qy",
+                    "qz",
+                    "ego_speed_mps",
+                    "ego_yaw_rate_rps",
+                    "turn_indicator",
+                    "num_objects",
+                )
+            }
+            metadata["qw"] = np.ones(1)
+            metadata["frame_time_ns"] = np.array([frame])
+            return {
+                "frames": {"value": np.ones((1, 1), dtype=np.float32)},
+                "metadata": metadata,
+            }
+
+        generator.next_chunk = next_chunk
+        return generator
+
+    monkeypatch.setattr(script, "generation_fingerprint", lambda *_: "test producer")
+    monkeypatch.setattr(script, "vehicle_box_offsets", lambda _: ({}, {}))
+    monkeypatch.setattr(script, "ProcessPoolExecutor", InlinePool)
+    monkeypatch.setattr(script, "build_t4scene_generator", fake_generator)
+    indexes = Path(config.index_root)
+
+    def rows():
+        table = pq.read_table(indexes / "train.parquet")
+        paths = [indexes / value for value in table["h5_path"].to_pylist()]
+        times = table["frame_time_ns"].to_pylist()
+        for path, time_ns in zip(paths, times, strict=True):
+            with h5py.File(path, "r") as shard:
+                assert time_ns == shard["metadata"]["frame_time_ns"][0]
+        return paths, times
+
+    return SimpleNamespace(
+        run=lambda: script.main.__wrapped__(config),
+        config=config,
+        bags=bags,
+        map_path=map_path,
+        indexes=indexes,
+        results=results,
+        generated=generated,
+        rows=rows,
     )
-    with pytest.raises(RuntimeError, match=error):
-        generator.main.__wrapped__(config)
 
-    assert failed_shard.read_bytes() == b"old shard"
-    assert not empty_shard.exists()
-    expected = new_rows
-    if failed_split == "train":
-        expected = pa.concat_tables([new_rows, old_rows])
-    else:
-        assert old_index.read_bytes() == original_index
-    assert pq.read_table(indexes / "train.parquet").equals(expected)
-    assert (
-        "failing: bag produced no valid frames"
-        in next(indexes.glob("*.log")).read_text()
-    )
+
+def test_overwrite_omits_failed_bag_without_retiring_old_shards(export):
+    export.run()
+    old_paths, _ = export.rows()
+    with h5py.File(old_paths[1], "a") as shard:
+        del shard.attrs["producer"]
+    # Missing metadata is a recording-specific failure even if an old shard exists.
+    (export.bags[1] / "metadata.yaml").unlink()
+    export.results[str(export.bags[0])] = 201
+    export.config.overwrite = True
+    export.run()
+    new_paths, times = export.rows()
+    assert times == [201]
+    assert not set(new_paths) & set(old_paths)
+    assert all(path.is_file() for path in old_paths)
+    assert json.loads((export.indexes / "train.failed-bags.json").read_text()) == [
+        {"bag_path": "area/train/day/1", "reason": "rosbag metadata.yaml is missing"},
+    ]
+
+
+def test_interrupted_overwrite_preserves_index_and_resumes(export):
+    export.run()
+    old_paths, _ = export.rows()
+    export.config.overwrite = True
+    export.results[str(export.bags[0])] = 201
+    export.results[str(export.bags[1])] = RuntimeError("worker stopped")
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        export.run()
+    assert export.rows() == (old_paths, [101, 102])
+
+    export.config.overwrite = False
+    export.results[str(export.bags[1])] = 202
+    export.generated.clear()
+    export.run()
+    new_paths, times = export.rows()
+    assert times == [201, 202]
+    assert not set(new_paths) & set(old_paths)
+    assert export.generated == [str(export.bags[1])]
+    assert not (export.indexes / ".h5-export-in-progress.json").is_file()
+
+
+@pytest.mark.parametrize("changed", ["map", "projector", "bag"])
+def test_resume_rejects_a_changed_input(export, changed):
+    export.results[str(export.bags[1])] = RuntimeError("worker stopped")
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        export.run()
+    paths = {
+        "map": export.map_path,
+        "projector": export.map_path.with_name("map_projector_info.yaml"),
+        "bag": export.bags[0] / "input.mcap",
+    }
+    paths[changed].write_text("changed input")
+    with pytest.raises(ValueError, match="source_sha256"):
+        export.run()

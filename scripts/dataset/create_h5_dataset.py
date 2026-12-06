@@ -6,15 +6,19 @@ import hashlib
 import json
 import math
 import os
+import stat
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import lru_cache
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import h5py
 import hdf5plugin
@@ -22,7 +26,7 @@ import hydra
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from diffusion_planner.data.h5_layout import (
@@ -33,7 +37,7 @@ from diffusion_planner.data.h5_layout import (
 )
 from diffusion_planner.data.scene_h5 import (
     BagFrameGenerator,
-    MissingBagOdometry,
+    BagInputError,
     RosbagFrameReader,
     VehicleParameters,
     validate_timeouts,
@@ -75,6 +79,31 @@ class BagEntry:
             "split": self.split,
         }
 
+    def source_fingerprint(self) -> str:
+        """Identify the input files without rereading the rosbag's message payloads."""
+        bag = Path(self.bag_path).resolve()
+        if not (bag / "metadata.yaml").is_file():
+            raise BagInputError("rosbag metadata.yaml is missing")
+        map_path = Path(self.map_path).resolve()
+        projector = map_path.with_name("map_projector_info.yaml")
+        paths = [map_path, *sorted(bag.rglob("*"))]
+        if projector.is_file():
+            paths.append(projector)
+        files = []
+        for path in paths:
+            info = path.stat()
+            if stat.S_ISREG(info.st_mode):
+                files.append(
+                    (
+                        str(path.resolve()),
+                        info.st_ino,
+                        info.st_size,
+                        info.st_mtime_ns,
+                        info.st_ctime_ns,
+                    )
+                )
+        return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+
 
 @dataclass(frozen=True)
 class WorkerConfig:
@@ -92,7 +121,6 @@ class WorkerConfig:
     agent_width_offsets: dict[str, float]
     agent_front_extensions: dict[str, float]
     compression: str | None
-    overwrite: bool
     resume: bool
 
 
@@ -192,8 +220,6 @@ def build_t4scene_generator(
         agent_width_offsets=config.agent_width_offsets,
         agent_front_extensions=config.agent_front_extensions,
     )
-    if not reader.odometry_ns.size:
-        raise MissingBagOdometry("no odometry messages in bag")
     return BagFrameGenerator(
         reader,
         min_travel_distance=config.min_travel_distance,
@@ -201,7 +227,9 @@ def build_t4scene_generator(
     )
 
 
-def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
+def discover_bags(
+    root: Path, splits: Sequence[str], *, include_missing_metadata=False
+) -> list[BagEntry]:
     """Discover the bags of the requested splits, preserving their hierarchy relative to root.
 
     A bag's split is the name of its grandparent directory
@@ -211,7 +239,9 @@ def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
     for info_path in sorted(root.rglob("log_file_info.json")):
         bag_path = info_path.parent
         split = bag_path.parents[1].name
-        if not (bag_path / "metadata.yaml").is_file() or split not in splits:
+        if split not in splits or (
+            not include_missing_metadata and not (bag_path / "metadata.yaml").is_file()
+        ):
             continue
         info = json.loads(info_path.read_text(encoding="utf-8"))
         map_version = str(info["area_map_version_id"])
@@ -310,7 +340,7 @@ def producer_fingerprint() -> bytes:
 def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
     """Identify settings that affect the shard, independent of where it is written."""
     settings = asdict(config)
-    for key in ("output_root", "index_root", "overwrite", "resume"):
+    for key in ("output_root", "index_root", "resume"):
         settings.pop(key)
     if any(config.agent_width_offsets.values()) or any(
         config.agent_front_extensions.values()
@@ -334,6 +364,7 @@ def _open_h5(
     frames: Mapping[str, Any],
     config: WorkerConfig,
     generation_id: str | None,
+    source_id: str | None,
 ) -> tuple[h5py.File, h5py.Dataset, PackedLayout]:
     """Create the H5 file and its packed frame dataset sized for every candidate frame."""
     file = h5py.File(path, "w")
@@ -342,6 +373,7 @@ def _open_h5(
     if generation_id is not None:
         file.attrs["producer"] = SHARD_PRODUCER
         file.attrs["generation_config_sha256"] = generation_id
+        file.attrs["source_sha256"] = source_id
     file.attrs.update(entry.source_attributes())
     file.attrs["source_map_path"] = entry.map_path
     file.attrs["pose_frame_id"] = generator.pose_frame_id
@@ -375,6 +407,7 @@ def write_h5(
     generator: Any,
     config: WorkerConfig,
     generation_id: str | None,
+    source_id: str | None,
 ) -> dict[str, np.ndarray] | None:
     """Generate the frames of one bag chunk by chunk, write them, and atomically publish
     the H5 file. Return the frame metadata, or None when no frame was created (and no
@@ -397,7 +430,13 @@ def write_h5(
                 continue
             if file is None:
                 file, dataset, layout = _open_h5(
-                    temporary, entry, generator, chunk["frames"], config, generation_id
+                    temporary,
+                    entry,
+                    generator,
+                    chunk["frames"],
+                    config,
+                    generation_id,
+                    source_id,
                 )
             assert dataset is not None and layout is not None
             dataset[num_frames : num_frames + count] = layout.pack(chunk["frames"])
@@ -418,6 +457,8 @@ def write_h5(
         file.attrs["num_frames"] = num_frames
         file.close()
         file = None
+        if source_id is not None and entry.source_fingerprint() != source_id:
+            raise RuntimeError(f"input files changed while generating {entry.bag_path}")
         temporary.replace(path)
         return metadata
     except BaseException:
@@ -428,7 +469,7 @@ def write_h5(
 
 
 def read_existing_h5(
-    path: Path, generation_id: str | None, entry: BagEntry
+    path: Path, generation_id: str | None, entry: BagEntry, source_id: str | None
 ) -> dict[str, Any]:
     """Validate an existing shard and load the metadata needed to rebuild its index."""
     with h5py.File(path, "r") as file:
@@ -451,7 +492,10 @@ def read_existing_h5(
                 "Use a separate output_root or regenerate with overwrite=true"
             )
         if generation_id is not None:
-            for key, expected in entry.source_attributes().items():
+            for key, expected in {
+                **entry.source_attributes(),
+                "source_sha256": source_id,
+            }.items():
                 stored = file.attrs.get(key)
                 if stored != expected:
                     raise ValueError(
@@ -550,14 +594,14 @@ def process_bag(
     relative_h5 = h5_relative_path(entry)
     output_path = Path(config.output_root) / relative_h5
     index_root = Path(config.index_root)
-    generation_id = (
-        generation_fingerprint(config, vehicle) if config.backend == "t4scene" else None
-    )
-    if output_path.exists():
-        if config.overwrite:
-            pass
-        elif config.resume:
-            existing = read_existing_h5(output_path, generation_id, entry)
+    t4scene = config.backend == "t4scene"
+    try:
+        source_id = entry.source_fingerprint() if t4scene else None
+        generation_id = generation_fingerprint(config, vehicle) if t4scene else None
+        if output_path.exists():
+            if not config.resume:
+                raise FileExistsError(f"H5 output already exists: {output_path}")
+            existing = read_existing_h5(output_path, generation_id, entry, source_id)
             table = make_index_table(
                 entry,
                 output_path,
@@ -566,18 +610,14 @@ def process_bag(
                 existing["pose_frame_id"],
             )
             return BagResult(table, [], 0, 0, table.num_rows, 0, False, True)
-        else:
-            raise FileExistsError(f"H5 output already exists: {output_path}")
-
-    try:
         generator = (
             build_t4scene_generator(entry, vehicle, config)
-            if config.backend == "t4scene"
+            if t4scene
             else build_legacy_generator(entry, vehicle, config)
         )
-    except MissingBagOdometry as error:
+    except BagInputError as error:
         return BagResult(None, [], 0, 0, 0, 0, False, False, str(error))
-    metadata = write_h5(output_path, entry, generator, config, generation_id)
+    metadata = write_h5(output_path, entry, generator, config, generation_id, source_id)
     created_frames = 0 if metadata is None else len(metadata["frame_time_ns"])
     table = (
         None
@@ -632,7 +672,25 @@ def main(config: DictConfig) -> None:
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root}")
 
-    entries = discover_bags(root, requested_splits)
+    with ExitStack() as locks:
+        for directory in sorted({output_root, index_root}):
+            directory.mkdir(parents=True, exist_ok=True)
+            lock = locks.enter_context((directory / ".h5-export.lock").open("a"))
+            try:
+                flock(lock.fileno(), LOCK_EX | LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError(
+                    f"an H5 export is already using {directory}"
+                ) from error
+        export_h5(config, root, output_root, index_root, requested_splits)
+
+
+def export_h5(config, root, output_root, index_root, requested_splits):
+    """Generate one export while holding the output and index directory locks."""
+    backend = str(config.backend)
+    entries = discover_bags(
+        root, requested_splits, include_missing_metadata=backend == "t4scene"
+    )
     if config.limit is not None:
         limit = int(config.limit)
         entries = [
@@ -649,10 +707,6 @@ def main(config: DictConfig) -> None:
         split for split in requested_splits if any(e.split == split for e in entries)
     ]
     index_paths = {split: index_root / f"{split}.parquet" for split in splits}
-    for index_path in index_paths.values():
-        if index_path.exists() and not config.overwrite:
-            raise FileExistsError(f"Parquet index already exists: {index_path}")
-
     vehicles = load_vehicles_json(str(config.vehicles_json))
     unknown = sorted({entry.project_id for entry in entries} - set(vehicles))
     if unknown:
@@ -673,9 +727,53 @@ def main(config: DictConfig) -> None:
             }
         width_offsets = box_offsets["agent_width_offsets"]
         front_extensions = box_offsets["agent_front_extensions"]
+
+    # A replacement export writes a different set of shards. Both running readers
+    # and an interrupted export can keep using the previously published index.
+    in_progress = index_root / ".h5-export-in-progress.json"
+    settings = OmegaConf.to_container(config, resolve=True)
+    for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
+        settings.pop(key)
+    plan_id = hashlib.sha256(
+        json.dumps(
+            {
+                "source_root": str(root),
+                "output_root": str(output_root),
+                "settings": settings,
+                "vehicles": {
+                    key: asdict(vehicles[key])
+                    for key in {e.project_id for e in entries}
+                },
+            },
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    if in_progress.is_file() and not config.overwrite:
+        state = json.loads(in_progress.read_text())
+        if not config.resume or state["plan_sha256"] != plan_id:
+            raise ValueError(
+                f"cannot resume a different export at {index_root}; "
+                "use the original settings, a separate output and index root, or overwrite=true"
+            )
+        generation = state["generation"]
+    else:
+        for index_path in index_paths.values():
+            if index_path.exists() and not config.overwrite:
+                raise FileExistsError(f"Parquet index already exists: {index_path}")
+        generation = uuid4().hex if config.overwrite else None
+        pending = in_progress.with_suffix(".tmp")
+        pending.write_text(
+            json.dumps({"plan_sha256": plan_id, "generation": generation}) + "\n"
+        )
+        pending.replace(in_progress)
+    shard_root = (
+        output_root / ".h5-generations" / UUID(generation).hex
+        if generation
+        else output_root
+    )
     worker_configs = {
         split: WorkerConfig(
-            output_root=str(output_root),
+            output_root=str(shard_root),
             index_root=str(index_root),
             frame_interval_s=float(intervals.get(split, intervals.default)),
             min_travel_distance=float(config.min_travel_distance),
@@ -685,12 +783,11 @@ def main(config: DictConfig) -> None:
             },
             traffic_light_timeout_s=float(config.traffic_light_timeout_s),
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
-            route_type=route_type,
+            route_type=str(config.route_type),
             backend=backend,
             agent_width_offsets=width_offsets,
             agent_front_extensions=front_extensions,
             compression=None if config.compression is None else str(config.compression),
-            overwrite=bool(config.overwrite),
             resume=bool(config.resume),
         )
         for split in splits
@@ -707,8 +804,6 @@ def main(config: DictConfig) -> None:
         for entry in entries
     ]
 
-    output_root.mkdir(parents=True, exist_ok=True)
-    index_root.mkdir(parents=True, exist_ok=True)
     temporary_indexes = {
         split: path.with_suffix(path.suffix + ".incomplete")
         for split, path in index_paths.items()
@@ -717,9 +812,6 @@ def main(config: DictConfig) -> None:
         temporary_index.unlink(missing_ok=True)
     warning_log_path = index_root / datetime.now().strftime("%Y-%m-%d-%H-%M-%S.log")
     writers: dict[str, pq.ParquetWriter] = {}
-    empty_shards: list[tuple[str, Path]] = []
-    failed_overwrites: dict[str, list[Path]] = {split: [] for split in splits}
-    frame_failed_overwrites = 0
     bag_failures: dict[str, list[dict[str, str]]] = {split: [] for split in splits}
     split_frames = dict.fromkeys(splits, 0)
     split_bags = {split: sum(e.split == split for e in entries) for split in splits}
@@ -763,13 +855,6 @@ def main(config: DictConfig) -> None:
                 skipped_bags += int(result.skipped)
                 resumed_bags += int(result.resumed)
                 if table is None:
-                    if config.overwrite and backend == "t4scene":
-                        shard = output_root / h5_relative_path(entry)
-                        if failure is not None:
-                            failed_overwrites[entry.split].append(shard)
-                            frame_failed_overwrites += int(result.failed_frames > 0)
-                        else:
-                            empty_shards.append((entry.split, shard))
                     continue
                 writer = writers.get(entry.split)
                 if writer is None:
@@ -796,39 +881,17 @@ def main(config: DictConfig) -> None:
                 f"Bag log at {warning_log_path}"
             )
         written_splits = [split for split in splits if split in writers]
-        for split, writer in writers.items():
-            # Successful workers have replaced their shards. Keep the previous rows
-            # only for failed bags whose old shard is still present.
-            preserved = [
-                os.path.relpath(shard, index_root)
-                for shard in failed_overwrites[split]
-                if shard.is_file()
-            ]
-            if preserved and index_paths[split].is_file():
-                prior = pq.read_table(
-                    index_paths[split], filters=[("h5_path", "in", preserved)]
-                )
-                if prior.num_rows:
-                    writer.write_table(prior)
+        for writer in writers.values():
             writer.close()
         writers.clear()
         for split in splits:
             if split in written_splits:
                 temporary_indexes[split].replace(index_paths[split])
-        # Retire empty shards only in splits whose replacement index was published.
-        for split, path in empty_shards:
-            if split in written_splits:
-                path.unlink(missing_ok=True)
         failed_splits = [split for split in splits if split not in written_splits]
         if failed_splits and backend == "t4scene":
             raise RuntimeError(
                 f"no bag produced valid frames in {', '.join(failed_splits)}. "
                 f"Existing data for these splits was preserved. Bag log at {warning_log_path}"
-            )
-        if frame_failed_overwrites:
-            raise RuntimeError(
-                f"{frame_failed_overwrites} bag(s) failed every frame during overwrite. "
-                f"Existing shards and their index rows were retained. Bag log at {warning_log_path}"
             )
     except BaseException:
         for writer in writers.values():
@@ -837,6 +900,7 @@ def main(config: DictConfig) -> None:
             temporary_index.unlink(missing_ok=True)
         raise
 
+    in_progress.unlink()
     for split in splits:
         if split in written_splits:
             print(

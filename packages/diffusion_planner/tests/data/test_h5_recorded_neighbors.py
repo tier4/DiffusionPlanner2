@@ -1,5 +1,6 @@
 """Exercise native neighbor sampling through the H5 exporter on a recorded bag."""
 
+import json
 from importlib import import_module
 from pathlib import Path
 
@@ -121,9 +122,30 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
         writer.write(topic, data, receipt)
     writer = None
 
-    (bag / "log_file_info.json").write_text(
-        '{"project_id": "car", "area_map_id": "area", "area_map_version_id": "v1"}'
+    incompatible = bag.with_name("00-00-01")
+    writer = rosbag.SequentialWriter()
+    writer.open(
+        rosbag.StorageOptions(uri=str(incompatible), storage_id="sqlite3"),
+        rosbag.ConverterOptions("", ""),
     )
+    writer.create_topic(
+        rosbag.TopicMetadata(
+            name="/localization/kinematic_state",
+            type="autoware_vehicle_msgs/msg/SteeringReport",
+            serialization_format="cdr",
+            **topic_ids,
+        )
+    )
+    writer.write(
+        "/localization/kinematic_state",
+        serialization.serialize_message(vehicle.SteeringReport()),
+        1,
+    )
+    writer = None
+    for recording in (bag, incompatible):
+        (recording / "log_file_info.json").write_text(
+            '{"project_id": "car", "area_map_id": "area", "area_map_version_id": "v1"}'
+        )
     map_dir = area / "map/v1"
     map_dir.mkdir(parents=True)
     (map_dir / "lanelet2_map.osm").write_text(
@@ -162,6 +184,12 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
         }
     )
     generator.main.__wrapped__(config)
+    assert json.loads((output / "indexes/train.failed-bags.json").read_text()) == [
+        {
+            "bag_path": incompatible.relative_to(root).as_posix(),
+            "reason": "unexpected type or serialization format on /localization/kinematic_state",
+        }
+    ]
 
     with h5py.File(output / bag.relative_to(root) / "frames.h5") as shard:
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]

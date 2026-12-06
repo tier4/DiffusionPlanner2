@@ -139,9 +139,17 @@ its existing anchor selection, receipt cutoff for inputs, and future-label
 sampling.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
-It skips recordings without odometry and records their paths and failure
-reasons. A resumed index build reuses complete shards with a matching producer
-and configuration. Each worker holds the configured observations for one bag.
+It skips recordings missing required inputs or declaring an incompatible topic
+type or serialization format, and records their paths and failure reasons.
+Failed bags are omitted from the new index. Resume checks complete shards against
+the producer, settings, and the file identity and modification metadata of the
+bag, map, and map projector configuration.
+
+An export started with `overwrite=true` writes replacement shards to a new
+directory under `.h5-generations/`. The old index can still be used during the
+export, and its shards are retained after publication. To resume an interrupted
+export, use the same inputs and settings with `overwrite=false resume=true`.
+Each worker holds the configured observations for one bag.
 Set `jobs` according to available memory and recording length.
 
 ### Validation data generation

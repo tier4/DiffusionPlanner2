@@ -37,7 +37,9 @@ class VehicleParameters:
 
 
 @lru_cache(maxsize=4)
-def _map_adapter(path: Path, _map_stamp: int, _projection_stamp: int | None):
+def _map_adapter(
+    path: Path, _map_stamp: tuple[int, int], _projection_stamp: tuple[int, int] | None
+):
     """Share an immutable native map context across bags on the same worker."""
     return import_module("diffusion_planner_h5").RecordedMap(path)
 
@@ -94,8 +96,8 @@ class _NoActiveRoute(ValueError):
     """The recording has no active route at the decision receipt."""
 
 
-class MissingBagOdometry(ValueError):
-    """The recording lacks the odometry needed to sample training windows."""
+class BagInputError(ValueError):
+    """An individual recording cannot supply the requested training inputs."""
 
 
 class RosbagFrameReader:
@@ -154,9 +156,17 @@ class RosbagFrameReader:
                 ),
             )
         except ValueError as error:
-            # The pinned SDK uses ValueError for both absent topics and invalid input.
-            if str(error).startswith("odometry topic missing from bag: "):
-                raise MissingBagOdometry(str(error)) from error
+            if str(error).startswith(
+                (
+                    "odometry topic missing from bag: ",
+                    "unexpected type or serialization format on ",
+                )
+            ):
+                raise BagInputError(str(error)) from error
+            raise
+        except RuntimeError as error:
+            if str(error) == "truncated CDR header":
+                raise BagInputError(str(error)) from error
             raise
         self.odometry_ns = self.timestamps("odometry")
 
@@ -169,10 +179,14 @@ class RosbagFrameReader:
         if self._map is None:
             path = self.map_path.resolve()
             projector = path.with_name("map_projector_info.yaml")
+            map_info = path.stat()
+            projection_info = projector.stat() if projector.is_file() else None
             self._map = _map_adapter(
                 path,
-                path.stat().st_mtime_ns,
-                projector.stat().st_mtime_ns if projector.is_file() else None,
+                (map_info.st_mtime_ns, map_info.st_ctime_ns),
+                (projection_info.st_mtime_ns, projection_info.st_ctime_ns)
+                if projection_info is not None
+                else None,
             )
 
     def create_frame_record(self, frame_time_ns: int):
@@ -243,7 +257,7 @@ class BagFrameGenerator:
             )
         odometry = reader.odometry_ns
         if not odometry.size:
-            return
+            raise BagInputError("no odometry messages in bag")
         if min_travel_distance > 0.0:
             points = np.asarray(reader.source.odometry_positions(), dtype=np.float64)
             steps = np.diff(points[:, :2], axis=0)
@@ -270,10 +284,9 @@ class BagFrameGenerator:
         if not route.size:
             missing.append("route")
         if missing:
-            self.warnings.append(
+            raise BagInputError(
                 f"no observations for required components: {', '.join(missing)}"
             )
-            return
         first = (
             max(odometry[0], *(timestamps[name][0] for name in needed))
             + reader.history_ns
@@ -289,9 +302,7 @@ class BagFrameGenerator:
             topic = reader.source.topic(TOPIC_COMPONENTS[name])
             timeline = timestamps[name]
             if not timeline.size:
-                self.warnings.append(f"{topic} never published")
-                usable.fill(False)
-                continue
+                raise BagInputError(f"{topic} never published")
             limit_ns = round(limit * SECOND_NS)
             usable &= (anchors - reader.history_ns >= timeline[0]) & (
                 anchors + reader.future_ns <= timeline[-1] + limit_ns
