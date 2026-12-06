@@ -553,6 +553,9 @@ public:
 
   std::vector<size_t> candidates(const Eigen::Matrix4d & map_to_ego) const
   {
+    if (tree_.empty()) {
+      return unindexed_;
+    }
     const auto bounds = search_box(map_to_ego);
     if (!bounds) {
       std::vector<size_t> indices(element_count_);
@@ -581,9 +584,14 @@ private:
     return Point(value.x(), value.y(), value.z());
   }
 
-  static std::optional<Box> search_box(const Eigen::Matrix4d & map_to_ego)
+  std::optional<Box> search_box(const Eigen::Matrix4d & map_to_ego) const
   {
-    const Eigen::Matrix3d rotation = map_to_ego.topLeftCorner<3, 3>();
+    Eigen::Matrix3d rotation = map_to_ego.topLeftCorner<3, 3>();
+    const bool planar = map_to_ego.row(2).isZero(0.0) && rotation.col(2).isZero(0.0);
+    if (planar) {
+      // Invert the XY registration while leaving the map's Z unconstrained.
+      rotation(2, 2) = 1.0;
+    }
     if (!map_to_ego.allFinite() || !rotation.isUnitary(1e-3)) {
       return std::nullopt;
     }
@@ -606,8 +614,13 @@ private:
     // Round outward at the inclusive mask boundary, including on maps with large offsets.
     const double padding = 1e-6 + 64 * std::numeric_limits<double>::epsilon() *
                                     (center.cwiseAbs().maxCoeff() + extent.maxCoeff());
-    const Eigen::Vector3d lower = center - extent - Eigen::Vector3d::Constant(padding);
-    const Eigen::Vector3d upper = center + extent + Eigen::Vector3d::Constant(padding);
+    Eigen::Vector3d lower = center - extent - Eigen::Vector3d::Constant(padding);
+    Eigen::Vector3d upper = center + extent + Eigen::Vector3d::Constant(padding);
+    if (planar) {
+      const auto bounds = tree_.bounds();
+      lower.z() = bounds.min_corner().get<2>();
+      upper.z() = bounds.max_corner().get<2>();
+    }
     if (!lower.allFinite() || !upper.allFinite()) {
       return std::nullopt;
     }
