@@ -49,7 +49,7 @@ public:
 
   py::dict build(
     const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize,
+    double traffic_light_timeout_s,
     std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
   {
     const auto bytes = std::string(scene);
@@ -68,11 +68,7 @@ public:
       if (!result) {
         throw std::invalid_argument(result.error());
       }
-      auto output = std::move(*result);
-      if (normalize) {
-        normalize_input_data(output.tensors);
-      }
-      return output;
+      return std::move(*result);
     }();
 
     py::dict tensors;
@@ -112,9 +108,9 @@ PYBIND11_MODULE(_native, module)
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
-      "build", &SceneInputBuilder::build, py::arg("scene"),
+      "build", &SceneInputBuilder::build, py::arg("scene"), py::kw_only(),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
+      py::arg("traffic_light_timeout_s") = 0.2,
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter
