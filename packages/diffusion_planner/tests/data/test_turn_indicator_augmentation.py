@@ -27,7 +27,9 @@ def test_turns_an_active_tail_off_and_keeps_the_label() -> None:
         after = output["turn_indicators"]
         lengths.add(_changed_tail(frame["turn_indicators"], after))
         assert after[-1] == 1
-        assert np.array_equal(output["turn_indicators_future"], frame["turn_indicators_future"])
+        assert np.array_equal(
+            output["turn_indicators_future"], frame["turn_indicators_future"]
+        )
     assert min(lengths) == 20
     assert max(lengths) == 20
 

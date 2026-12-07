@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -97,8 +99,7 @@ class TurnIndicatorDecoder(nn.Module):
         trajectory_token = trajectory_token + trajectory_context
         token = self.fusion_norm(history_token + trajectory_token)
         for block in self.blocks:
-            token = token + attend(block.cross_attention, block.attention_norm(token))
-            token = token + block.mlp(block.mlp_norm(token))
+            token = block(token, attend)
         return self.classifier(self.output_norm(token[:, 0]))
 
 
@@ -118,3 +119,11 @@ class TurnIndicatorBlock(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(hidden_dim * 4, hidden_dim),
         )
+
+    def forward(
+        self,
+        token: torch.Tensor,
+        attend: Callable[[nn.MultiheadAttention, torch.Tensor], torch.Tensor],
+    ) -> torch.Tensor:
+        token = token + attend(self.cross_attention, self.attention_norm(token))
+        return token + self.mlp(self.mlp_norm(token))

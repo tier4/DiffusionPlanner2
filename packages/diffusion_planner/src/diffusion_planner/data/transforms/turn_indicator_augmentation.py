@@ -43,7 +43,9 @@ class PlannerTurnIndicatorAugmentation:
                 np.isin(turn_indicators, (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT))
             )
             if active_indices.size == 0:
-                augmented = np.random.choice((TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT))
+                augmented = np.random.choice(
+                    (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT)
+                )
             else:
                 augmented = turn_indicators[active_indices[-1]]
         else:
