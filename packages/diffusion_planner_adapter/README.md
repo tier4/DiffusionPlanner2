@@ -10,7 +10,8 @@ registrations are applied per window. Supply identity registrations when they
 already share a world frame.
 
 The converter takes a Scene and a resolved Lanelet2 map. It selects features,
-transforms coordinates, and returns raw tensors by default in both C++ and Python.
+transforms coordinates, and returns raw tensors in C++. Python inference callers
+choose raw or normalized tensors explicitly.
 Inference callers apply DP2's normalization before invoking the model.
 
 ## C++ converter
@@ -168,10 +169,13 @@ to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=re
 The builder verifies the resource digest and uses its bytes to create the native
 context. The caller supplies geometry and resource from the same map entry.
 
-Use `builder.build_batch(windows)` to process several windows that share this
+Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
 map. It returns one result per window in input order. Decoded NumPy columns
 are copied directly into the native converter, which assembles the batch
 with the Python GIL released.
+
+The installed Python binding reports the checkout commit selected at CMake
+configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
@@ -184,10 +188,12 @@ rejects the window. Reported Unknown indicators and hazards use the model's
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-With `scene.map.has_elevation = false`, all map features use the ego position
-and heading in XY. Maps with elevation or an unspecified flag use the full pose
-and the same-level filter for lane geometry, intersection areas, stop lines
-and road borders, as in legacy Lanelet2 preprocessing.
+Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
+planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
+which use the full pose and same-level filtering for lane geometry, intersection
+areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
+use the same 3D policy as legacy Lanelet2 preprocessing. Protobuf evaluation
+loaders validate the flag on the stored Scene.
 
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or

@@ -91,7 +91,9 @@ def scene():
 
 def test_vehicle_inputs(scene):
     builder = SceneInputBuilder(scene.map)
-    result = builder.build(scene)
+    with pytest.raises(TypeError, match="normalize"):
+        builder.build(scene)
+    result = builder.build(scene, normalize=False)
     tensors = result["tensors"]
     assert {name: value.shape for name, value in tensors.items()} == SHAPES
     assert all(
@@ -139,7 +141,7 @@ def test_builds_full_history_from_a_masked_startup_scene(scene):
         )
     ego.available = ~missing
 
-    tensors = SceneInputBuilder(scene.map).build(scene)["tensors"]
+    tensors = SceneInputBuilder(scene.map).build(scene, normalize=False)["tensors"]
     history = tensors["ego_agent_past"]
     assert history.shape == (31, 7)
     np.testing.assert_allclose(history[:-1, 0], -0.1)
@@ -173,7 +175,7 @@ def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
         ),
     )
     window = T4Scene.from_frames(scene.scene_metadata, frames, [future])
-    result = SceneInputBuilder(window.map).build(window)
+    result = SceneInputBuilder(window.map).build(window, normalize=False)
 
     assert result["selected_track_ids"] == ["ahead"]
     neighbors = result["tensors"]["neighbor_agents_past"][0]
@@ -186,17 +188,21 @@ def test_reuse_map_with_new_registration(scene):
     origin = np.eye(4)
     origin[0, 3] = 4
     moved = replace(scene, map=replace(scene.map, global_origin_3d=origin))
-    np.testing.assert_allclose(builder.build(moved)["ego_to_map"][:3, 3], [9, 0, 0])
-    np.testing.assert_allclose(builder.build(scene)["ego_to_map"][:3, 3], [13, 0, 0])
+    np.testing.assert_allclose(
+        builder.build(moved, normalize=False)["ego_to_map"][:3, 3], [9, 0, 0]
+    )
+    np.testing.assert_allclose(
+        builder.build(scene, normalize=False)["ego_to_map"][:3, 3], [13, 0, 0]
+    )
 
     other_map = replace(scene.map, lanelet_map=LaneletMap())
     with pytest.raises(ValueError, match="builder's Lanelet2 map"):
-        builder.build(replace(scene, map=other_map))
+        builder.build(replace(scene, map=other_map), normalize=False)
 
 
 def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
     resource = MapResourceStore().export_map(scene.map)
-    expected = SceneInputBuilder(scene.map).build(scene)
+    expected = SceneInputBuilder(scene.map).build(scene, normalize=False)
 
     def unexpected_export(*args, **kwargs):
         raise AssertionError("the stored map resource should be reused")
@@ -207,7 +213,7 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
     scene.ego.tire_steering_angles = np.zeros(
         len(scene.timestamps_ns), dtype=np.float32
     )
-    actual = builder.build(scene)
+    actual = builder.build(scene, normalize=False)
     np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
     assert actual["selected_track_ids"] == expected["selected_track_ids"]
     for name, tensor in expected["tensors"].items():
@@ -224,13 +230,13 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
 
 def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
     builder = SceneInputBuilder(scene.map)
-    baseline = builder.build(scene)["tensors"]
+    baseline = builder.build(scene, normalize=False)["tensors"]
 
     def unexpected_validation(self):
         raise AssertionError("Scene was already validated")
 
     monkeypatch.setattr(T4Scene, "validate", unexpected_validation)
-    actual = builder.build(scene, validate=False)["tensors"]
+    actual = builder.build(scene, validate=False, normalize=False)["tensors"]
     for name, value in baseline.items():
         np.testing.assert_array_equal(actual[name], value)
 
@@ -252,14 +258,14 @@ def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch
         replace(window, goal_poses_3d=window.goal_poses_3d.astype(np.float32))
         for window in windows
     ]
-    expected = builder.build_batch(wire_windows)
+    expected = builder.build_batch(wire_windows, normalize=False)
 
     def unexpected_serialization(*args, **kwargs):
         raise AssertionError("decoded windows should not be serialized")
 
     monkeypatch.setattr(T4Scene, "to_proto", unexpected_serialization)
-    actual = builder.build_batch(windows)
-    assert builder.build_batch([]) == []
+    actual = builder.build_batch(windows, normalize=False)
+    assert builder.build_batch([], normalize=False) == []
     for first, second in zip(actual, expected, strict=True):
         assert first["selected_track_ids"] == second["selected_track_ids"]
         np.testing.assert_array_equal(first["ego_to_map"], second["ego_to_map"])
@@ -280,4 +286,4 @@ def test_decoded_batch_checks_packed_offsets_even_without_python_validation(scen
     )
     builder = SceneInputBuilder(scene.map)
     with pytest.raises(ValueError, match="offsets"):
-        builder.build_batch([scene], validate=False)
+        builder.build_batch([scene], validate=False, normalize=False)

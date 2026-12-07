@@ -11,9 +11,10 @@ from t4scene.data.map import MapData
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 from . import _native
-from ._native import TrafficLightFuture
+from ._native import BUILD_REVISION, TrafficLightFuture
 
 __all__ = [
+    "BUILD_REVISION",
     "SceneInput",
     "SceneInputBuilder",
     "TrafficLightFuture",
@@ -71,9 +72,9 @@ class SceneInputBuilder:
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
         validate: bool = True,
-        normalize: bool = False,
+        normalize: bool,
     ) -> SceneInput:
-        """Build one window's features, optionally normalized for vehicle inference."""
+        """Build raw or normalized window features as requested by the caller."""
         return self.build_batch(
             (scene,),
             traffic_light_future=traffic_light_future,
@@ -89,7 +90,7 @@ class SceneInputBuilder:
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
         validate: bool = True,
-        normalize: bool = False,
+        normalize: bool,
     ) -> list[SceneInput]:
         """Build features in input order using the shared map geometry."""
         return self._builder.build_batch(
@@ -114,6 +115,7 @@ class SceneInputBuilder:
             self._encode,
             traffic_light_future=TrafficLightFuture.RECORDED,
             traffic_light_timeout_s=traffic_light_timeout_s,
+            normalize=False,
             neighbor_observation_timeout_s=neighbor_observation_timeout_s,
         )[0]
 
