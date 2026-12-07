@@ -25,6 +25,7 @@ target_link_libraries(diffusion_planner_h5 PRIVATE
 
 ament_get_python_install_dir(python_install_dir)
 install(TARGETS diffusion_planner_h5 LIBRARY DESTINATION "${python_install_dir}")
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/pythonpath.dsv.in")
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_recorded_map test/test_map.cpp)

@@ -1,0 +1,1 @@
+prepend-non-duplicate;PYTHONPATH;@python_install_dir@
