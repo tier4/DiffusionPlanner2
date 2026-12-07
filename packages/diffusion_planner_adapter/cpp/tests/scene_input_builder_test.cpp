@@ -409,8 +409,7 @@ TEST(SceneInputBuilder, UsesEarlierRowsAndHoldsNeighborPoseThroughHistoryGaps)
   boxes.orientations =
     t4scene::Array<double>::from_values({0., 0., 0., 1., 0., 0., 0., 1.}, {2, 4});
   boxes.labels = t4scene::Array<int64_t>::from_values({2, 2}, {2});
-  boxes.dimensions =
-    t4scene::Array<double>::from_values({2., 4., 1.5, 2., 4., 1.5}, {2, 3});
+  boxes.dimensions = t4scene::Array<double>::from_values({2., 4., 1.5, 2., 4., 1.5}, {2, 3});
   boxes.track_ids = std::vector<std::optional<std::string>>{"car", "car"};
 
   const auto result = build_scene_input(scene, *context);
