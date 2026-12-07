@@ -153,6 +153,16 @@ void write_ego_row(
   xt::xarray<float> & motions, xt::xarray<float> & indicators, const t4scene::EgoSequence & ego,
   const size_t row, const size_t i, const Eigen::Matrix4d & scene_to_ego, const bool require_motion)
 {
+  const auto steering = value_at(ego.tire_steering_angles, row);
+  const auto indicator = value_at(ego.turn_indicators, row);
+  require(steering.has_value(), "T4Scene ego row is missing its steering angle");
+  require(indicator.has_value(), "T4Scene ego row is missing its turn indicator");
+  require(std::isfinite(*steering), "invalid T4Scene steering angle");
+  require(*indicator >= 0 && *indicator <= 4, "invalid T4Scene turn indicator");
+  motions(i, EGO_AGENT_PAST_IDX_STEERING) = static_cast<float>(*steering);
+  // The model has no hazard class. Use its unknown input and ignore the indicator target.
+  indicators(i) = *indicator == 4 ? 0.0F : static_cast<float>(*indicator);
+
   motions(i, EGO_AGENT_PAST_IDX_COS) = 1.0F;
   if (!value_at(ego.available, row).value_or(true)) {
     require(!require_motion, "T4Scene training window is missing future ego motion");
@@ -173,13 +183,6 @@ void write_ego_row(
       motions(i, EGO_AGENT_PAST_IDX_YAW_RATE) = std::clamp(yaw_rate.value_or(0.0), -0.95, 0.95);
     }
   }
-  const auto steering = value_at(ego.tire_steering_angles, row).value_or(0.0);
-  const auto indicator = value_at(ego.turn_indicators, row).value_or(0);
-  require(std::isfinite(steering), "invalid T4Scene steering angle");
-  require(indicator >= 0 && indicator <= 4, "invalid T4Scene turn indicator");
-  motions(i, EGO_AGENT_PAST_IDX_STEERING) = static_cast<float>(steering);
-  // The model has no hazard class. Use its unknown input and ignore the indicator target.
-  indicators(i) = indicator == 4 ? 0.0F : static_cast<float>(indicator);
 }
 
 void add_ego_tensors(
@@ -611,6 +614,7 @@ SceneInputBuilderResult build_scene_input(
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
     const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
+    // Legacy Lanelet2 inputs used 3D geometry without a separate elevation flag.
     if (!scene.map->has_elevation.value_or(true)) {
       // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
       // every in-range map feature eligible for the same-level selection.
@@ -682,9 +686,10 @@ SceneInputBuilderResult build_training_sample(
     const auto last = current + kOutputRows;
     const auto & ego = *scene.ego;
     const auto horizon = scene.timestamps_ns.at(last);
+    const auto last_odometry = value_at(ego.odometry_timestamps_ns, last);
     require(
-      value_at(ego.odometry_timestamps_ns, last).value_or(horizon) >= horizon,
-      "ego odometry does not cover the future horizon");
+      last_odometry.has_value(), "T4Scene training window is missing the final odometry stamp");
+    require(*last_odometry >= horizon, "ego odometry does not cover the future horizon");
     const auto scene_to_ego = Eigen::Isometry3d(*pose_at(ego.poses_3d, current)).inverse().matrix();
     auto motion = xt::xarray<float>(xt::zeros<float>({kOutputRows, size_t{EGO_HISTORY_DIM}}));
     auto indicators = xt::xarray<float>(xt::zeros<float>({kOutputRows}));

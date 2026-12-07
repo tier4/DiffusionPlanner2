@@ -54,15 +54,13 @@ class SceneInputBuilder:
         *,
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
-        normalize: bool = True,
         validate: bool = True,
     ) -> SceneInput:
-        """Build one window's features. Keep recorded signal futures opt-in."""
+        """Build one window's raw features. Keep recorded signal futures opt-in."""
         return self.build_batch(
             (scene,),
             traffic_light_future=traffic_light_future,
             traffic_light_timeout_s=traffic_light_timeout_s,
-            normalize=normalize,
             validate=validate,
         )[0]
 
@@ -72,17 +70,14 @@ class SceneInputBuilder:
         *,
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
-        normalize: bool = True,
         validate: bool = True,
     ) -> list[SceneInput]:
-        """Build windows in input order using this builder's shared map geometry."""
+        """Build raw features in input order using the shared map geometry."""
         return self._builder.build_batch(
             [self._observations(scene, validate) for scene in scenes],
             self._encode,
-            traffic_light_future,
-            traffic_light_timeout_s,
-            normalize,
-            None,
+            traffic_light_future=traffic_light_future,
+            traffic_light_timeout_s=traffic_light_timeout_s,
         )
 
     def build_training(
@@ -97,10 +92,9 @@ class SceneInputBuilder:
         return self._builder.build_batch(
             [self._observations(scene, validate)],
             self._encode,
-            TrafficLightFuture.RECORDED,
-            traffic_light_timeout_s,
-            False,
-            neighbor_observation_timeout_s,
+            traffic_light_future=TrafficLightFuture.RECORDED,
+            traffic_light_timeout_s=traffic_light_timeout_s,
+            neighbor_observation_timeout_s=neighbor_observation_timeout_s,
         )[0]
 
     def _observations(self, scene: T4Scene, validate: bool) -> T4Scene:

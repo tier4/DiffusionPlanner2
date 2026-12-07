@@ -67,6 +67,7 @@ t4scene::T4Scene make_scene(const std::shared_ptr<lanelet::LaneletMap> & map)
   scene.ego->poses_3d.emplace(std::vector<uint64_t>{sample_count, 4, 4});
   scene.ego->velocities_3d.emplace(std::vector<uint64_t>{sample_count, 3});
   scene.ego->angular_velocities_3d.emplace(std::vector<uint64_t>{sample_count, 3});
+  scene.ego->odometry_timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
   scene.ego->tire_steering_angles.emplace(std::vector<uint64_t>{sample_count});
   scene.ego->turn_indicators.emplace(std::vector<uint64_t>{sample_count});
   scene.goal_poses_3d.emplace(std::vector<uint64_t>{sample_count, 4, 4});
@@ -84,6 +85,7 @@ t4scene::T4Scene make_scene(const std::shared_ptr<lanelet::LaneletMap> & map)
 
   for (size_t row = 0; row < sample_count; ++row) {
     scene.timestamps_ns.set(row, static_cast<int64_t>(row + 1) * sample_interval_ns);
+    scene.ego->odometry_timestamps_ns->set(row, scene.timestamps_ns.at(row));
     for (size_t i = 0; i < 4; ++i) {
       scene.ego->poses_3d->set(row * 16 + i * 5, 1.0);
       scene.goal_poses_3d->set(row * 16 + i * 5, 1.0);
@@ -120,6 +122,74 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   EXPECT_FLOAT_EQ(route(1, 0), 5.0);
   EXPECT_FLOAT_EQ(route(1, 2), 1.0);
   EXPECT_EQ(result->tensors.count("initial_noise"), 0U);
+}
+
+TEST(SceneInputBuilder, SharesVehicleStateRequirementsBetweenInferenceAndTraining)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  const auto online = build_scene_input(scene, *context);
+  const auto training = build_training_sample(scene, *context);
+  ASSERT_TRUE(online.has_value()) << online.error();
+  ASSERT_TRUE(training.has_value()) << training.error();
+  EXPECT_EQ(online->tensors.at("ego_agent_past"), training->tensors.at("ego_agent_past"));
+  EXPECT_EQ(online->tensors.at("turn_indicators"), training->tensors.at("turn_indicators"));
+
+  const auto check_shared_failure = [&](const std::string & error) {
+    const auto online_result = build_scene_input(scene, *context);
+    const auto training_result = build_training_sample(scene, *context);
+    ASSERT_FALSE(online_result.has_value());
+    ASSERT_FALSE(training_result.has_value());
+    EXPECT_EQ(online_result.error(), error);
+    EXPECT_EQ(training_result.error(), error);
+  };
+  std::vector<uint8_t> missing(sample_count);
+  missing[current_index - 1] = 1;
+  scene.ego->tire_steering_angles->set_mask(missing);
+  check_shared_failure("T4Scene ego row is missing its steering angle");
+
+  missing[current_index - 1] = 0;
+  scene.ego->tire_steering_angles->set_mask(missing);
+  missing[current_index] = 1;
+  scene.ego->turn_indicators->set_mask(missing);
+  check_shared_failure("T4Scene ego row is missing its turn indicator");
+
+  missing[current_index] = 0;
+  missing[current_index + 1] = 1;
+  scene.ego->turn_indicators->set_mask(missing);
+  EXPECT_TRUE(build_scene_input(scene, *context).has_value());
+  const auto future = build_training_sample(scene, *context);
+  ASSERT_FALSE(future.has_value());
+  EXPECT_EQ(future.error(), "T4Scene ego row is missing its turn indicator");
+}
+
+TEST(SceneInputBuilder, RequiresAnOdometryStampThatCoversTheTrainingHorizon)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  ASSERT_TRUE(build_training_sample(scene, *context).has_value());
+
+  scene.ego->odometry_timestamps_ns->set(
+    sample_count - 1, scene.timestamps_ns.at(sample_count - 2));
+  const auto short_horizon = build_training_sample(scene, *context);
+  ASSERT_FALSE(short_horizon.has_value());
+  EXPECT_EQ(short_horizon.error(), "ego odometry does not cover the future horizon");
+
+  std::vector<uint8_t> missing(sample_count);
+  missing.back() = 1;
+  scene.ego->odometry_timestamps_ns->set_mask(missing);
+  const auto missing_stamp = build_training_sample(scene, *context);
+  ASSERT_FALSE(missing_stamp.has_value());
+  EXPECT_EQ(missing_stamp.error(), "T4Scene training window is missing the final odometry stamp");
+  EXPECT_TRUE(build_scene_input(scene, *context).has_value());
 }
 
 TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
@@ -160,6 +230,10 @@ TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
   scene.map->has_elevation = true;
   const auto elevated = build_scene_input(scene, *context);
   ASSERT_TRUE(elevated.has_value()) << elevated.error();
+  scene.map->has_elevation.reset();
+  const auto legacy = build_scene_input(scene, *context);
+  ASSERT_TRUE(legacy.has_value()) << legacy.error();
+  EXPECT_EQ(legacy->tensors, elevated->tensors);
   for (const auto * key : {"lanes", "road_borders", "stop_lines", "intersection_area"}) {
     const auto & reference = level->tensors.at(key);
     const xt::xarray<float> zeros = xt::zeros<float>(reference.shape());

@@ -3,15 +3,15 @@
 Convert a T4Scene decision window to the 16 unbatched `float32` features for the
 Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value lane
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
-history rows, current longitudinal velocity and yaw rate, vehicle dimensions,
-a loaded Lanelet2 map, a preferred route and a goal. Scene and map
+history rows, steering and turn-indicator samples, current longitudinal velocity
+and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
+goal. Scene and map
 registrations are applied per window. Supply identity registrations when they
 already share a world frame.
 
-The C++ converter takes a native Scene and a resolved Lanelet2 map. It selects
-features and transforms coordinates. C++ callers explicitly normalize the
-result. The optional Python binding calls the same converter and returns
-normalized NumPy arrays by default.
+The converter takes a Scene and a resolved Lanelet2 map. It selects features,
+transforms coordinates, and returns raw tensors in both C++ and Python.
+Inference callers apply DP2's normalization before invoking the model.
 
 ## C++ converter
 
@@ -118,6 +118,7 @@ from pathlib import Path
 
 from t4scene import T4Scene
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
+from diffusion_planner.data.transforms import PlannerDataNormalizer
 from diffusion_planner_adapter import SceneInputBuilder
 
 scene_path, map_path = map(Path, sys.argv[1:])
@@ -128,15 +129,16 @@ scene = T4Scene.from_proto(message, map_resources=resources)
 
 builder = SceneInputBuilder(scene.map)
 result = builder.build(scene)
-batch = {name: array[None, ...] for name, array in result["tensors"].items()}
+model_inputs = PlannerDataNormalizer()(result["tensors"])
+batch = {name: array[None, ...] for name, array in model_inputs.items()}
 print(batch["ego_agent_past"].shape)  # (1, 31, 7)
 ```
 
 Decode further windows from the same map with the same `resources` and reuse
 the builder. Rebuild the context when the geometry changes. Each window supplies
 its own coordinate registration. The [Python adapter tests](tests/test_python_adapter.py)
-also show how to construct a map and window in memory. Pass `normalize=False`
-to `build()` for raw features.
+also show how to construct a map and window in memory. Install the DP2 Python
+package to use its normalizer for model inference.
 
 When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
 to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
@@ -151,9 +153,15 @@ with the Python GIL released.
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
+The T4Scene profiles resample steering and turn indicators. A missing sampled
+value causes the adapter to reject the window. Reported Unknown indicators and
+hazards use the model's Unknown class. Training also requires odometry coverage
+through the last future row.
+
 With `scene.map.has_elevation = false`, all map features use the ego position
-and heading in XY. Maps with elevation use the full pose and the same-level
-filter for lane geometry, intersection areas, stop lines and road borders.
+and heading in XY. Maps with elevation or an unspecified flag use the full pose
+and the same-level filter for lane geometry, intersection areas, stop lines
+and road borders, as in legacy Lanelet2 preprocessing.
 
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or

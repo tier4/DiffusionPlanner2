@@ -65,6 +65,8 @@ def scene():
                     ego_pose_3d=pose,
                     ego_velocity_3d=np.array([1.0, 0.0, 0.0]),
                     angular_velocity_3d=np.zeros(3),
+                    tire_steering_angle=0.0,
+                    turn_indicator=0,
                     odometry_timestamp_ns=timestamp,
                     ego_shape=shape,
                 ),
@@ -98,19 +100,11 @@ def test_vehicle_inputs(scene):
     )
     assert result["selected_track_ids"] == ["ahead"]
     np.testing.assert_allclose(result["ego_to_map"][:3, 3], [13, 0, 0])
-    np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3 / 50, 0])
-    np.testing.assert_allclose(
-        tensors["neighbor_agents_past"][0, -1, :], [10 / 50, 0, 1, 0]
-    )
-    np.testing.assert_allclose(
-        tensors["route_waypoints"][1], [5 / 50, 0, 1, 0], atol=1e-6
-    )
-    np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10 / 15])
-    np.testing.assert_allclose(tensors["goal_pose"], [67 / 50, 0, 1, 0])
-
-    raw = builder.build(scene, normalize=False)["tensors"]
-    np.testing.assert_allclose(raw["goal_pose"], [67, 0, 1, 0])
-    np.testing.assert_allclose(raw["lanes_speed_limit"][0], [10])
+    np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3, 0])
+    np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10, 0, 1, 0])
+    np.testing.assert_allclose(tensors["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
+    np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
 
 
 def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
@@ -137,7 +131,7 @@ def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
         ),
     )
     window = T4Scene.from_frames(scene.scene_metadata, frames, [future])
-    result = SceneInputBuilder(window.map).build(window, normalize=False)
+    result = SceneInputBuilder(window.map).build(window)
 
     assert result["selected_track_ids"] == ["ahead"]
     neighbors = result["tensors"]["neighbor_agents_past"][0]
@@ -200,8 +194,9 @@ def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
 
 
 def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch):
-    scene.ego.tire_steering_angles = np.ma.array(
-        np.linspace(0.0, 0.1, len(scene.timestamps_ns)),
+    scene.ego.tire_steering_angles = np.linspace(0.0, 0.1, len(scene.timestamps_ns))
+    scene.ego.odometry_timestamps_ns = np.ma.array(
+        scene.timestamps_ns,
         mask=np.arange(len(scene.timestamps_ns)) % 2 == 0,
     )
     goal = scene.goal_poses_3d.copy()

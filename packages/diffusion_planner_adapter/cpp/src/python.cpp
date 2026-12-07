@@ -73,7 +73,7 @@ public:
 
   py::list build_batch(
     const py::sequence & scenes, const py::function & encode,
-    TrafficLightFuture traffic_light_future, double traffic_light_timeout_s, bool normalize,
+    TrafficLightFuture traffic_light_future, double traffic_light_timeout_s,
     std::optional<double> neighbor_observation_timeout_s) const
   {
     // Complete all Python access first. Feature assembly can then keep the GIL
@@ -99,8 +99,7 @@ public:
           window.validate();
         }
         outputs.push_back(build_input(
-          window, traffic_light_future, traffic_light_timeout_s, normalize,
-          neighbor_observation_timeout_s));
+          window, traffic_light_future, traffic_light_timeout_s, neighbor_observation_timeout_s));
       }
     }
     py::list result;
@@ -122,8 +121,7 @@ private:
 
   SceneInputBuilderOutput build_input(
     const t4scene::T4Scene & window, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize,
-    std::optional<double> neighbor_observation_timeout_s) const
+    double traffic_light_timeout_s, std::optional<double> neighbor_observation_timeout_s) const
   {
     auto result =
       neighbor_observation_timeout_s
@@ -132,9 +130,6 @@ private:
         : build_scene_input(window, *map_context_, traffic_light_future, traffic_light_timeout_s);
     if (!result) {
       throw std::invalid_argument(result.error());
-    }
-    if (normalize) {
-      normalize_input_data(result->tensors);
     }
     return std::move(*result);
   }
@@ -155,8 +150,8 @@ PYBIND11_MODULE(_native, module)
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
-      py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
+      py::kw_only(), py::arg("traffic_light_future") = TrafficLightFuture::Infer,
+      py::arg("traffic_light_timeout_s") = 0.2,
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter
