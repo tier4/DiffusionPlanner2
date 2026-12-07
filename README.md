@@ -2,7 +2,8 @@
 
 Diffusion Planner is an Autoware trajectory planner built with diffusion and flow
 matching models. This repository contains the training pipeline, dataset tools,
-ONNX export tools, and the ROS 2 inference node.
+and ONNX export tools. The Autoware ROS 2 inference node is maintained
+separately in [Pilot.Auto Planning](https://github.com/tier4/pilot_auto_planning/tree/dev/universe/autoware_ml_planner).
 
 ## Components
 
@@ -15,7 +16,6 @@ ONNX export tools, and the ROS 2 inference node.
 | `configs/` | Dataset and training configuration |
 | `ros2_ws/src/diffusion_planner_h5/` | Native T4Scene rosbag input for H5 generation |
 | `packages/diffusion_planner_adapter/` | DP2 feature and label generation from T4Scene windows |
-| `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/` | Autoware ROS 2 inference node |
 
 The H5 exporter uses the standalone adapter to build DP2 model inputs and labels
 from recorded T4Scene windows.
@@ -111,7 +111,9 @@ uv pip install ros2_ws/src/deps/T4Scene
 ```
 
 The ROS workspace installs the native rosbag binding alongside the adapter.
-Run the H5 writer from the active environment.
+The manifest imports only the repositories needed for H5 export. If you already
+imported the old manifest, use a fresh checkout to avoid retaining the old source
+repositories in `ros2_ws/src/deps`. Run the H5 writer from the active environment.
 
 The exporter samples route waypoints starting from the ego projection onto the
 route (`ego_start`). Remove the old `backend` and `route_type` overrides from
@@ -172,5 +174,5 @@ uv run --package diffusion-planner python scripts/export/export_onnx.py \
 ```
 
 The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
-parameters, topics, model compatibility, and launch instructions, see
-`ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/README.md`.
+parameters, topics, model compatibility, and launch instructions, see the
+[Autoware inference node README](https://github.com/tier4/pilot_auto_planning/blob/dev/universe/autoware_ml_planner/README.md).
