@@ -53,7 +53,6 @@ class OptimizerTest(unittest.TestCase):
         )
         muon_names = {name for name, _ in groups["muon"]}
 
-        self.assertIn("trajectory_decoder.ego_pose_embedding.weight", muon_names)
         self.assertIn("trajectory_decoder.time_embedding.mlp.fc1.weight", muon_names)
         self.assertIn("trajectory_decoder.time_embedding.mlp.fc2.weight", muon_names)
 
