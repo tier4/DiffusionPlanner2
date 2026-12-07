@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import stat
 from collections.abc import Mapping, Sequence
@@ -53,7 +52,6 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
 SHARD_PRODUCER = "t4scene-diffusion-planner-v4"
-VEHICLE_LABELS = ("car", "truck", "bus")
 
 hdf5plugin.register(filters="zstd")
 
@@ -116,8 +114,6 @@ class WorkerConfig:
     topic_drop_thresholds: dict[str, float]
     traffic_light_timeout_s: float
     neighbor_observation_timeout_s: float
-    route_type: str
-    backend: str
     agent_width_offsets: dict[str, float]
     agent_front_extensions: dict[str, float]
     compression: str | None
@@ -162,51 +158,6 @@ def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
     }
 
 
-def build_legacy_generator(
-    entry: BagEntry, vehicle: VehicleParameters, config: WorkerConfig
-) -> Any:
-    """Create the existing ROS whole-bag generator."""
-    mpd = import_module("ml_planner_data")
-    if not math.isfinite(config.frame_interval_s) or config.frame_interval_s <= 0.0:
-        raise ValueError(
-            f"frame_interval must be finite and positive: {config.frame_interval_s}"
-        )
-    if (
-        not math.isfinite(config.min_travel_distance)
-        or config.min_travel_distance < 0.0
-    ):
-        raise ValueError(
-            f"min_travel_distance must be finite and non-negative: {config.min_travel_distance}"
-        )
-    thresholds = mpd.TopicDropThresholds()
-    for topic, limit in config.topic_drop_thresholds.items():
-        if not hasattr(thresholds, topic):
-            raise ValueError(f"unknown topic in topic_drop_thresholds: {topic}")
-        setattr(thresholds, topic, float(limit))
-    param = mpd.DatasetBuilderParam()
-    param.frame_interval_s = config.frame_interval_s
-    param.min_travel_distance = config.min_travel_distance
-    param.topic_drop_thresholds = thresholds
-    param.traffic_light_timeout_s = config.traffic_light_timeout_s
-    param.neighbor_observation_timeout_s = config.neighbor_observation_timeout_s
-    param.route_type = config.route_type
-    for name in ("agent_width_offsets", "agent_front_extensions"):
-        values = getattr(config, name)
-        setattr(param, name, [values[label] for label in VEHICLE_LABELS])
-    spec = mpd.VehicleSpec(
-        base_link_to_front=vehicle.base_link_to_front,
-        vehicle_length=vehicle.vehicle_length,
-        vehicle_width=vehicle.vehicle_width,
-        wheel_base=vehicle.wheel_base,
-    )
-    return mpd.BagFrameGenerator(
-        bag_path=entry.bag_path,
-        map_path=entry.map_path,
-        vehicle_spec=spec,
-        param=param,
-    )
-
-
 def build_t4scene_generator(
     entry: BagEntry, vehicle: VehicleParameters, config: WorkerConfig
 ) -> BagFrameGenerator:
@@ -227,9 +178,7 @@ def build_t4scene_generator(
     )
 
 
-def discover_bags(
-    root: Path, splits: Sequence[str], *, include_missing_metadata=False
-) -> list[BagEntry]:
+def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
     """Discover the bags of the requested splits, preserving their hierarchy relative to root.
 
     A bag's split is the name of its grandparent directory
@@ -239,9 +188,7 @@ def discover_bags(
     for info_path in sorted(root.rglob("log_file_info.json")):
         bag_path = info_path.parent
         split = bag_path.parents[1].name
-        if split not in splits or (
-            not include_missing_metadata and not (bag_path / "metadata.yaml").is_file()
-        ):
+        if split not in splits:
             continue
         info = json.loads(info_path.read_text(encoding="utf-8"))
         map_version = str(info["area_map_version_id"])
@@ -363,24 +310,23 @@ def _open_h5(
     generator: Any,
     frames: Mapping[str, Any],
     config: WorkerConfig,
-    generation_id: str | None,
-    source_id: str | None,
+    generation_id: str,
+    source_id: str,
 ) -> tuple[h5py.File, h5py.Dataset, PackedLayout]:
     """Create the H5 file and its packed frame dataset sized for every candidate frame."""
     file = h5py.File(path, "w")
     file.attrs["format"] = DATASET_FORMAT_NAME
     file.attrs["format_version"] = DATASET_FORMAT_VERSION
-    if generation_id is not None:
-        file.attrs["producer"] = SHARD_PRODUCER
-        file.attrs["generation_config_sha256"] = generation_id
-        file.attrs["source_sha256"] = source_id
+    file.attrs["producer"] = SHARD_PRODUCER
+    file.attrs["generation_config_sha256"] = generation_id
+    file.attrs["source_sha256"] = source_id
     file.attrs.update(entry.source_attributes())
     file.attrs["source_map_path"] = entry.map_path
     file.attrs["pose_frame_id"] = generator.pose_frame_id
     file.attrs["frame_interval_s"] = config.frame_interval_s
     file.attrs["traffic_light_timeout_s"] = config.traffic_light_timeout_s
     file.attrs["neighbor_observation_timeout_s"] = config.neighbor_observation_timeout_s
-    file.attrs["route_type"] = config.route_type
+    file.attrs["route_type"] = "ego_start"
     file.attrs["agent_width_offsets"] = json.dumps(config.agent_width_offsets)
     file.attrs["agent_front_extensions"] = json.dumps(config.agent_front_extensions)
     compression = (
@@ -406,8 +352,8 @@ def write_h5(
     entry: BagEntry,
     generator: Any,
     config: WorkerConfig,
-    generation_id: str | None,
-    source_id: str | None,
+    generation_id: str,
+    source_id: str,
 ) -> dict[str, np.ndarray] | None:
     """Generate the frames of one bag chunk by chunk, write them, and atomically publish
     the H5 file. Return the frame metadata, or None when no frame was created (and no
@@ -457,7 +403,7 @@ def write_h5(
         file.attrs["num_frames"] = num_frames
         file.close()
         file = None
-        if source_id is not None and entry.source_fingerprint() != source_id:
+        if entry.source_fingerprint() != source_id:
             raise RuntimeError(f"input files changed while generating {entry.bag_path}")
         temporary.replace(path)
         return metadata
@@ -469,7 +415,7 @@ def write_h5(
 
 
 def read_existing_h5(
-    path: Path, generation_id: str | None, entry: BagEntry, source_id: str | None
+    path: Path, generation_id: str, entry: BagEntry, source_id: str
 ) -> dict[str, Any]:
     """Validate an existing shard and load the metadata needed to rebuild its index."""
     with h5py.File(path, "r") as file:
@@ -482,26 +428,24 @@ def read_existing_h5(
             raise ValueError(
                 f"unsupported H5 format version: {path}; regenerate with overwrite=true"
             )
-        expected_producer = SHARD_PRODUCER if generation_id is not None else None
-        if file.attrs.get("producer") != expected_producer or (
-            generation_id is not None
-            and file.attrs.get("generation_config_sha256") != generation_id
+        if (
+            file.attrs.get("producer") != SHARD_PRODUCER
+            or file.attrs.get("generation_config_sha256") != generation_id
         ):
             raise ValueError(
                 f"cannot resume {path}: shard uses a different generator or configuration. "
                 "Use a separate output_root or regenerate with overwrite=true"
             )
-        if generation_id is not None:
-            for key, expected in {
-                **entry.source_attributes(),
-                "source_sha256": source_id,
-            }.items():
-                stored = file.attrs.get(key)
-                if stored != expected:
-                    raise ValueError(
-                        f"cannot resume {path}: stored {key} is {stored!r}, expected {expected!r}. "
-                        "Use a separate output_root or regenerate with overwrite=true"
-                    )
+        for key, expected in {
+            **entry.source_attributes(),
+            "source_sha256": source_id,
+        }.items():
+            stored = file.attrs.get(key)
+            if stored != expected:
+                raise ValueError(
+                    f"cannot resume {path}: stored {key} is {stored!r}, expected {expected!r}. "
+                    "Use a separate output_root or regenerate with overwrite=true"
+                )
         if "metadata" not in file:
             raise ValueError(f"missing metadata group: {path}")
 
@@ -594,10 +538,9 @@ def process_bag(
     relative_h5 = h5_relative_path(entry)
     output_path = Path(config.output_root) / relative_h5
     index_root = Path(config.index_root)
-    t4scene = config.backend == "t4scene"
     try:
-        source_id = entry.source_fingerprint() if t4scene else None
-        generation_id = generation_fingerprint(config, vehicle) if t4scene else None
+        source_id = entry.source_fingerprint()
+        generation_id = generation_fingerprint(config, vehicle)
         if output_path.exists():
             if not config.resume:
                 raise FileExistsError(f"H5 output already exists: {output_path}")
@@ -610,11 +553,7 @@ def process_bag(
                 existing["pose_frame_id"],
             )
             return BagResult(table, [], 0, 0, table.num_rows, 0, False, True)
-        generator = (
-            build_t4scene_generator(entry, vehicle, config)
-            if t4scene
-            else build_legacy_generator(entry, vehicle, config)
-        )
+        generator = build_t4scene_generator(entry, vehicle, config)
     except BagInputError as error:
         return BagResult(None, [], 0, 0, 0, 0, False, False, str(error))
     metadata = write_h5(output_path, entry, generator, config, generation_id, source_id)
@@ -645,17 +584,10 @@ def process_bag(
 )
 def main(config: DictConfig) -> None:
     """Build H5 shards and one Parquet index per split."""
-    backend = str(config.backend)
-    route_type = str(config.route_type)
-    if backend not in ("legacy", "t4scene"):
-        raise ValueError(f"backend must be legacy or t4scene: {backend!r}")
-    if backend == "t4scene":
-        if route_type != "ego_start":
-            raise ValueError("backend=t4scene requires route_type=ego_start")
-        validate_timeouts(
-            float(config.traffic_light_timeout_s),
-            float(config.neighbor_observation_timeout_s),
-        )
+    validate_timeouts(
+        float(config.traffic_light_timeout_s),
+        float(config.neighbor_observation_timeout_s),
+    )
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
@@ -690,10 +622,7 @@ def main(config: DictConfig) -> None:
 
 def export_h5(config, root, output_root, index_root, requested_splits):
     """Generate one export while holding the output and index directory locks."""
-    backend = str(config.backend)
-    entries = discover_bags(
-        root, requested_splits, include_missing_metadata=backend == "t4scene"
-    )
+    entries = discover_bags(root, requested_splits)
     if config.limit is not None:
         limit = int(config.limit)
         entries = [
@@ -720,16 +649,7 @@ def export_h5(config, root, output_root, index_root, requested_splits):
         raise ValueError(
             f"big_bounding_box must be true or false: {config.big_bounding_box!r}"
         )
-    if backend == "t4scene":
-        width_offsets, front_extensions = vehicle_box_offsets(config.big_bounding_box)
-    else:
-        box_offsets = import_module("ml_planner_data").BIG_BOUNDING_BOX
-        if not config.big_bounding_box:
-            box_offsets = {
-                name: dict.fromkeys(VEHICLE_LABELS, 0.0) for name in box_offsets
-            }
-        width_offsets = box_offsets["agent_width_offsets"]
-        front_extensions = box_offsets["agent_front_extensions"]
+    width_offsets, front_extensions = vehicle_box_offsets(config.big_bounding_box)
 
     # A replacement export writes a different set of shards. Both running readers
     # and an interrupted export can keep using the previously published index.
@@ -788,8 +708,6 @@ def export_h5(config, root, output_root, index_root, requested_splits):
             },
             traffic_light_timeout_s=float(config.traffic_light_timeout_s),
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
-            route_type=str(config.route_type),
-            backend=backend,
             agent_width_offsets=width_offsets,
             agent_front_extensions=front_extensions,
             compression=None if config.compression is None else str(config.compression),
@@ -798,12 +716,10 @@ def export_h5(config, root, output_root, index_root, requested_splits):
         for split in splits
     }
     workers = int(config.jobs)
-    chunk_size = 1
-    if backend == "t4scene":
-        # Each ProcessPool chunk stays on one worker. Keep nearby bags on the
-        # same map, and leave enough chunks for the pool to absorb slow bags.
-        entries.sort(key=lambda entry: entry.map_path)
-        chunk_size = max(1, min(4, len(entries) // (4 * workers)))
+    # Each chunk stays on one worker. Group bags by map while keeping enough
+    # chunks for the pool to absorb slow bags.
+    entries.sort(key=lambda entry: entry.map_path)
+    chunk_size = max(1, min(4, len(entries) // (4 * workers)))
     packed = [
         (entry, vehicles[entry.project_id], worker_configs[entry.split])
         for entry in entries
@@ -871,15 +787,12 @@ def export_h5(config, root, output_root, index_root, requested_splits):
                 split_frames[entry.split] += table.num_rows
                 total_frames += table.num_rows
                 progress.set_postfix(frames=total_frames, resumed=resumed_bags)
-        if backend == "t4scene":
-            for split, failures in bag_failures.items():
-                report = index_root / f"{split}.failed-bags.json"
-                pending = report.with_suffix(".json.incomplete")
-                pending.write_text(
-                    json.dumps(failures, indent=2) + "\n", encoding="utf-8"
-                )
-                pending.replace(report)
-                print(f"{split}: {len(failures)} failed bag(s), report: {report}")
+        for split, failures in bag_failures.items():
+            report = index_root / f"{split}.failed-bags.json"
+            pending = report.with_suffix(".json.incomplete")
+            pending.write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
+            pending.replace(report)
+            print(f"{split}: {len(failures)} failed bag(s), report: {report}")
         if not writers:
             raise RuntimeError(
                 f"no bag produced any valid frame ({failed_frames} frame generation failures). "
@@ -893,7 +806,7 @@ def export_h5(config, root, output_root, index_root, requested_splits):
             if split in written_splits:
                 temporary_indexes[split].replace(index_paths[split])
         failed_splits = [split for split in splits if split not in written_splits]
-        if failed_splits and backend == "t4scene":
+        if failed_splits:
             raise RuntimeError(
                 f"no bag produced valid frames in {', '.join(failed_splits)}. "
                 f"Existing data for these splits was preserved. Bag log at {warning_log_path}"
@@ -907,15 +820,10 @@ def export_h5(config, root, output_root, index_root, requested_splits):
 
     in_progress.unlink()
     for split in splits:
-        if split in written_splits:
-            print(
-                f"wrote {index_paths[split]}: {split_frames[split]} frames "
-                f"from {split_bags[split]} bag(s)"
-            )
-        else:
-            print(
-                f"no valid frame in {split}: {split_bags[split]} bag(s), index not written"
-            )
+        print(
+            f"wrote {index_paths[split]}: {split_frames[split]} frames "
+            f"from {split_bags[split]} bag(s)"
+        )
     print(
         f"{total_frames} frames from {len(entries)} bag(s), "
         f"{resumed_bags} resumed, {skipped_bags} skipped, {empty_bags} empty, "

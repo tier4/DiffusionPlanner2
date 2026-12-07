@@ -13,11 +13,12 @@ ONNX export tools, and the ROS 2 inference node.
 | `scripts/train/` | Hydra-based training |
 | `scripts/export/` | ONNX export and validation |
 | `configs/` | Dataset and training configuration |
-| `ros2_ws/src/ml_planner_data/` | Rosbag preprocessing and label generation |
+| `ros2_ws/src/diffusion_planner_h5/` | Native T4Scene rosbag input for H5 generation |
+| `packages/diffusion_planner_adapter/` | DP2 feature and label generation from T4Scene windows |
 | `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/` | Autoware ROS 2 inference node |
 
-The dataset tools and ROS 2 node share their C++ preprocessing implementation so
-that training and inference use the same model inputs.
+The H5 exporter uses the standalone adapter to build DP2 model inputs and labels
+from recorded T4Scene windows.
 
 ## Setup
 
@@ -31,13 +32,7 @@ uv sync
 The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer and a Turing
 (sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
 
-Dataset generation also requires a built ROS 2 workspace. Import the repositories
-listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
-source it before running ROS-dependent commands:
-
-```bash
-source ros2_ws/install/setup.bash
-```
+Dataset generation also requires the [ROS 2 exporter build](#build-the-t4scene-exporter).
 
 ## Dataset
 
@@ -47,7 +42,7 @@ split (written to `indexes/<split>.parquet`). `splits` selects any of `train`,
 
 ```bash
 source ros2_ws/install/setup.bash
-uv run python scripts/dataset/create_h5_dataset.py \
+uv run --no-sync python scripts/dataset/create_h5_dataset.py \
   root=/data/rosbags \
   output_root=/data/diffusion_planner_h5 \
   vehicles_json=/path/to/vehicles.json
@@ -88,12 +83,7 @@ uv run --package diffusion-planner python scripts/dataset/check_dataset.py \
 
 The dataset format is documented in `docs/h5_dataset_schema.md`.
 
-### Generate with T4Scene
-
-Use `backend=t4scene` to generate H5 through the standalone adapter. For
-comparison with the legacy converter, set `route_type=ego_start` in both runs and
-use a separate output directory for each. The T4Scene adapter samples route
-waypoints from the ego projection on the route.
+### Build the T4Scene exporter
 
 Use the ROS distribution's Python. The following commands use Humble, with the
 [T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/v0.1.0/ros2/t4scene_generation)
@@ -123,12 +113,10 @@ uv pip install ros2_ws/src/deps/T4Scene
 The ROS workspace installs the native rosbag binding alongside the adapter.
 Run the H5 writer from the active environment.
 
-```bash
-uv run --no-sync python scripts/dataset/create_h5_dataset.py \
-  backend=t4scene route_type=ego_start \
-  root=/data/rosbags output_root=/data/diffusion_planner_t4scene_h5 \
-  vehicles_json=/path/to/vehicles.json
-```
+The exporter samples route waypoints starting from the ego projection onto the
+route (`ego_start`). Remove the old `backend` and `route_type` overrides from
+export commands. Existing format-7 datasets remain readable for training. Use a
+fresh output root or `overwrite=true` to regenerate legacy shards.
 
 The T4Scene generator samples a 3.6-second history grid. The model receives
 30 history rows and the anchor at 10 Hz. The existing tracking resampling
@@ -154,9 +142,8 @@ Set `jobs` according to available memory and recording length.
 
 ### Validation data generation
 
-Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
-metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
-The corresponding T4Scene API is `RosbagFrameReader.create_frame_record()`.
+Use `RosbagFrameReader.create_frame_record()` to construct native inputs, labels
+and pose metadata at a selected timestamp.
 Validation selection, route windows and H5 publication are managed outside this repository.
 
 ## Training

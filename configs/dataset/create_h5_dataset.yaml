@@ -20,8 +20,6 @@ frame_interval:
   sft_train: ${.train}
   sft_valid: ${.valid}
 jobs: 200
-# Use t4scene with route_type=ego_start to export through the standalone adapter.
-backend: legacy
 # Optional cap on the number of bags processed per split.
 limit: null
 
@@ -39,11 +37,8 @@ vehicles_json: ???
 
 traffic_light_timeout_s: 0.2
 neighbor_observation_timeout_s: 0.3
-# Where the route waypoints start: "segment_start" (start of the route segment ego is on) or
-# "ego_start" (ego position). Match the ml_planner node's route_type parameter.
-route_type: segment_start
 # true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
-# Bounding Box, which covers the mirrors (ml_planner_data.BIG_BOUNDING_BOX). Give it only when all
+# Bounding Box, which covers the mirrors. Give it only when all
 # the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
 # recorded.
 big_bounding_box: false

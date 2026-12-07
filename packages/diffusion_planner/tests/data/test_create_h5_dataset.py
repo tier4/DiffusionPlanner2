@@ -12,20 +12,6 @@ import pytest
 from omegaconf import OmegaConf
 
 
-def test_t4scene_requires_ego_start(monkeypatch):
-    repo = Path(__file__).resolve().parents[4]
-    monkeypatch.syspath_prepend(str(repo))
-    generator = import_module("scripts.dataset.create_h5_dataset")
-    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
-    assert config.backend == "legacy"
-    assert config.route_type == "segment_start"
-    config.backend = "t4scene"
-    with pytest.raises(
-        ValueError, match="backend=t4scene requires route_type=ego_start"
-    ):
-        generator.main.__wrapped__(config)
-
-
 @pytest.fixture
 def export(tmp_path, monkeypatch):
     """Run the exporter with small synthetic inputs and real H5 and Parquet files."""
@@ -38,8 +24,6 @@ def export(tmp_path, monkeypatch):
     config.output_root = str(tmp_path / "shards")
     config.index_root = str(tmp_path / "indexes")
     config.vehicles_json = str(tmp_path / "vehicles.json")
-    config.backend = "t4scene"
-    config.route_type = "ego_start"
     config.compression = None
     config.jobs = 1
     Path(config.vehicles_json).write_text(

@@ -171,8 +171,6 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
     config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
     config.merge_with(
         {
-            "backend": "t4scene",
-            "route_type": "ego_start",
             "root": str(root),
             "output_root": str(output),
             "vehicles_json": str(vehicles),
@@ -192,6 +190,7 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
     ]
 
     with h5py.File(output / bag.relative_to(root) / "frames.h5") as shard:
+        assert shard.attrs["route_type"] == "ego_start"
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]
         assert shard["metadata/x"][:].tolist() == [0.0]
         tensors = read_frame(shard, 0)

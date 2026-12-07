@@ -1,4 +1,4 @@
-# Minimal set of repositories required by `colcon build --packages-up-to ml_planner_data`.
+# ROS workspace repositories, including the dependencies of diffusion_planner_h5.
 repositories:
   # core
   deps/autoware_msgs:
