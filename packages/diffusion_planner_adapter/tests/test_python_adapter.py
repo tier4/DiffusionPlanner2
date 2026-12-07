@@ -105,6 +105,36 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
 
 
+def test_builds_full_history_from_a_masked_startup_scene(scene):
+    ego = scene.ego
+    ego.tire_steering_angles[-2] = 0.12
+    ego.turn_indicators[-2] = 2
+    missing = np.arange(len(scene.timestamps_ns)) < scene.current_index - 1
+    for column in (
+        "poses_3d",
+        "velocities_3d",
+        "angular_velocities_3d",
+        "odometry_timestamps_ns",
+        "tire_steering_angles",
+        "turn_indicators",
+    ):
+        values = getattr(ego, column)
+        mask = missing.reshape((-1,) + (1,) * (values.ndim - 1))
+        setattr(
+            ego, column, np.ma.array(values, mask=np.broadcast_to(mask, values.shape))
+        )
+    ego.available = ~missing
+
+    tensors = SceneInputBuilder(scene.map).build(scene)["tensors"]
+    history = tensors["ego_agent_past"]
+    assert history.shape == (31, 7)
+    np.testing.assert_allclose(history[:-1, 0], -0.1)
+    np.testing.assert_allclose(history[:-1, 5], 0.12)
+    np.testing.assert_array_equal(tensors["turn_indicators"][:-1], 2)
+    np.testing.assert_array_equal(history[-1, [0, 5]], 0)
+    assert ego.tire_steering_angles.mask[0]
+
+
 def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
     frames = scene.frames
     first = frames[0]

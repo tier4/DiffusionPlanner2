@@ -3,7 +3,7 @@
 Convert a T4Scene decision window to the 16 unbatched `float32` features for the
 Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value lane
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
-history rows, steering and turn-indicator samples, current longitudinal velocity
+history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
 goal. Scene and map
 registrations are applied per window. Supply identity registrations when they
@@ -143,10 +143,13 @@ package to use its normalizer for model inference.
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
-The T4Scene profiles resample steering and turn indicators. A missing sampled
-value causes the adapter to reject the window. Reported Unknown indicators and
-hazards use the model's Unknown class. Training also requires odometry coverage
-through the last future row.
+At startup, T4Scene can leave the oldest history rows masked. The adapter fills
+each ego input field's missing prefix with its earliest valid value from the
+decision history. This produces 31 model rows from the same masked Scene in
+inference and training. A steering or indicator gap after an observation still
+rejects the window. Reported Unknown indicators and hazards use the model's
+Unknown class. Training also requires odometry coverage through the last future
+row.
 
 With `scene.map.has_elevation = false`, all map features use the ego position
 and heading in XY. Maps with elevation or an unspecified flag use the full pose
