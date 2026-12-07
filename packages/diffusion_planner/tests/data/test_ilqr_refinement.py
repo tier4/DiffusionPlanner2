@@ -64,26 +64,30 @@ class PlannerILQRRefinementTest(unittest.TestCase):
         future[:, 0] = (0.3, 0.6)
         future[:, 2] = 1.0
         future[:, 4] = 3.0
+        no_speed_or_steering = {
+            "speed": {"scale_range": (1.0, 1.0), "probability": 0.0},
+            "steering": {"offset_range": (0.0, 0.0), "probability": 0.0},
+        }
         pose = PlannerEgoStateAugmentation(
             normal_case={
-                "probability": 1.0,
-                "longitudinal_offset_range": (0.0, 0.0),
-                "lateral_offset_range": (1.0, 1.0),
-                "yaw_offset_range": (0.0, 0.0),
+                "pose": {
+                    "probability": 1.0,
+                    "longitudinal_offset_range": (0.0, 0.0),
+                    "lateral_offset_range": (1.0, 1.0),
+                    "yaw_offset_range": (0.0, 0.0),
+                },
+                **no_speed_or_steering,
             },
             stopped_in_intersection={
-                "probability": 1.0,
                 "stopped_speed_threshold": 0.1,
-                "longitudinal_offset_range": (0.0, 0.0),
-                "lateral_offset_range": (1.0, 1.0),
-                "yaw_offset_range": (0.0, 0.0),
+                "pose": {
+                    "probability": 1.0,
+                    "longitudinal_offset_range": (0.0, 0.0),
+                    "lateral_offset_range": (1.0, 1.0),
+                    "yaw_offset_range": (0.0, 0.0),
+                },
+                **no_speed_or_steering,
             },
-            speed={
-                "speed_scale_range": (1.0, 1.0),
-                "speed_noise_range": (0.0, 0.0),
-                "probability": 0.0,
-            },
-            steering={"offset_range": (0.0, 0.0), "probability": 0.0},
         )
 
         pose_augmented = pose(

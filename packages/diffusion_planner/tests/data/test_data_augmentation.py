@@ -56,64 +56,61 @@ def _frame() -> dict[str, NDArray[np.float32]]:
     return frame
 
 
-_NO_SPEED_AUGMENTATION = {
-    "speed_scale_range": (1.0, 1.0),
-    "speed_noise_range": (0.0, 0.0),
-    "probability": 0.0,
-}
+_NO_SPEED_AUGMENTATION = {"scale_range": (1.0, 1.0), "probability": 0.0}
 _NO_STEERING_AUGMENTATION = {"offset_range": (0.0, 0.0), "probability": 0.0}
 
 
 def _pose_augmentation(**kwargs: Any) -> PlannerEgoStateAugmentation:
     probability = float(kwargs.pop("pose_probability", 0.5))
+    speed = kwargs.pop("speed", _NO_SPEED_AUGMENTATION)
+    steering = kwargs.pop("steering", _NO_STEERING_AUGMENTATION)
     normal_case = {
-        "probability": probability,
-        "longitudinal_offset_range": kwargs.pop(
-            "longitudinal_offset_range", (0.0, 0.0)
-        ),
-        "lateral_offset_range": kwargs.pop("lateral_offset_range", (-1.0, 1.0)),
-        "yaw_offset_range": kwargs.pop(
-            "yaw_offset_range", (-math.radians(5), math.radians(5))
-        ),
+        "pose": {
+            "probability": probability,
+            "longitudinal_offset_range": kwargs.pop(
+                "longitudinal_offset_range", (0.0, 0.0)
+            ),
+            "lateral_offset_range": kwargs.pop("lateral_offset_range", (-1.0, 1.0)),
+            "yaw_offset_range": kwargs.pop(
+                "yaw_offset_range", (-math.radians(5), math.radians(5))
+            ),
+        },
+        "speed": speed,
+        "steering": steering,
     }
     stopped_case = {
-        "probability": probability,
         "stopped_speed_threshold": kwargs.pop("stopped_speed_threshold", 0.1),
-        "longitudinal_offset_range": kwargs.pop(
-            "stopped_in_intersection_longitudinal_offset_range", (-1.5, 1.5)
-        ),
-        "lateral_offset_range": kwargs.pop(
-            "stopped_in_intersection_lateral_offset_range", (-1.5, 1.5)
-        ),
-        "yaw_offset_range": kwargs.pop(
-            "stopped_in_intersection_yaw_offset_range",
-            (-math.radians(5), math.radians(5)),
-        ),
+        "pose": {
+            "probability": probability,
+            "longitudinal_offset_range": kwargs.pop(
+                "stopped_in_intersection_longitudinal_offset_range", (-1.5, 1.5)
+            ),
+            "lateral_offset_range": kwargs.pop(
+                "stopped_in_intersection_lateral_offset_range", (-1.5, 1.5)
+            ),
+            "yaw_offset_range": kwargs.pop(
+                "stopped_in_intersection_yaw_offset_range",
+                (-math.radians(5), math.radians(5)),
+            ),
+        },
+        "speed": speed,
+        "steering": steering,
     }
     if kwargs:
         raise ValueError(f"Unexpected test parameters: {sorted(kwargs)}")
     return PlannerEgoStateAugmentation(
         normal_case=normal_case,
         stopped_in_intersection=stopped_case,
-        speed=_NO_SPEED_AUGMENTATION,
-        steering=_NO_STEERING_AUGMENTATION,
     )
 
 
 def _speed_augmentation(
-    speed_scale_range: tuple[float, float], speed_noise_range: tuple[float, float]
+    scale_range: tuple[float, float],
 ) -> PlannerEgoStateAugmentation:
-    """Only the ego velocity history noise: the pose is never moved."""
-    pose = _pose_augmentation(pose_probability=0.0)
-    return PlannerEgoStateAugmentation(
-        normal_case=pose.normal_case,
-        stopped_in_intersection=pose.stopped_in_intersection,
-        speed={
-            "speed_scale_range": speed_scale_range,
-            "speed_noise_range": speed_noise_range,
-            "probability": 1.0,
-        },
-        steering=_NO_STEERING_AUGMENTATION,
+    """Only the ego velocity history scaling: the pose is never moved."""
+    return _pose_augmentation(
+        pose_probability=0.0,
+        speed={"scale_range": scale_range, "probability": 1.0},
     )
 
 
@@ -224,30 +221,16 @@ class PlannerEgoStateAugmentationTest(unittest.TestCase):
 
     def test_perturbs_only_ego_speed_history(self) -> None:
         frame = _frame()
-        augmentation = _speed_augmentation(
-            speed_scale_range=(1.2, 1.2), speed_noise_range=(0.3, 0.3)
-        )
+        augmentation = _speed_augmentation(scale_range=(1.5, 1.5))
 
         result = augmentation(frame)
 
         np.testing.assert_allclose(result["ego_agent_past"][:, 4], 1.5)
         np.testing.assert_allclose(result["ego_agent_future"][:, 4], 1.0)
 
-    def test_clips_ego_speed_at_zero(self) -> None:
-        frame = _frame()
-        augmentation = _speed_augmentation(
-            speed_scale_range=(0.5, 0.5), speed_noise_range=(-1.0, -1.0)
-        )
-
-        result = augmentation(frame)
-
-        np.testing.assert_array_equal(result["ego_agent_past"][:, 4], 0.0)
-
     def test_speed_augmentation_does_not_transform_scene(self) -> None:
         frame = _frame()
-        augmentation = _speed_augmentation(
-            speed_scale_range=(1.2, 1.2), speed_noise_range=(0.0, 0.0)
-        )
+        augmentation = _speed_augmentation(scale_range=(1.2, 1.2))
 
         result = augmentation(frame)
 
