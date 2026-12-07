@@ -55,6 +55,22 @@ if(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
 
   pybind11_add_module(_native MODULE NO_EXTRAS cpp/src/python.cpp)
   target_link_libraries(_native PRIVATE ${PROJECT_NAME} t4scene::protobuf_maps)
+  set(adapter_git_revision "unknown")
+  set(adapter_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+  find_package(Git QUIET)
+  if(Git_FOUND AND EXISTS "${adapter_source_root}/.git")
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --verify HEAD
+      WORKING_DIRECTORY "${adapter_source_root}"
+      OUTPUT_VARIABLE adapter_head
+      RESULT_VARIABLE adapter_git_status
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+    if(adapter_git_status EQUAL 0)
+      set(adapter_git_revision "${adapter_head}")
+    endif()
+  endif()
+  target_compile_definitions(_native PRIVATE DP2_ADAPTER_BUILD_REVISION="${adapter_git_revision}")
   set(python_package_dir
     "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/${PROJECT_NAME}")
   install(FILES python/${PROJECT_NAME}/__init__.py DESTINATION "${python_package_dir}")

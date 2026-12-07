@@ -107,6 +107,7 @@ PYBIND11_MODULE(_native, module)
 {
   module.doc() = "Native Diffusion Planner input conversion for the T4Scene Python adapter";
   module.attr("POSITION_SCALE") = POSITION_SCALE;
+  module.attr("BUILD_REVISION") = DP2_ADAPTER_BUILD_REVISION;
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
@@ -115,7 +116,7 @@ PYBIND11_MODULE(_native, module)
     .def(
       "build", &SceneInputBuilder::build, py::arg("scene"), py::kw_only(),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
+      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize"),
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter
