@@ -510,8 +510,7 @@ std::optional<size_t> find_closest_segment_index(
 bool is_inside_lane_mask(const Eigen::Vector4d & ego_point);
 xt::xarray<float> create_polyline_tensor(
   const std::vector<MapPolyline> & elements, const std::vector<size_t> & candidates,
-  const Eigen::Matrix4d & transform_matrix,
-  int64_t num_elements, int64_t num_points);
+  const Eigen::Matrix4d & transform_matrix, int64_t num_elements, int64_t num_points);
 }  // namespace
 
 std::unique_ptr<LaneSegmentContext> build_map_context(
@@ -523,7 +522,7 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 class LaneSegmentContext::GeometryIndex
 {
 public:
-  template<class Element>
+  template <class Element>
   GeometryIndex(const std::vector<Element> & elements, Polyline Element::* points)
   : element_count_(elements.size())
   {
@@ -534,9 +533,8 @@ public:
       if (line.empty()) {
         continue;
       }
-      if (!std::all_of(line.begin(), line.end(), [](const auto & point) {
-            return point.allFinite();
-          })) {
+      if (!std::all_of(
+            line.begin(), line.end(), [](const auto & point) { return point.allFinite(); })) {
         unindexed_.push_back(i);
         continue;
       }
@@ -655,8 +653,7 @@ xt::xarray<float> LaneSegmentContext::create_intersection_area_tensor(
 {
   return create_polyline_tensor(
     lanelet_map_.intersection_areas, intersection_index_->candidates(transform_matrix),
-    transform_matrix, NUM_INTERSECTION_AREAS,
-    POINTS_PER_INTERSECTION_AREA);
+    transform_matrix, NUM_INTERSECTION_AREAS, POINTS_PER_INTERSECTION_AREA);
 }
 
 xt::xarray<float> LaneSegmentContext::create_stop_line_tensor(
@@ -987,8 +984,7 @@ namespace
 {
 xt::xarray<float> create_polyline_tensor(
   const std::vector<MapPolyline> & elements, const std::vector<size_t> & candidates,
-  const Eigen::Matrix4d & transform_matrix,
-  const int64_t num_elements, const int64_t num_points)
+  const Eigen::Matrix4d & transform_matrix, const int64_t num_elements, const int64_t num_points)
 {
   struct PolylineWithDistance
   {
