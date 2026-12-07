@@ -22,6 +22,7 @@
 #include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 #include <lanelet2_core/primitives/Polygon.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -122,6 +123,86 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   EXPECT_FLOAT_EQ(route(1, 0), 5.0);
   EXPECT_FLOAT_EQ(route(1, 2), 1.0);
   EXPECT_EQ(result->tensors.count("initial_noise"), 0U);
+}
+
+TEST(SceneInputBuilder, PadsMaskedStartupHistoryFromTheFirstValueOfEachField)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  auto & ego = *scene.ego;
+  const auto pose_first = current_index - 3;
+  const auto velocity_first = current_index - 2;
+  const auto yaw_rate_first = current_index - 1;
+  const auto steering_first = current_index - 4;
+  const auto indicator_first = current_index - 5;
+  const auto mask_prefix = [](auto & column, const size_t first, const size_t width) {
+    std::vector<uint8_t> mask(sample_count * width);
+    std::fill_n(mask.begin(), first * width, 1);
+    column->set_mask(std::move(mask));
+  };
+
+  ego.poses_3d->set(pose_first * 16 + 3, 3.0);
+  ego.poses_3d->set((pose_first + 1) * 16 + 3, 5.0);
+  ego.velocities_3d->set(velocity_first * 3, 4.0);
+  ego.angular_velocities_3d->set(yaw_rate_first * 3 + 2, 0.3);
+  ego.tire_steering_angles->set(steering_first, 0.12);
+  ego.turn_indicators->set(indicator_first, 2);
+  mask_prefix(ego.poses_3d, pose_first, 16);
+  mask_prefix(ego.odometry_timestamps_ns, pose_first, 1);
+  mask_prefix(ego.velocities_3d, velocity_first, 3);
+  mask_prefix(ego.angular_velocities_3d, yaw_rate_first, 3);
+  mask_prefix(ego.tire_steering_angles, steering_first, 1);
+  mask_prefix(ego.turn_indicators, indicator_first, 1);
+  ego.available.emplace(std::vector<uint64_t>{sample_count});
+  for (auto row = steering_first; row < sample_count; ++row) {
+    ego.available->set(row, true);
+  }
+  scene.validate();
+
+  const auto online = build_scene_input(scene, *context);
+  const auto training = build_training_sample(scene, *context);
+  ASSERT_TRUE(online.has_value()) << online.error();
+  ASSERT_TRUE(training.has_value()) << training.error();
+  const auto & history = online->tensors.at("ego_agent_past");
+  const auto & indicators = online->tensors.at("turn_indicators");
+  ASSERT_EQ(history.shape()[0], 31U);
+  ASSERT_EQ(indicators.shape()[0], 31U);
+  for (size_t row = 0; row < indicator_first; ++row) {
+    EXPECT_FLOAT_EQ(history(row, EGO_AGENT_PAST_IDX_X), 2.0F);
+    EXPECT_FLOAT_EQ(history(row, EGO_AGENT_PAST_IDX_VELOCITY), 4.0F);
+    EXPECT_FLOAT_EQ(history(row, EGO_AGENT_PAST_IDX_YAW_RATE), 0.3F);
+    EXPECT_FLOAT_EQ(history(row, EGO_AGENT_PAST_IDX_STEERING), 0.12F);
+    EXPECT_FLOAT_EQ(indicators(row), 2.0F);
+  }
+  EXPECT_FLOAT_EQ(history(pose_first + 1, EGO_AGENT_PAST_IDX_X), 4.0F);
+  EXPECT_DOUBLE_EQ(online->ego_to_map(0, 3), 1.0);
+  EXPECT_FLOAT_EQ(history(current_index, EGO_AGENT_PAST_IDX_X), 0.0F);
+  EXPECT_FLOAT_EQ(history(current_index, EGO_AGENT_PAST_IDX_STEERING), 0.05F);
+  EXPECT_FLOAT_EQ(indicators(current_index), 0.0F);
+  EXPECT_EQ(training->tensors.at("ego_agent_past"), history);
+  EXPECT_EQ(training->tensors.at("turn_indicators"), indicators);
+  EXPECT_TRUE(ego.poses_3d->masked(0));
+  EXPECT_TRUE(ego.tire_steering_angles->masked(0));
+  EXPECT_TRUE(ego.turn_indicators->masked(0));
+}
+
+TEST(SceneInputBuilder, EarlierContextKeepsAnInputBoundaryGapFromBeingPadded)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.current_index = 36;
+  std::vector<uint8_t> missing(sample_count);
+  missing[scene.current_index - INPUT_T] = 1;
+  scene.ego->tire_steering_angles->set_mask(std::move(missing));
+
+  const auto result = build_scene_input(scene, *context);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error(), "T4Scene ego row is missing its steering angle");
 }
 
 TEST(SceneInputBuilder, SharesVehicleStateRequirementsBetweenInferenceAndTraining)

@@ -149,12 +149,39 @@ std::optional<double> body_component(
   return result;
 }
 
-void write_ego_row(
-  xt::xarray<float> & motions, xt::xarray<float> & indicators, const t4scene::EgoSequence & ego,
-  const size_t row, const size_t i, const Eigen::Matrix4d & scene_to_ego, const bool require_motion)
+struct EgoRow
 {
-  const auto steering = value_at(ego.tire_steering_angles, row);
-  const auto indicator = value_at(ego.turn_indicators, row);
+  bool motion_available;
+  std::optional<ModelPose> pose;
+  std::optional<double> velocity;
+  std::optional<double> yaw_rate;
+  std::optional<double> steering;
+  std::optional<int64_t> indicator;
+};
+
+EgoRow read_ego_row(
+  const t4scene::EgoSequence & ego, const size_t row, const Eigen::Matrix4d & scene_to_ego)
+{
+  EgoRow result{};
+  result.steering = value_at(ego.tire_steering_angles, row);
+  result.indicator = value_at(ego.turn_indicators, row);
+  result.motion_available = value_at(ego.available, row).value_or(true);
+  if (result.motion_available) {
+    if (const auto pose = pose_at(ego.poses_3d, row)) {
+      result.pose = model_pose(scene_to_ego * *pose);
+      result.velocity = body_component(ego.velocities_3d, row, pose->block<3, 1>(0, 0));
+      result.yaw_rate = body_component(ego.angular_velocities_3d, row, pose->block<3, 1>(0, 2));
+    }
+  }
+  return result;
+}
+
+void write_ego_row(
+  xt::xarray<float> & motions, xt::xarray<float> & indicators, const EgoRow & row, const size_t i,
+  const bool require_motion)
+{
+  const auto & steering = row.steering;
+  const auto & indicator = row.indicator;
   require(steering.has_value(), "T4Scene ego row is missing its steering angle");
   require(indicator.has_value(), "T4Scene ego row is missing its turn indicator");
   require(std::isfinite(*steering), "invalid T4Scene steering angle");
@@ -164,17 +191,14 @@ void write_ego_row(
   indicators(i) = *indicator == 4 ? 0.0F : static_cast<float>(*indicator);
 
   motions(i, EGO_AGENT_PAST_IDX_COS) = 1.0F;
-  if (!value_at(ego.available, row).value_or(true)) {
-    require(!require_motion, "T4Scene training window is missing future ego motion");
-    return;
-  }
-  const auto pose = pose_at(ego.poses_3d, row);
-  require(pose || !require_motion, "T4Scene training window is missing a future ego pose");
-  if (pose) {
-    const auto projected = model_pose(scene_to_ego * *pose);
-    std::copy(projected.begin(), projected.end(), motions.begin() + i * EGO_HISTORY_DIM);
-    const auto velocity = body_component(ego.velocities_3d, row, pose->block<3, 1>(0, 0));
-    const auto yaw_rate = body_component(ego.angular_velocities_3d, row, pose->block<3, 1>(0, 2));
+  require(
+    !require_motion || row.motion_available,
+    "T4Scene training window is missing future ego motion");
+  require(row.pose || !require_motion, "T4Scene training window is missing a future ego pose");
+  if (row.pose) {
+    std::copy(row.pose->begin(), row.pose->end(), motions.begin() + i * EGO_HISTORY_DIM);
+    const auto & velocity = row.velocity;
+    const auto & yaw_rate = row.yaw_rate;
     require(
       !require_motion || (velocity && yaw_rate),
       "T4Scene ego motion is missing its longitudinal velocity or yaw rate");
@@ -186,15 +210,38 @@ void write_ego_row(
 }
 
 void add_ego_tensors(
-  TensorMap & tensors, const t4scene::T4Scene & scene, const Eigen::Matrix4d & scene_to_ego)
+  TensorMap & tensors, const t4scene::T4Scene & scene, const size_t first,
+  const Eigen::Matrix4d & scene_to_ego)
 {
   const auto & ego = *scene.ego;
   const auto current = scene.current_index;
+  std::vector<EgoRow> rows;
+  rows.reserve(current - first + 1);
+  for (auto row = first; row <= current; ++row) {
+    rows.push_back(read_ego_row(ego, row, scene_to_ego));
+  }
+  // Use only decision-history rows. An observation in the extra context before
+  // the model's 31 rows makes a later gap a regular dropout, not a startup prefix.
+  const auto pad_prefix = [&rows](auto field) {
+    const auto observed = std::find_if(
+      rows.begin(), rows.end(), [field](const auto & row) { return (row.*field).has_value(); });
+    if (observed != rows.end()) {
+      for (auto dst = rows.begin(); dst != observed; ++dst) {
+        (*dst).*field = (*observed).*field;
+      }
+    }
+  };
+  pad_prefix(&EgoRow::pose);
+  pad_prefix(&EgoRow::velocity);
+  pad_prefix(&EgoRow::yaw_rate);
+  pad_prefix(&EgoRow::steering);
+  pad_prefix(&EgoRow::indicator);
+
   xt::xarray<float> history = xt::zeros<float>({kInputRows, static_cast<size_t>(EGO_HISTORY_DIM)});
   xt::xarray<float> turn_indicators = xt::zeros<float>({kInputRows});
   for (size_t i = 0; i < kInputRows; ++i) {
     const auto row = current - INPUT_T + i;
-    write_ego_row(history, turn_indicators, ego, row, i, scene_to_ego, row == current);
+    write_ego_row(history, turn_indicators, rows[row - first], i, row == current);
   }
   tensors.emplace("ego_agent_past", std::move(history));
   tensors.emplace("turn_indicators", std::move(turn_indicators));
@@ -626,7 +673,7 @@ SceneInputBuilderResult build_scene_input(
     }
 
     TensorMap tensors;
-    add_ego_tensors(tensors, scene, scene_to_ego);
+    add_ego_tensors(tensors, scene, first, scene_to_ego);
     auto track_ids = add_neighbor_tensors(tensors, scene, first, scene_to_ego);
 
     const auto lane_segments =
@@ -694,7 +741,7 @@ SceneInputBuilderResult build_training_sample(
     auto motion = xt::xarray<float>(xt::zeros<float>({kOutputRows, size_t{EGO_HISTORY_DIM}}));
     auto indicators = xt::xarray<float>(xt::zeros<float>({kOutputRows}));
     for (size_t i = 0; i < kOutputRows; ++i) {
-      write_ego_row(motion, indicators, ego, current + 1 + i, i, scene_to_ego, true);
+      write_ego_row(motion, indicators, read_ego_row(ego, current + 1 + i, scene_to_ego), i, true);
     }
 
     TimestampedRows observations;

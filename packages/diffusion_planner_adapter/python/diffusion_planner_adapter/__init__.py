@@ -13,7 +13,23 @@ from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 from . import _native
 from ._native import TrafficLightFuture
 
-__all__ = ["SceneInput", "SceneInputBuilder", "TrafficLightFuture", "window_profile"]
+__all__ = [
+    "SceneInput",
+    "SceneInputBuilder",
+    "TrafficLightFuture",
+    "denormalize_trajectory",
+    "window_profile",
+]
+
+
+def denormalize_trajectory(trajectory: np.ndarray) -> np.ndarray:
+    """Restore metric XY and unit heading vectors from the ONNX sampler output."""
+    result = np.array(trajectory, copy=True)
+    result[..., :2] *= _native.POSITION_SCALE
+    heading = result[..., 2:4]
+    norm = np.maximum(np.linalg.norm(heading, axis=-1, keepdims=True), 1e-6)
+    heading /= norm
+    return result
 
 
 def window_profile() -> Path:
@@ -55,13 +71,15 @@ class SceneInputBuilder:
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
         validate: bool = True,
+        normalize: bool = False,
     ) -> SceneInput:
-        """Build one window's raw features. Keep recorded signal futures opt-in."""
+        """Build one window's features, optionally normalized for vehicle inference."""
         return self.build_batch(
             (scene,),
             traffic_light_future=traffic_light_future,
             traffic_light_timeout_s=traffic_light_timeout_s,
             validate=validate,
+            normalize=normalize,
         )[0]
 
     def build_batch(
@@ -71,13 +89,15 @@ class SceneInputBuilder:
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
         validate: bool = True,
+        normalize: bool = False,
     ) -> list[SceneInput]:
-        """Build raw features in input order using the shared map geometry."""
+        """Build features in input order using the shared map geometry."""
         return self._builder.build_batch(
             [self._observations(scene, validate) for scene in scenes],
             self._encode,
             traffic_light_future=traffic_light_future,
             traffic_light_timeout_s=traffic_light_timeout_s,
+            normalize=normalize,
         )
 
     def build_training(

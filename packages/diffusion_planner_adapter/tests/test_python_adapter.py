@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from diffusion_planner_adapter import SceneInputBuilder
+from diffusion_planner_adapter import SceneInputBuilder, denormalize_trajectory
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
@@ -105,6 +105,48 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(tensors["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+    normalized = builder.build(scene, normalize=True)["tensors"]
+    np.testing.assert_allclose(normalized["goal_pose"], [67 / 50, 0, 1, 0])
+    np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+
+
+def test_denormalizes_sampler_trajectory_without_mutating_input():
+    trajectory = np.array([[[0.2, -0.4, 3.0, 4.0]]], dtype=np.float32)
+    original = trajectory.copy()
+    np.testing.assert_allclose(
+        denormalize_trajectory(trajectory), [[[10, -20, 0.6, 0.8]]]
+    )
+    np.testing.assert_array_equal(trajectory, original)
+
+
+def test_builds_full_history_from_a_masked_startup_scene(scene):
+    ego = scene.ego
+    ego.tire_steering_angles[-2] = 0.12
+    ego.turn_indicators[-2] = 2
+    missing = np.arange(len(scene.timestamps_ns)) < scene.current_index - 1
+    for column in (
+        "poses_3d",
+        "velocities_3d",
+        "angular_velocities_3d",
+        "odometry_timestamps_ns",
+        "tire_steering_angles",
+        "turn_indicators",
+    ):
+        values = getattr(ego, column)
+        mask = missing.reshape((-1,) + (1,) * (values.ndim - 1))
+        setattr(
+            ego, column, np.ma.array(values, mask=np.broadcast_to(mask, values.shape))
+        )
+    ego.available = ~missing
+
+    tensors = SceneInputBuilder(scene.map).build(scene)["tensors"]
+    history = tensors["ego_agent_past"]
+    assert history.shape == (31, 7)
+    np.testing.assert_allclose(history[:-1, 0], -0.1)
+    np.testing.assert_allclose(history[:-1, 5], 0.12)
+    np.testing.assert_array_equal(tensors["turn_indicators"][:-1], 2)
+    np.testing.assert_array_equal(history[-1, [0, 5]], 0)
+    assert ego.tire_steering_angles.mask[0]
 
 
 def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):

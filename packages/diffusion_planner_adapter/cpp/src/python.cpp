@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "diffusion_planner_adapter/dimensions.hpp"
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
 #include "python_scene.hpp"
 
@@ -73,7 +74,7 @@ public:
 
   py::list build_batch(
     const py::sequence & scenes, const py::function & encode,
-    TrafficLightFuture traffic_light_future, double traffic_light_timeout_s,
+    TrafficLightFuture traffic_light_future, double traffic_light_timeout_s, bool normalize,
     std::optional<double> neighbor_observation_timeout_s) const
   {
     // Complete all Python access first. Feature assembly can then keep the GIL
@@ -98,8 +99,12 @@ public:
         if (needs_validation) {
           window.validate();
         }
-        outputs.push_back(build_input(
-          window, traffic_light_future, traffic_light_timeout_s, neighbor_observation_timeout_s));
+        auto output = build_input(
+          window, traffic_light_future, traffic_light_timeout_s, neighbor_observation_timeout_s);
+        if (normalize) {
+          normalize_input_data(output.tensors);
+        }
+        outputs.push_back(std::move(output));
       }
     }
     py::list result;
@@ -143,6 +148,7 @@ private:
 PYBIND11_MODULE(_native, module)
 {
   module.doc() = "Native Diffusion Planner input conversion for the T4Scene Python adapter";
+  module.attr("POSITION_SCALE") = POSITION_SCALE;
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
@@ -151,7 +157,7 @@ PYBIND11_MODULE(_native, module)
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
       py::kw_only(), py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2,
+      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter
