@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "diffusion_planner_adapter/dimensions.hpp"
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
 
 #include <t4_scene/protobuf/maps.hpp>
@@ -49,7 +50,7 @@ public:
 
   py::dict build(
     const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s,
+    double traffic_light_timeout_s, bool normalize,
     std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
   {
     const auto bytes = std::string(scene);
@@ -67,6 +68,9 @@ public:
           : build_scene_input(window, *map_context_, traffic_light_future, traffic_light_timeout_s);
       if (!result) {
         throw std::invalid_argument(result.error());
+      }
+      if (normalize) {
+        normalize_input_data(result->tensors);
       }
       return std::move(*result);
     }();
@@ -102,6 +106,7 @@ private:
 PYBIND11_MODULE(_native, module)
 {
   module.doc() = "Native Diffusion Planner input conversion for the T4Scene Python adapter";
+  module.attr("POSITION_SCALE") = POSITION_SCALE;
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
@@ -111,6 +116,7 @@ PYBIND11_MODULE(_native, module)
       "build", &SceneInputBuilder::build, py::arg("scene"), py::kw_only(),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
       py::arg("traffic_light_timeout_s") = 0.2,
+      py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter

@@ -10,7 +10,7 @@ registrations are applied per window. Supply identity registrations when they
 already share a world frame.
 
 The converter takes a Scene and a resolved Lanelet2 map. It selects features,
-transforms coordinates, and returns raw tensors in both C++ and Python.
+transforms coordinates, and returns raw tensors by default in both C++ and Python.
 Inference callers apply DP2's normalization before invoking the model.
 
 ## C++ converter
@@ -142,7 +142,6 @@ from pathlib import Path
 
 from t4scene import T4Scene
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
-from diffusion_planner.data.transforms import PlannerDataNormalizer
 from diffusion_planner_adapter import SceneInputBuilder
 
 scene_path, map_path = map(Path, sys.argv[1:])
@@ -152,8 +151,7 @@ message = t4_scene_pb2.T4Scene.FromString(scene_path.read_bytes())
 scene = T4Scene.from_proto(message, map_resources=resources)
 
 builder = SceneInputBuilder(scene.map)
-result = builder.build(scene)
-model_inputs = PlannerDataNormalizer()(result["tensors"])
+model_inputs = builder.build(scene, normalize=True)["tensors"]
 batch = {name: array[None, ...] for name, array in model_inputs.items()}
 print(batch["ego_agent_past"].shape)  # (1, 31, 7)
 ```
@@ -161,8 +159,9 @@ print(batch["ego_agent_past"].shape)  # (1, 31, 7)
 Decode further windows from the same map with the same `resources` and reuse
 the builder. Rebuild the context when the geometry changes. Each window supplies
 its own coordinate registration. The [Python adapter tests](tests/test_python_adapter.py)
-also show how to construct a map and window in memory. Install the DP2 Python
-package to use its normalizer for model inference.
+also show how to construct a map and window in memory. For an ONNX sampler,
+`denormalize_trajectory()` restores the predicted positions in metres and
+normalizes the heading vectors.
 
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.

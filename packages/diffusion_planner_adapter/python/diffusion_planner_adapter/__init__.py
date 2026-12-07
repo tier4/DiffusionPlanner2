@@ -12,7 +12,23 @@ from t4scene.protobuf import MapResourceStore
 from . import _native
 from ._native import TrafficLightFuture
 
-__all__ = ["SceneInput", "SceneInputBuilder", "TrafficLightFuture", "window_profile"]
+__all__ = [
+    "SceneInput",
+    "SceneInputBuilder",
+    "TrafficLightFuture",
+    "denormalize_trajectory",
+    "window_profile",
+]
+
+
+def denormalize_trajectory(trajectory: np.ndarray) -> np.ndarray:
+    """Restore metric XY and unit heading vectors from the ONNX sampler output."""
+    result = np.array(trajectory, copy=True)
+    result[..., :2] *= _native.POSITION_SCALE
+    heading = result[..., 2:4]
+    norm = np.maximum(np.linalg.norm(heading, axis=-1, keepdims=True), 1e-6)
+    heading /= norm
+    return result
 
 
 def window_profile() -> Path:
@@ -44,12 +60,14 @@ class SceneInputBuilder:
         traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
         traffic_light_timeout_s: float = 0.2,
         validate: bool = True,
+        normalize: bool = False,
     ) -> SceneInput:
-        """Build one window's raw features. Keep recorded signal futures opt-in."""
+        """Build one window's features, optionally normalized for vehicle inference."""
         return self._builder.build(
             self._payload(scene, validate),
             traffic_light_future=traffic_light_future,
             traffic_light_timeout_s=traffic_light_timeout_s,
+            normalize=normalize,
         )
 
     def build_training(

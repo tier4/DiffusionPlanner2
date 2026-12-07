@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from diffusion_planner_adapter import SceneInputBuilder
+from diffusion_planner_adapter import SceneInputBuilder, denormalize_trajectory
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
@@ -103,6 +103,18 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(tensors["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+    normalized = builder.build(scene, normalize=True)["tensors"]
+    np.testing.assert_allclose(normalized["goal_pose"], [67 / 50, 0, 1, 0])
+    np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+
+
+def test_denormalizes_sampler_trajectory_without_mutating_input():
+    trajectory = np.array([[[0.2, -0.4, 3.0, 4.0]]], dtype=np.float32)
+    original = trajectory.copy()
+    np.testing.assert_allclose(
+        denormalize_trajectory(trajectory), [[[10, -20, 0.6, 0.8]]]
+    )
+    np.testing.assert_array_equal(trajectory, original)
 
 
 def test_builds_full_history_from_a_masked_startup_scene(scene):
