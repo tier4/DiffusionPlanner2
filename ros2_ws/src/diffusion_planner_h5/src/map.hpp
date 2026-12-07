@@ -18,9 +18,9 @@
 
 #include <filesystem>
 
-namespace diffusion_planner::h5
-{
-constexpr t4scene::Transform3D identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+namespace diffusion_planner::h5 {
+constexpr t4scene::Transform3D identity{1, 0, 0, 0, 0, 1, 0, 0,
+                                        0, 0, 1, 0, 0, 0, 0, 1};
 
-t4scene::MapData load_map(const std::filesystem::path & path);
-}  // namespace diffusion_planner::h5
+t4scene::MapData load_map(const std::filesystem::path &path);
+} // namespace diffusion_planner::h5
