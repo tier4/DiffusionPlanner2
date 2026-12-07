@@ -11,6 +11,7 @@ from torch import nn
 from diffusion_planner.data.dimensions import TURN_INDICATOR_HISTORY_LENGTH
 
 from .decoder import TrajectoryEncoder
+from .encoder import OneHotSequenceEncoder
 from .packed_attention import FrameKeys, Rows, frame_attention
 
 
@@ -18,8 +19,8 @@ class TurnIndicatorDecoder(nn.Module):
     """Predict the next indicator state from a scene and its last three seconds.
 
     The indicator history (one report per 0.1 s, the last one current) is one-hot
-    encoded step by step and flattened, so the encoder sees when each state held:
-    how long the indicator has been on, and when it went off.
+    encoded step by step and mixed with per-position weights, so the encoder sees
+    when each state held: how long the indicator has been on, and when it went off.
     """
 
     def __init__(
@@ -32,10 +33,13 @@ class TurnIndicatorDecoder(nn.Module):
         trajectory_mixer_hidden_dim: int = 128,
     ) -> None:
         super().__init__()
-        self.turn_indicator_history_encoder = nn.Sequential(
-            nn.Linear(TURN_INDICATOR_HISTORY_LENGTH * 4, hidden_dim),
-            nn.GELU(),
-            nn.Linear(hidden_dim, hidden_dim),
+        self.turn_indicator_history_encoder = OneHotSequenceEncoder(
+            TURN_INDICATOR_HISTORY_LENGTH,
+            4,
+            hidden_dim,
+            trajectory_mixer_hidden_dim,
+            trajectory_encoder_depth,
+            drop_path_rate=0.0,
         )
         self.trajectory_encoder = TrajectoryEncoder(
             hidden_dim=hidden_dim,
@@ -91,9 +95,9 @@ class TurnIndicatorDecoder(nn.Module):
 
         history = turn_indicator_history.to(torch.long).clamp(0, 3)
         history_one_hot = F.one_hot(history, num_classes=4).to(scene.dtype)
-        history_token = self.turn_indicator_history_encoder(
-            history_one_hot.flatten(1)
-        ).unsqueeze(1)
+        history_token = self.turn_indicator_history_encoder(history_one_hot).unsqueeze(
+            1
+        )
         trajectory_token = self.trajectory_encoder(trajectory.unsqueeze(1))
         trajectory_context = attend(self.trajectory_scene_attention, trajectory_token)
         trajectory_token = trajectory_token + trajectory_context
