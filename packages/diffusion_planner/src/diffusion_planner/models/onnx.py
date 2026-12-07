@@ -19,6 +19,7 @@ from ..data.dimensions import (
 )
 from ..version import write_onnx_metadata
 from .diffusion_planner import DiffusionPlanner
+from .guidance import RoadBorderGuidance
 
 VALIDATION_FRAME_PATH = Path(__file__).resolve().parent / "fixtures" / "frame.npz"
 
@@ -49,9 +50,12 @@ SAMPLING_TIME_EPSILON = 1e-5
 class DiffusionPlannerOnnxWrapper(nn.Module):
     """Expose fixed 10-step Heun sampling as one ONNX graph."""
 
-    def __init__(self, planner: DiffusionPlanner) -> None:
+    def __init__(
+        self, planner: DiffusionPlanner, guidance: RoadBorderGuidance | None = None
+    ) -> None:
         super().__init__()
         self.planner = planner
+        self.guidance = guidance
 
     def forward(
         self,
@@ -103,6 +107,7 @@ class DiffusionPlannerOnnxWrapper(nn.Module):
             initial_noise,
             num_steps=SAMPLING_STEPS,
             time_epsilon=SAMPLING_TIME_EPSILON,
+            guidance=self.guidance,
         )
 
 
@@ -270,7 +275,9 @@ def _validate(
     return {"onnx_path": str(path), "comparisons": comparisons, "error": None}
 
 
-def validate_planner_onnx(model: DiffusionPlanner, path: Path) -> ValidationResult:
+def validate_planner_onnx(
+    model: DiffusionPlanner, path: Path, guidance: RoadBorderGuidance | None = None
+) -> ValidationResult:
     """Return ONNX/PyTorch comparisons on the packaged frame."""
     fastpath_enabled = torch.backends.mha.get_fastpath_enabled()
     was_training = model.training
@@ -283,7 +290,7 @@ def validate_planner_onnx(model: DiffusionPlanner, path: Path) -> ValidationResu
             value.to(device) for value in _make_validation_inputs(planner_inputs)
         )
         with torch.no_grad():
-            expected = DiffusionPlannerOnnxWrapper(model)(*inputs)
+            expected = DiffusionPlannerOnnxWrapper(model, guidance)(*inputs)
         return _validate(
             path,
             SAMPLER_INPUT_NAMES,
@@ -308,6 +315,7 @@ def export_checkpoint_onnx(
     *,
     opset_version: int,
     metadata: Mapping[str, Any],
+    guidance: RoadBorderGuidance | None = None,
 ) -> Path:
     """Export a planner to the requested ONNX path and return it."""
     output_path = output_path.expanduser().resolve()
@@ -320,7 +328,7 @@ def export_checkpoint_onnx(
         model.eval()
         device = next(model.parameters()).device
         export_inputs = tuple(value.to(device) for value in _make_onnx_inputs())
-        sampler_wrapper = DiffusionPlannerOnnxWrapper(model)
+        sampler_wrapper = DiffusionPlannerOnnxWrapper(model, guidance)
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         _export(
