@@ -31,6 +31,7 @@ from diffusion_planner.data.dimensions import (
     TRAFFIC_LIGHT_DIM,
     TRAFFIC_LIGHT_FUTURE_LENGTH,
     TRAFFIC_LIGHT_PAST_LENGTH,
+    TRAFFIC_LIGHT_POSE_DIM,
 )
 from diffusion_planner.data.packing import (
     DISTINCT_INDEX_SUFFIX,
@@ -371,22 +372,6 @@ class LaneEncoder(nn.Module):
             drop_path_rate,
         )
         self.lane_type_encoder = OneHotEncoder(LANE_TYPE_DIM, hidden_dim)
-        self.past_traffic_encoder = OneHotSequenceEncoder(
-            TRAFFIC_LIGHT_PAST_LENGTH,
-            TRAFFIC_LIGHT_DIM,
-            hidden_dim,
-            mixer_hidden_dim,
-            depth,
-            drop_path_rate,
-        )
-        self.future_traffic_encoder = OneHotSequenceEncoder(
-            TRAFFIC_LIGHT_FUTURE_LENGTH,
-            TRAFFIC_LIGHT_DIM,
-            hidden_dim,
-            mixer_hidden_dim,
-            depth,
-            drop_path_rate,
-        )
         self.speed_limit_encoder = FloatVectorEncoder(1, hidden_dim)
         self.unknown_speed_embedding = nn.Parameter(torch.empty(hidden_dim))
         self.element_embedding = _element_embedding(hidden_dim)
@@ -398,8 +383,6 @@ class LaneEncoder(nn.Module):
         lanes: torch.Tensor,
         lane_types: torch.Tensor,
         speed_limits: torch.Tensor,
-        traffic_light_past: torch.Tensor | DistinctSequences,
-        traffic_light_future: torch.Tensor | DistinctSequences,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Encode lanes.
 
@@ -407,10 +390,73 @@ class LaneEncoder(nn.Module):
             lanes: Left and right boundary points with shape `(B, N, V, 4)`.
             lane_types: Boundary type vectors with shape `(B, N, 20)`.
             speed_limits: Speed limits with shape `(B, N, 1)`.
-            traffic_light_past: Past states with shape `(B, N, T_past, 6)`, or
-                `DistinctSequences` (values `(U, T_past, 6)`, row_index `(N,)`).
-            traffic_light_future: Future states with shape `(B, N, T_future, 6)`,
-                or `DistinctSequences` (values `(U, T_future, 6)`, row_index `(N,)`).
+
+        Returns:
+            Tokens with shape `(B, N, H)` and masks with shape `(B, N)`.
+        """
+        invalid_mask = lanes.abs().sum(dim=(-2, -1)) == 0
+        features = self.geometry_encoder(lanes)
+        features = features + self.lane_type_encoder(lane_types)
+        features = features + self.element_embedding
+
+        known_speed = speed_limits > 0
+        speed_features = self.speed_limit_encoder(speed_limits)
+        unknown_speed = self.unknown_speed_embedding.expand_as(speed_features)
+        features = features + torch.where(known_speed, speed_features, unknown_speed)
+        return _mask_invalid(features, invalid_mask)
+
+
+class TrafficLightEncoder(nn.Module):
+    """Encode traffic lights: one token per physical light.
+
+    A token holds where the light is, which way it faces, whether it is a pedestrian
+    light, and its states (past, and the future the caller provides). It has no link to
+    a lane: the model reads from the route and the geometry which light applies.
+    """
+
+    def __init__(
+        self,
+        drop_path_rate: float,
+        hidden_dim: int,
+        depth: int,
+        mixer_hidden_dim: int,
+    ) -> None:
+        super().__init__()
+        self.pose_encoder = FloatVectorEncoder(TRAFFIC_LIGHT_POSE_DIM, hidden_dim)
+        self.past_encoder = OneHotSequenceEncoder(
+            TRAFFIC_LIGHT_PAST_LENGTH,
+            TRAFFIC_LIGHT_DIM,
+            hidden_dim,
+            mixer_hidden_dim,
+            depth,
+            drop_path_rate,
+        )
+        self.future_encoder = OneHotSequenceEncoder(
+            TRAFFIC_LIGHT_FUTURE_LENGTH,
+            TRAFFIC_LIGHT_DIM,
+            hidden_dim,
+            mixer_hidden_dim,
+            depth,
+            drop_path_rate,
+        )
+        self.element_embedding = _element_embedding(hidden_dim)
+        self.drop_path_rate = drop_path_rate
+
+    def forward(
+        self,
+        traffic_lights: torch.Tensor,
+        traffic_light_past: torch.Tensor | DistinctSequences,
+        traffic_light_future: torch.Tensor | DistinctSequences,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Encode traffic lights.
+
+        Args:
+            traffic_lights: Normalized x, y, the cos and sin of the facing and the
+                pedestrian flag, with shape `(B, N, 5)`; unused slots are zero.
+            traffic_light_past: Past states with shape `(B, N, T_past, 7)`, or
+                `DistinctSequences` (values `(U, T_past, 7)`, row_index `(N,)`).
+            traffic_light_future: Future states with shape `(B, N, T_future, 7)`,
+                or `DistinctSequences` (values `(U, T_future, 7)`, row_index `(N,)`).
 
         Returns:
             Tokens with shape `(B, N, H)` and masks with shape `(B, N)`.
@@ -423,21 +469,13 @@ class LaneEncoder(nn.Module):
                 "distinct traffic-light sequences share one drop-path draw per "
                 "sequence instead of one per row; train with drop_path_rate 0"
             )
-        invalid_mask = lanes.abs().sum(dim=(-2, -1)) == 0
-        features = self.geometry_encoder(lanes)
-        features = features + self.lane_type_encoder(lane_types)
+        invalid_mask = traffic_lights.abs().sum(dim=-1) == 0
+        features = self.pose_encoder(traffic_lights)
+        features = features + _encode_sequences(self.past_encoder, traffic_light_past)
         features = features + _encode_sequences(
-            self.past_traffic_encoder, traffic_light_past
-        )
-        features = features + _encode_sequences(
-            self.future_traffic_encoder, traffic_light_future
+            self.future_encoder, traffic_light_future
         )
         features = features + self.element_embedding
-
-        known_speed = speed_limits > 0
-        speed_features = self.speed_limit_encoder(speed_limits)
-        unknown_speed = self.unknown_speed_embedding.expand_as(speed_features)
-        features = features + torch.where(known_speed, speed_features, unknown_speed)
         return _mask_invalid(features, invalid_mask)
 
 
@@ -703,6 +741,12 @@ class SceneEncoder(nn.Module):
             encoder_depth,
             mixer_hidden_dim,
         )
+        self.traffic_light_encoder = TrafficLightEncoder(
+            drop_path_rate,
+            hidden_dim,
+            encoder_depth,
+            mixer_hidden_dim,
+        )
         self.route_waypoint_encoder = RouteWaypointEncoder(
             hidden_dim,
             NUM_ROUTE_WAYPOINTS,
@@ -758,8 +802,11 @@ class SceneEncoder(nn.Module):
                 values("lanes"),
                 values("lane_types"),
                 values("lanes_speed_limit"),
-                sequences("lane_traffic_light_past"),
-                sequences("lane_traffic_light_future"),
+            ),
+            "traffic_lights": self.traffic_light_encoder(
+                values("traffic_lights"),
+                sequences("traffic_light_past"),
+                sequences("traffic_light_future"),
             ),
             "intersection_area": self.intersection_area_encoder(
                 values("intersection_area")

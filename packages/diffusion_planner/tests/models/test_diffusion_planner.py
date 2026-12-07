@@ -16,8 +16,10 @@ from diffusion_planner.data.dimensions import (
     ROAD_BORDER_LENGTH,
     ROUTE_WAYPOINT_DIM,
     STOP_LINE_LENGTH,
+    TRAFFIC_LIGHT_DIM,
     TRAFFIC_LIGHT_FUTURE_LENGTH,
     TRAFFIC_LIGHT_PAST_LENGTH,
+    TRAFFIC_LIGHT_POSE_DIM,
     TRAJECTORY_DIM,
     TRAJECTORY_LENGTH,
     TURN_INDICATOR_HISTORY_LENGTH,
@@ -47,9 +49,12 @@ def make_input_data() -> dict[str, torch.Tensor]:
         "lanes": torch.zeros(batch, 2, LANE_LENGTH, LANE_GEOMETRY_DIM),
         "lane_types": torch.zeros(batch, 2, 20),
         "lanes_speed_limit": torch.zeros(batch, 2, 1),
-        "lane_traffic_light_past": torch.zeros(batch, 2, TRAFFIC_LIGHT_PAST_LENGTH, 6),
-        "lane_traffic_light_future": torch.zeros(
-            batch, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, 6
+        "traffic_lights": torch.zeros(batch, 2, TRAFFIC_LIGHT_POSE_DIM),
+        "traffic_light_past": torch.zeros(
+            batch, 2, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM
+        ),
+        "traffic_light_future": torch.zeros(
+            batch, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM
         ),
         "route_waypoints": torch.zeros(batch, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_DIM),
         "intersection_area": torch.zeros(batch, 1, INTERSECTION_AREA_LENGTH, 2),
@@ -67,6 +72,10 @@ def make_input_data() -> dict[str, torch.Tensor]:
     data["neighbor_agents_past"][:, 0, :, 2] = 1.0
     data["agent_shape"][:, 0] = torch.tensor([2.0, 4.5])
     data["agent_label"][:, 0, 0] = 1.0
+    # One red light ahead that faces the ego and turns green.
+    data["traffic_lights"][:, 0] = torch.tensor([0.2, 0.03, -1.0, 0.0, 0.0])
+    data["traffic_light_past"][:, 0, :, 2] = 1.0
+    data["traffic_light_future"][:, 0, :, 0] = 1.0
     data["ego_agent_future"][..., 2] = 1.0
     return data
 

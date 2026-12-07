@@ -27,6 +27,7 @@ pybind11_add_module(_ml_planner_data
   src/label_builder.cpp
   src/map_loader.cpp
   src/topic_config.cpp
+  src/traffic_light_tokens.cpp
 )
 ament_target_dependencies(_ml_planner_data PUBLIC
   ${${PROJECT_NAME}_FOUND_BUILD_DEPENDS}

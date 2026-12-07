@@ -17,7 +17,6 @@
 #include "autoware/ml_planner/dimensions.hpp"
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_history.hpp"
-#include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
 #include "autoware/ml_planner/preprocessing/items/turn_indicators.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
@@ -49,10 +48,6 @@ preprocess::TensorMapResult create_label_data_map(
     const preprocess::MessageView<TrackedObjects> &objects_msgs,
     const preprocess::MessageView<
         autoware_vehicle_msgs::msg::TurnIndicatorsReport> &turn_indicators_msgs,
-    const preprocess::MessageView<
-        autoware_perception_msgs::msg::TrafficLightGroupArray>
-        &traffic_signals_msgs,
-    const preprocess::LaneSegmentContext &map_context,
     const std::vector<preprocess::SelectedAgent> &selected_agents,
     const LabelBuilderParams &params) {
   const double frame_sec = frame_time.seconds();
@@ -108,23 +103,6 @@ preprocess::TensorMapResult create_label_data_map(
       turn_indicators_msgs,
       frame_time + rclcpp::Duration::from_seconds(horizon_s),
       params.num_future_steps, params.time_step_s);
-
-  // Traffic light futures: same segment selection (and row order) as the
-  // "lanes" input at frame_time, sampled on the future grid.
-  {
-    const rclcpp::Time grid_end_time =
-        frame_time + rclcpp::Duration::from_seconds(horizon_s);
-
-    const std::vector<int64_t> lane_indices =
-        map_context.select_lane_segment_indices(map_to_ego_transform,
-                                                NUM_SEGMENTS_IN_LANE);
-    label_data_map["lane_traffic_light_future"] =
-        preprocess::create_traffic_light_past(
-            traffic_signals_msgs,
-            map_context.get_traffic_light_ids(lane_indices),
-            NUM_SEGMENTS_IN_LANE, grid_end_time, params.num_future_steps,
-            params.time_step_s, params.traffic_light_timeout_s);
-  }
 
   return label_data_map;
 }

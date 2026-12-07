@@ -132,8 +132,8 @@ public:
               const mpd::TopicConfig &topics)
       : reader_(bag_path, topics, param.agent_width_offsets,
                 param.agent_front_extensions),
-        map_(preprocess::build_map_context(mpd::load_map(map_path))),
-        vehicle_spec_(vehicle_spec), param_(param) {
+        map_(mpd::load_map_data(map_path)), vehicle_spec_(vehicle_spec),
+        param_(param) {
     if (!std::isfinite(param.frame_interval_s) ||
         param.frame_interval_s <= 0.0) {
       throw std::invalid_argument(
@@ -162,7 +162,7 @@ public:
         throw std::invalid_argument(
             "Latest odometry is older than frame_interval_s");
       }
-      frame = mpd::create_frame_data(reader_, *map_, actual_ns, vehicle_spec_,
+      frame = mpd::create_frame_data(reader_, map_, actual_ns, vehicle_spec_,
                                      param_);
     }
     if (!frame) {
@@ -191,7 +191,7 @@ public:
 
 private:
   mpd::BagFrameReader reader_;
-  std::unique_ptr<const preprocess::LaneSegmentContext> map_;
+  mpd::MapData map_;
   VehicleSpec vehicle_spec_;
   mpd::DatasetBuilderParam param_;
   int64_t last_request_ns_{std::numeric_limits<int64_t>::min()};

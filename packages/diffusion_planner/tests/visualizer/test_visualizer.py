@@ -39,7 +39,10 @@ def make_frame() -> dict[str, np.ndarray]:
     road_borders = np.zeros((1, 3, 2), dtype=np.float32)
     road_borders[0] = [[-2.0, -5.0], [0.0, -5.0], [2.0, -5.0]]
 
-    traffic = np.zeros((2, 3, 6), dtype=np.float32)
+    # One red light that faces the ego; the second slot is unused.
+    traffic_lights = np.zeros((2, 5), dtype=np.float32)
+    traffic_lights[0] = [8.0, 3.0, -1.0, 0.0, 0.0]
+    traffic = np.zeros((2, 3, 7), dtype=np.float32)
     traffic[0, -1, 2] = 1.0
 
     return {
@@ -60,7 +63,8 @@ def make_frame() -> dict[str, np.ndarray]:
             ],
             dtype=np.float32,
         ),
-        "lane_traffic_light_past": traffic,
+        "traffic_lights": traffic_lights,
+        "traffic_light_past": traffic,
         "intersection_area": intersection_area,
         "stop_lines": stop_lines,
         "road_borders": road_borders,
@@ -120,6 +124,8 @@ class PlotFrameTest(unittest.TestCase):
         self.assertIn("Stop lines", trace_names)
         self.assertIn("Road borders", trace_names)
         self.assertEqual(figure.layout.yaxis.scaleanchor, "x")
+        red = next(trace for trace in figure.data if trace.name == "Red light")
+        self.assertEqual((list(red.x), list(red.y)), ([8.0], [3.0]))
         route = next(trace for trace in figure.data if trace.name == "Route")
         self.assertEqual(list(route.x[:3]), [0.0, 5.0, 10.0])
         self.assertEqual(route.mode, "lines+markers")

@@ -159,9 +159,7 @@ preprocess::InputBuilderResult BagFrameReader::create_input_data(
 }
 
 preprocess::TensorMapResult BagFrameReader::create_label_data(
-    const rclcpp::Time &frame_time,
-    const preprocess::LaneSegmentContext &map_context,
-    const LabelBuilderParams &params,
+    const rclcpp::Time &frame_time, const LabelBuilderParams &params,
     const std::vector<preprocess::SelectedAgent> &selected_agents) {
   const double frame_sec = frame_time.seconds();
   const double horizon_s =
@@ -180,8 +178,41 @@ preprocess::TensorMapResult BagFrameReader::create_label_data(
                                window_of(steering_buffer_, cutoff_sec),
                                window_of(objects_buffer_, cutoff_sec),
                                window_of(turn_indicators_buffer_, cutoff_sec),
-                               window_of(traffic_signals_buffer_, cutoff_sec),
-                               map_context, selected_agents, params);
+                               selected_agents, params);
+}
+
+preprocess::TensorMapResult BagFrameReader::create_traffic_light_token_data(
+    const rclcpp::Time &frame_time, const TrafficLightTokenTable &light_table,
+    const int64_t num_future_steps, const double timeout_s) {
+  const double frame_sec = frame_time.seconds();
+  const double horizon_s =
+      static_cast<double>(num_future_steps) * constants::PREDICTION_TIME_STEP_S;
+  ensure_read_until(frame_sec + horizon_s);
+
+  // Ego frame at frame_time: the newest odometry at or before the frame,
+  // identical to the input builder.
+  const auto ego_history = window_of(ego_buffer_, frame_sec);
+  if (ego_history.empty()) {
+    return tl::unexpected(
+        "No ego odometry at or before the requested frame time in " +
+        bag_path_);
+  }
+  const Eigen::Matrix4d map_to_ego_transform =
+      utils::inverse(utils::pose_to_matrix4d(ego_history.back().pose.pose));
+
+  // One window for the past and the recorded future: the buffer keeps the
+  // messages from before the first past grid time to the end of the horizon.
+  const double cutoff_sec = frame_sec + horizon_s + LOOKAHEAD_MARGIN_S;
+  TrafficLightTokens tokens = create_traffic_light_tokens(
+      light_table, window_of(traffic_signals_buffer_, cutoff_sec),
+      map_to_ego_transform, frame_time, INPUT_T_WITH_CURRENT, num_future_steps,
+      constants::PREDICTION_TIME_STEP_S, timeout_s);
+
+  preprocess::TensorMap token_data_map;
+  token_data_map["traffic_lights"] = std::move(tokens.lights);
+  token_data_map["traffic_light_past"] = std::move(tokens.past);
+  token_data_map["traffic_light_future"] = std::move(tokens.future);
+  return token_data_map;
 }
 
 std::optional<FrameMetadata>

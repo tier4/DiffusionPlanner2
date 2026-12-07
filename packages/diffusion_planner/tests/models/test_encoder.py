@@ -23,8 +23,10 @@ from diffusion_planner.data.dimensions import (
     PLANNER_INPUT_SHAPES,
     ROAD_BORDER_LENGTH,
     ROUTE_WAYPOINT_DIM,
+    TRAFFIC_LIGHT_DIM,
     TRAFFIC_LIGHT_FUTURE_LENGTH,
     TRAFFIC_LIGHT_PAST_LENGTH,
+    TRAFFIC_LIGHT_POSE_DIM,
     TRAJECTORY_DIM,
     TRAJECTORY_LENGTH,
 )
@@ -51,6 +53,7 @@ from diffusion_planner.models.encoder import (
     RouteWaypointEncoder,
     SceneEncoder,
     StopLineEncoder,
+    TrafficLightEncoder,
     _encode_sequences,
 )
 
@@ -98,9 +101,12 @@ class SceneEncoderTest(unittest.TestCase):
             "lanes": torch.zeros(2, 2, LANE_LENGTH, LANE_GEOMETRY_DIM),
             "lane_types": torch.zeros(2, 2, 20),
             "lanes_speed_limit": torch.zeros(2, 2, 1),
-            "lane_traffic_light_past": torch.zeros(2, 2, TRAFFIC_LIGHT_PAST_LENGTH, 6),
-            "lane_traffic_light_future": torch.zeros(
-                2, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, 6
+            "traffic_lights": torch.zeros(2, 2, TRAFFIC_LIGHT_POSE_DIM),
+            "traffic_light_past": torch.zeros(
+                2, 2, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM
+            ),
+            "traffic_light_future": torch.zeros(
+                2, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM
             ),
             "route_waypoints": torch.zeros(2, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_DIM),
             "intersection_area": torch.zeros(2, 2, INTERSECTION_AREA_LENGTH, 2),
@@ -111,6 +117,9 @@ class SceneEncoderTest(unittest.TestCase):
         }
         input_data["neighbor_agents_past"][:, 0, :, 2] = 1.0
         input_data["lanes"][:, 0, :, 0] = 1.0
+        # One red traffic light that faces along +x; the second slot is unused.
+        input_data["traffic_lights"][:, 0, 2] = 1.0
+        input_data["traffic_light_past"][:, 0, :, 2] = 1.0
         # The route ends after 7 points: 2 of the 5 route tokens hold points.
         input_data["route_waypoints"][:, :7, 2] = 1.0
         input_data["intersection_area"][:, 0, :, 0] = 1.0
@@ -119,10 +128,14 @@ class SceneEncoderTest(unittest.TestCase):
 
         tokens, padding_mask = encoder(input_data)
 
-        self.assertEqual(tokens.shape, (2, 19, 16))
-        self.assertEqual(padding_mask.shape, (2, 19))
+        self.assertEqual(tokens.shape, (2, 21, 16))
+        self.assertEqual(padding_mask.shape, (2, 21))
+        # The traffic-light tokens follow the 3 neighbor and 2 lane tokens.
+        torch.testing.assert_close(
+            padding_mask[:, 5:7], torch.tensor([[False, True]] * 2)
+        )
         # The route tokens come last, after the ego history, goal pose and ego shape tokens.
-        route_mask = padding_mask[:, 14:19]
+        route_mask = padding_mask[:, 16:21]
         torch.testing.assert_close(
             route_mask, torch.tensor([[False, False, True, True, True]] * 2)
         )
@@ -145,7 +158,8 @@ class SceneEncoderTest(unittest.TestCase):
             encoder_depth=1,
             mixer_hidden_dim=8,
         ).to(device)
-        counts = {group: (3, 0, 5) for group in SLOT_GROUPS}
+        groups = {group: keys for group, (keys, _) in SLOT_GROUPS.items()}
+        counts = {group: (3, 0, 5) for group in groups}
         counts["neighbors"] = (4, 2, 0)
         frames = []
         for index in range(3):
@@ -161,7 +175,7 @@ class SceneEncoderTest(unittest.TestCase):
             values["neighbor_agents_future"] = torch.zeros(
                 MAX_NUM_NEIGHBORS, TRAJECTORY_LENGTH, AGENT_POSE_DIM
             )
-            for group, (keys, _) in SLOT_GROUPS.items():
+            for group, keys in groups.items():
                 for key in keys:
                     used = values[key][: counts[group][index]]
                     if key in TRAFFIC_LIGHT_KEYS:
@@ -182,12 +196,13 @@ class SceneEncoderTest(unittest.TestCase):
                 **values,
                 **{
                     key: values[key][: counts[group][index]]
-                    for group, (keys, _) in SLOT_GROUPS.items()
+                    for group, keys in groups.items()
                     for key in keys
                 },
             }
             for index, values in enumerate(frames)
         ]
+        self.assertGreater(sum(counts["traffic_lights"]), 0)
         row_input = {
             key: value.to(device) for key, value in pack_padded_slots(trimmed).items()
         }
@@ -483,18 +498,8 @@ class LaneEncoderTest(unittest.TestCase):
         lane_types[0, 0, 14] = 1.0
         speed_limits = torch.zeros(2, 3, 1)
         speed_limits[0, 0] = 10.0
-        traffic_lights = torch.zeros(2, 3, TRAFFIC_LIGHT_PAST_LENGTH, 6)
-        traffic_lights[0, 0, -1, 0] = 1.0
-        traffic_light_future = torch.zeros(2, 3, TRAFFIC_LIGHT_FUTURE_LENGTH, 6)
-        traffic_light_future[0, 0, -1, 2] = 1.0
 
-        features, mask = self.encoder(
-            lanes,
-            lane_types,
-            speed_limits,
-            traffic_lights,
-            traffic_light_future,
-        )
+        features, mask = self.encoder(lanes, lane_types, speed_limits)
 
         self.assertEqual(features.shape, (2, 3, 16))
         self.assertEqual(mask.shape, (2, 3))
@@ -504,41 +509,74 @@ class LaneEncoderTest(unittest.TestCase):
         features.sum().backward()
         self.assertIsNotNone(lanes.grad)
 
-    def test_uses_the_complete_past_sequence(self) -> None:
-        lanes = torch.ones(1, 1, LANE_LENGTH, LANE_GEOMETRY_DIM)
-        lane_types = torch.zeros(1, 1, 20)
-        speed_limits = torch.ones(1, 1, 1)
-        baseline = torch.zeros(1, 1, TRAFFIC_LIGHT_PAST_LENGTH, 6)
-        changed = baseline.clone()
-        changed[0, 0, 0, 2] = 1.0
-        future = torch.zeros(1, 1, TRAFFIC_LIGHT_FUTURE_LENGTH, 6)
 
-        baseline_features, _ = self.encoder(
-            lanes, lane_types, speed_limits, baseline, future
+class TrafficLightEncoderTest(unittest.TestCase):
+    """Traffic-light tokens: the light's pose and its past and future states."""
+
+    def setUp(self) -> None:
+        self.encoder = TrafficLightEncoder(
+            drop_path_rate=0.0,
+            hidden_dim=16,
+            depth=1,
+            mixer_hidden_dim=8,
         )
-        changed_features, _ = self.encoder(
-            lanes, lane_types, speed_limits, changed, future
-        )
+        self.lights = torch.ones(1, 1, TRAFFIC_LIGHT_POSE_DIM)
+        self.past = torch.zeros(1, 1, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM)
+        self.future = torch.zeros(1, 1, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM)
+
+    def test_encodes_tokens_and_masks_padding(self) -> None:
+        lights = torch.zeros(2, 3, TRAFFIC_LIGHT_POSE_DIM, requires_grad=True)
+        with torch.no_grad():
+            # 20 m ahead, 3 m to the left, facing back to the ego, a vehicle light.
+            lights[0, 0] = torch.tensor([0.2, 0.03, -1.0, 0.0, 0.0])
+        past = torch.zeros(2, 3, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM)
+        past[0, 0, :, 2] = 1.0
+        future = torch.zeros(2, 3, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM)
+        future[0, 0, :, 0] = 1.0
+
+        features, mask = self.encoder(lights, past, future)
+
+        self.assertEqual(features.shape, (2, 3, 16))
+        self.assertEqual(mask.shape, (2, 3))
+        self.assertFalse(mask[0, 0])
+        self.assertTrue(mask[0, 1])
+        torch.testing.assert_close(features[0, 1], torch.zeros(16))
+        features.sum().backward()
+        self.assertIsNotNone(lights.grad)
+
+    def test_uses_every_pose_value(self) -> None:
+        baseline_features, _ = self.encoder(self.lights, self.past, self.future)
+        for channel in range(TRAFFIC_LIGHT_POSE_DIM):
+            changed = self.lights.clone()
+            changed[0, 0, channel] = 2.0
+            changed_features, _ = self.encoder(changed, self.past, self.future)
+            self.assertFalse(torch.equal(baseline_features, changed_features))
+
+    def test_uses_the_complete_past_sequence(self) -> None:
+        changed = self.past.clone()
+        changed[0, 0, 0, 2] = 1.0
+
+        baseline_features, _ = self.encoder(self.lights, self.past, self.future)
+        changed_features, _ = self.encoder(self.lights, changed, self.future)
 
         self.assertFalse(torch.equal(baseline_features, changed_features))
 
     def test_uses_the_complete_future_sequence(self) -> None:
-        lanes = torch.ones(1, 1, LANE_LENGTH, LANE_GEOMETRY_DIM)
-        lane_types = torch.zeros(1, 1, 20)
-        speed_limits = torch.ones(1, 1, 1)
-        past = torch.zeros(1, 1, TRAFFIC_LIGHT_PAST_LENGTH, 6)
-        baseline = torch.zeros(1, 1, TRAFFIC_LIGHT_FUTURE_LENGTH, 6)
-        changed = baseline.clone()
+        changed = self.future.clone()
         changed[0, 0, 0, 0] = 1.0
 
-        baseline_features, _ = self.encoder(
-            lanes, lane_types, speed_limits, past, baseline
-        )
-        changed_features, _ = self.encoder(
-            lanes, lane_types, speed_limits, past, changed
-        )
+        baseline_features, _ = self.encoder(self.lights, self.past, self.future)
+        changed_features, _ = self.encoder(self.lights, self.past, changed)
 
         self.assertFalse(torch.equal(baseline_features, changed_features))
+
+    def test_uses_the_arrow_channels(self) -> None:
+        baseline_features, _ = self.encoder(self.lights, self.past, self.future)
+        for channel in (4, 5, 6):
+            changed = self.past.clone()
+            changed[0, 0, -1, channel] = 1.0
+            changed_features, _ = self.encoder(self.lights, changed, self.future)
+            self.assertFalse(torch.equal(baseline_features, changed_features))
 
 
 if __name__ == "__main__":

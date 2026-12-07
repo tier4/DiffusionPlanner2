@@ -39,8 +39,15 @@
 #include <vector>
 
 namespace autoware::ml_planner::data {
-FrameDataResult create_frame_data(BagFrameReader &reader,
-                                  const preprocess::LaneSegmentContext &map,
+MapData load_map_data(const std::string &map_path) {
+  const lanelet::LaneletMapPtr lanelet_map = load_map(map_path);
+  MapData map;
+  map.light_table = build_traffic_light_token_table(lanelet_map);
+  map.context = preprocess::build_map_context(lanelet_map);
+  return map;
+}
+
+FrameDataResult create_frame_data(BagFrameReader &reader, const MapData &map,
                                   const int64_t frame_time_ns,
                                   const VehicleSpec &vehicle_spec,
                                   const DatasetBuilderParam &param) {
@@ -50,8 +57,8 @@ FrameDataResult create_frame_data(BagFrameReader &reader,
   input_params.traffic_light_group_msg_timeout_seconds =
       param.traffic_light_timeout_s;
   input_params.route_type = param.route_type;
-  preprocess::InputBuilderResult input_result =
-      reader.create_input_data(frame_time, map, vehicle_spec, input_params);
+  preprocess::InputBuilderResult input_result = reader.create_input_data(
+      frame_time, *map.context, vehicle_spec, input_params);
   if (!input_result) {
     return tl::unexpected(input_result.error());
   }
@@ -61,13 +68,27 @@ FrameDataResult create_frame_data(BagFrameReader &reader,
   label_params.num_future_steps = param.num_future_steps;
   label_params.neighbor_observation_timeout_s =
       param.neighbor_observation_timeout_s;
-  label_params.traffic_light_timeout_s = param.traffic_light_timeout_s;
   preprocess::TensorMapResult label_result = reader.create_label_data(
-      frame_time, map, label_params, input_output.selected_agents);
+      frame_time, label_params, input_output.selected_agents);
   if (!label_result) {
     return label_result;
   }
   for (auto &[key, value] : label_result.value()) {
+    input_output.tensors[key] = std::move(value);
+  }
+
+  // Traffic lights: one token per physical light, in place of the lanes' light
+  // states of the shared input builder.
+  input_output.tensors.erase("lane_traffic_light_past");
+  input_output.tensors.erase("lane_traffic_light_future");
+  preprocess::TensorMapResult light_result =
+      reader.create_traffic_light_token_data(frame_time, map.light_table,
+                                             param.num_future_steps,
+                                             param.traffic_light_timeout_s);
+  if (!light_result) {
+    return light_result;
+  }
+  for (auto &[key, value] : light_result.value()) {
     input_output.tensors[key] = std::move(value);
   }
   return std::move(input_output.tensors);
@@ -346,7 +367,7 @@ BagFrameGenerator::BagFrameGenerator(const std::string &bag_path,
   reader_ = std::make_unique<BagFrameReader>(bag_path, topics,
                                              param.agent_width_offsets,
                                              param.agent_front_extensions);
-  map_ = preprocess::build_map_context(load_map(map_path));
+  map_ = load_map_data(map_path);
 }
 
 BagFrameGenerator::~BagFrameGenerator() = default;
@@ -357,7 +378,7 @@ FrameChunk BagFrameGenerator::next_chunk(const size_t max_candidates) {
   for (; cursor_ < end; ++cursor_) {
     const BagFrameMetadata &metadata = candidates_[cursor_];
     FrameDataResult frame = create_frame_data(
-        *reader_, *map_, metadata.frame_time_ns, vehicle_spec_, param_);
+        *reader_, map_, metadata.frame_time_ns, vehicle_spec_, param_);
     if (!frame) {
       ++failed_frames_;
       warnings_.push_back("frame " + std::to_string(metadata.frame_time_ns) +
