@@ -115,8 +115,7 @@ PYBIND11_MODULE(_native, module)
     .def(
       "build", &SceneInputBuilder::build, py::arg("scene"), py::kw_only(),
       py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2,
-      py::arg("normalize") = false,
+      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize") = false,
       py::arg("neighbor_observation_timeout_s") = py::none());
 }
 }  // namespace diffusion_planner::adapter
