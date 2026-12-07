@@ -15,18 +15,40 @@ Inference callers apply DP2's normalization before invoking the model.
 
 ## C++ converter
 
-Build with a C++17 compiler, CMake, the installed T4Scene SDK, Lanelet2 Core,
-Boost, Eigen3, xtensor and tl-expected. Set `CMAKE_PREFIX_PATH` to the install
-prefixes of any dependencies outside the system search path. From the repository root:
+The adapter builds independently of the DP2 ROS workspace. It requires a C++17
+compiler, CMake, Lanelet2 Core, Boost, Eigen3, xtensor, tl-expected, and the
+T4Scene v0.1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
+environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
+
+### Install the T4Scene C++ SDK
+
+If the v0.1.0 SDK is already installed, set `t4scene_prefix` to its install
+prefix and continue to the adapter build. To install the SDK from source, run
+the following from the DP2 repository root. This step requires the Protobuf
+compiler and C++ development library.
 
 ```sh
-cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner -DCMAKE_BUILD_TYPE=Release \
+mkdir -p build
+git clone --depth 1 --branch v0.1.0 \
+  https://github.com/tier4/T4Scene.git build/T4Scene-v0.1.0
+t4scene_prefix="$PWD/build/t4scene-install"
+cmake -S build/T4Scene-v0.1.0/t4scene -B build/t4scene \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
+cmake --build build/t4scene --parallel
+cmake --install build/t4scene
+```
+
+### Build the adapter
+
+```sh
+cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$t4scene_prefix" \
   -DCMAKE_INSTALL_PREFIX="$PWD/install"
 cmake --build build/diffusion_planner --parallel
 cmake --install build/diffusion_planner
 ```
 
-A colcon workspace can also build this CMake package with
+A colcon workspace with the SDK available can also build this package with
 `colcon build --packages-up-to diffusion_planner_adapter`.
 The package installs two sampling profiles under `share/diffusion_planner_adapter/config`.
 `online.yaml` follows the T4Scene online preset for Planning with monotonic
@@ -61,7 +83,8 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
-Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
+For the Python binding, add `-DT4SCENE_WITH_MAPS=ON` when configuring the C++ SDK
+above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
 
 For standalone evaluation, activate your Python environment and install
@@ -78,12 +101,13 @@ From the repository root, build and install into the active virtual environment.
 ```sh
 cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
+  -DCMAKE_PREFIX_PATH="$t4scene_prefix" \
   -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
   -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
   -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
 cmake --build build/diffusion_planner_python --parallel
 cmake --install build/diffusion_planner_python
-export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib:$t4scene_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
