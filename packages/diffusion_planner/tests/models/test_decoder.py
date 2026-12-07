@@ -52,12 +52,11 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene[:, -2:] = 0.0
         scene.requires_grad_()
         time = torch.tensor([0.25, 0.75])
-        ego_pose = torch.randn(2, 4)
         scene_mask = torch.tensor(
             [[False, False, False, True, True], [False, False, False, True, True]]
         )
 
-        output = decoder(x, scene, scene_mask, ego_pose, time)
+        output = decoder(x, scene, scene_mask, time)
 
         self.assertEqual(output.shape, x.shape)
         output.sum().backward()
@@ -75,7 +74,6 @@ class TrajectoryDecoderTest(unittest.TestCase):
             torch.zeros(1, TRAJECTORY_LENGTH, 4),
             torch.ones(1, 3, 8),
             torch.tensor([[False, False, False]]),
-            torch.zeros(1, 4),
             torch.tensor([[0.5]]),
         )
 
@@ -98,7 +96,6 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene = torch.randn(batch, 7, 32, device=device)
         scene_mask = torch.rand(batch, 7, device=device) < 0.4
         scene_mask[:, 0] = False
-        pose = torch.randn(batch, 4, device=device)
         time = torch.rand(batch, device=device)
 
         scene_rows = Rows(
@@ -108,12 +105,11 @@ class TrajectoryDecoderTest(unittest.TestCase):
         )
         scene_keys = FrameKeys.of(scene_rows, scene_mask.flatten())
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-            padded = decoder(x, scene, scene_mask, pose, time)
+            padded = decoder(x, scene, scene_mask, time)
             from_rows = decoder(
                 x,
                 scene.flatten(0, 1),
                 scene_mask.flatten(),
-                pose,
                 time,
                 scene_keys,
             )
