@@ -96,7 +96,7 @@ use a separate output directory for each. The T4Scene adapter samples route
 waypoints from the ego projection on the route.
 
 Use the ROS distribution's Python. The following commands use Humble, with the
-[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/v0.1.0/ros2/t4scene_generation)
+[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/7385099b8659dab485a3d98ed6e173c5885e8fcc/ros2/t4scene_generation)
 installed.
 
 ```bash

@@ -26,6 +26,7 @@ import hydra
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import yaml
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
@@ -268,6 +269,20 @@ def discover_bags(
 def h5_relative_path(entry: BagEntry) -> Path:
     """Return the portable H5 path stored in the Parquet index."""
     return Path(entry.relative_bag_path) / "frames.h5"
+
+
+def native_bag_priority(
+    entry: BagEntry, frame_interval_s: float
+) -> tuple[int, str, int, str]:
+    """Start longer exports early and keep similarly sized bags on nearby maps."""
+    try:
+        metadata = yaml.safe_load((Path(entry.bag_path) / "metadata.yaml").read_text())
+        duration = metadata["rosbag2_bagfile_information"]["duration"]["nanoseconds"]
+        frames = max(0, int(int(duration) / 1_000_000_000 / frame_interval_s))
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError, ArithmeticError):
+        # This is only a cost estimate. The worker reports invalid recordings.
+        frames = 0
+    return (-frames.bit_length(), entry.map_path, -frames, entry.relative_bag_path)
 
 
 def validate_chunk(
@@ -798,12 +813,12 @@ def export_h5(config, root, output_root, index_root, requested_splits):
         for split in splits
     }
     workers = int(config.jobs)
-    chunk_size = 1
     if backend == "t4scene":
-        # Each ProcessPool chunk stays on one worker. Keep nearby bags on the
-        # same map, and leave enough chunks for the pool to absorb slow bags.
-        entries.sort(key=lambda entry: entry.map_path)
-        chunk_size = max(1, min(4, len(entries) // (4 * workers)))
+        entries.sort(
+            key=lambda entry: native_bag_priority(
+                entry, worker_configs[entry.split].frame_interval_s
+            )
+        )
     packed = [
         (entry, vehicles[entry.project_id], worker_configs[entry.split])
         for entry in entries
@@ -829,7 +844,9 @@ def export_h5(config, root, output_root, index_root, requested_splits):
             progress = tqdm(
                 zip(
                     entries,
-                    executor.map(process_bag, packed, chunksize=chunk_size),
+                    # Each worker pulls one bag at a time. Reading results in
+                    # submission order keeps the Parquet index deterministic.
+                    executor.map(process_bag, packed, chunksize=1),
                     strict=True,
                 ),
                 total=len(entries),

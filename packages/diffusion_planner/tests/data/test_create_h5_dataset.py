@@ -81,6 +81,7 @@ def export(tmp_path, monkeypatch):
             return False
 
         def map(self, fn, jobs, *, chunksize):
+            assert chunksize == 1
             return map(fn, jobs)
 
     results = {str(bags[0]): 101, str(bags[1]): 102}
@@ -154,6 +155,19 @@ def export(tmp_path, monkeypatch):
         generated=generated,
         rows=rows,
     )
+
+
+def test_long_bag_runs_before_shorter_bag_on_the_same_map(export):
+    for bag, seconds in zip(export.bags, (10, 1000), strict=True):
+        (bag / "metadata.yaml").write_text(
+            "rosbag2_bagfile_information:\n"
+            f"  duration: {{nanoseconds: {seconds * 1_000_000_000}}}\n"
+        )
+
+    export.run()
+
+    assert export.generated == [str(export.bags[1]), str(export.bags[0])]
+    assert export.rows()[1] == [102, 101]
 
 
 def test_overwrite_omits_failed_bag_without_retiring_old_shards(export):
