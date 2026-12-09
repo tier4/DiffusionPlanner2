@@ -668,10 +668,9 @@ SceneInputBuilderResult build_scene_input(
 
     const auto lane_signals = map_context.get_traffic_light_ids(lane_segments);
     auto past = signal_tensor(scene, lane_signals, current - INPUT_T, kInputRows);
-    auto future =
-      traffic_light_future == TrafficLightFuture::Recorded
-        ? signal_tensor(scene, lane_signals, current + 1, kOutputRows)
-        : infer_traffic_light_future(past);
+    auto future = traffic_light_future == TrafficLightFuture::Recorded
+                    ? signal_tensor(scene, lane_signals, current + 1, kOutputRows)
+                    : infer_traffic_light_future(past);
     tensors.emplace("lane_traffic_light_past", std::move(past));
     tensors.emplace("lane_traffic_light_future", std::move(future));
 
