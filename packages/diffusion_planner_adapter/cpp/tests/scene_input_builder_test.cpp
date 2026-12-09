@@ -128,6 +128,26 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   EXPECT_EQ(result->tensors.count("initial_noise"), 0U);
 }
 
+TEST(SceneInputBuilder, RequiresAtLeastOnePreferredLaneInThePreparedMap)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  auto & segments = scene.routes->rows.front().segments;
+  const auto unknown_lane_id = lanelet::utils::getId();
+  const t4scene::RouteSegment unknown_segment{{unknown_lane_id}, unknown_lane_id};
+
+  segments.insert(segments.begin(), unknown_segment);
+  const auto partial = build_scene_input(scene, *context);
+  ASSERT_TRUE(partial.has_value()) << partial.error();
+  EXPECT_FLOAT_EQ(partial->tensors.at("route_waypoints")(0, 2), 1.0);
+
+  segments = {unknown_segment};
+  const auto missing = build_scene_input(scene, *context);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error(), "No preferred route lane has usable geometry in the prepared map");
+}
+
 TEST(SceneInputBuilder, PadsMaskedStartupHistoryFromTheFirstValueOfEachField)
 {
   const auto map = make_map();

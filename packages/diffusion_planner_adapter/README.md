@@ -5,9 +5,9 @@ Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value 
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
 history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
-goal. Scene and map
-registrations are applied per window. Supply identity registrations when they
-already share a world frame.
+goal. The prepared map must contain usable geometry for at least one preferred
+route lane. Scene and map registrations are applied per window. Supply identity
+registrations when they already share a world frame.
 
 The converter takes a Scene and a resolved Lanelet2 map. It selects features,
 transforms coordinates, and returns raw tensors in C++. Python inference callers
