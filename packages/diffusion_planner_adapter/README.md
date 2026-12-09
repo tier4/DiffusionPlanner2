@@ -197,9 +197,9 @@ areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
 use the 3D policy. Protobuf evaluation
 loaders validate the flag on the stored Scene.
 
-Both interfaces take their options as a `BuilderParam`: `traffic_light_future`,
-`traffic_light_timeout_s`, `neighbor_observation_timeout_s` and `route_type`. Match
-them to the parameters of the dataset the model was trained with.
+Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
+and `route_type` in a `BuilderParam`. Match the route mode and the sampling
+profile to the dataset the model was trained with.
 
 Both interfaces infer future traffic-light features from observations through
 the decision anchor by default. Set `traffic_light_future` to
@@ -216,9 +216,12 @@ ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
 node defaults to `"ego_start"`.
 
 The Scene generator selects the groups available in each traffic-light row.
-The adapter does not fill missing groups from other rows. It checks freshness
-using each group's source timestamp, or the batch timestamp if the group has
-no element timestamps. Source timestamps must agree within a group.
-The bundled online and offline profiles retain traffic-light groups for up to
-200 ms. A smaller `traffic_light_timeout_s` tightens that limit. To use older
-observations, generate the Scene with a larger group age limit as well.
+The bundled online and offline profiles use `resampling.traffic_lights.max_age_ns`
+to retain observations for up to 200 ms. Set the desired age when generating the
+Scene. The adapter uses the supplied groups for each row and encodes missing
+groups as Unknown.
+
+`neighbor_observation_timeout_s` limits how long a previously observed track
+can fill its own future trajectory in a training shard. The Scene generator
+selects tracking messages for the grid, and the adapter matches tracks to the
+neighbor slots selected at the decision.
