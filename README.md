@@ -90,7 +90,7 @@ ego projection). Match the route option used by inference for the model you
 are training.
 
 Use the ROS distribution's Python. The following commands use Humble, with the
-[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/7385099b8659dab485a3d98ed6e173c5885e8fcc/ros2/t4scene_generation)
+[T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/e3ce2472f9454bc8df68f374a8bae9d14bee141c/ros2/t4scene_generation)
 installed.
 
 ```bash

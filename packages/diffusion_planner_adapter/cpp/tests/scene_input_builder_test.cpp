@@ -57,6 +57,7 @@ std::shared_ptr<lanelet::LaneletMap> make_map()
 t4scene::T4Scene make_scene(const std::shared_ptr<lanelet::LaneletMap> & map)
 {
   t4scene::T4Scene scene;
+  scene.scene_metadata.scene_id = "adapter-test";
   scene.current_index = current_index;
   scene.timestamps_ns = t4scene::Array<int64_t>({sample_count});
   scene.ego.emplace();
