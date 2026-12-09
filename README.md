@@ -136,15 +136,26 @@ Set `traffic_light_timeout_s` to a shorter value to tighten that limit in the
 Scene generator. The H5 metadata records the effective limit.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
-It skips recordings missing required inputs or declaring an incompatible topic
-type or serialization format, and records their paths and failure reasons.
-Failed bags are omitted from the new index. Resume checks complete shards against
-the producer, settings, and the file identity and modification metadata of the
-bag, map, and map projector configuration.
+It skips recordings that cannot be read (missing required inputs, an incompatible
+topic type or serialization format, or a truncated or inconsistent file) and
+records their paths and failure reasons. Failed bags are omitted from the new
+index. Any other error stops the export at once: queued bags are cancelled, the
+running workers are stopped, and the failures seen so far go to
+`<split>.failed-bags.partial.json`. Resume checks complete shards against the
+producer and settings. A shard whose bag, map or map projector configuration
+changed in size or modification time since it was written is generated again.
+The warnings of an export go to a log named `<date>-<pid>.log` in the index
+directory.
+
+If one split produces no valid frames, the other splits are published, the export
+closes, and the command exits with an error. Run the failed split on its own.
 
 An export started with `overwrite=true` writes replacement shards to a new
 directory under `.h5-generations/`. The old index can still be used during the
-export, and its shards are retained after publication. To resume an interrupted
+export, and its shards are retained after publication. Nothing deletes older
+generations, so remove a generation directory yourself once no index refers to
+it. A killed worker can leave a `*.frames.h5.incomplete` file, which the next run
+of that bag replaces. To resume an interrupted
 export, use the same inputs and settings with `overwrite=false resume=true`.
 Each worker holds the configured observations for one bag.
 Set `jobs` according to available memory and recording length.

@@ -92,16 +92,16 @@ class BagEntry:
         for path in paths:
             info = path.stat()
             if stat.S_ISREG(info.st_mode):
-                files.append(
-                    (
-                        str(path.resolve()),
-                        info.st_ino,
-                        info.st_size,
-                        info.st_mtime_ns,
-                        info.st_ctime_ns,
-                    )
-                )
+                # Name bag files relative to the bag, so moving the dataset keeps its
+                # shards. Inode and change time are left out: copies, `chmod` and a
+                # move to another volume rewrite them without changing the content.
+                name = path.relative_to(bag) if path.is_relative_to(bag) else path
+                files.append((str(name), info.st_size, info.st_mtime_ns))
         return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+
+
+class StaleShard(ValueError):
+    """An existing shard was written from different input files."""
 
 
 @dataclass(frozen=True)
@@ -386,9 +386,17 @@ def write_h5(
         num_frames = 0
         last_time_ns = None
         while not generator.done:
-            chunk = generator.next_chunk(CHUNK_CANDIDATES)
             expected_keys = set(layout.keys) if layout is not None else None
-            count = validate_chunk(chunk, expected_keys, last_time_ns)
+            try:
+                chunk = generator.next_chunk(CHUNK_CANDIDATES)
+                count = validate_chunk(chunk, expected_keys, last_time_ns)
+            except (MemoryError, BagInputError):
+                raise
+            except Exception as error:
+                # A truncated or inconsistent recording ends this bag only.
+                raise BagInputError(
+                    f"cannot read frames: {type(error).__name__}: {error}"
+                ) from error
             if count == 0:
                 continue
             if file is None:
@@ -458,6 +466,8 @@ def read_existing_h5(
             "source_sha256": source_id,
         }.items():
             stored = file.attrs.get(key)
+            if key == "source_sha256" and stored != expected:
+                raise StaleShard(f"input files changed since {path} was written")
             if stored != expected:
                 raise ValueError(
                     f"cannot resume {path}: stored {key} is {stored!r}, expected {expected!r}. "
@@ -558,22 +568,49 @@ def process_bag(
     try:
         source_id = entry.source_fingerprint()
         generation_id = generation_fingerprint(config, vehicle)
+        stale = False
         if output_path.exists():
             if not config.resume:
                 raise FileExistsError(f"H5 output already exists: {output_path}")
-            existing = read_existing_h5(output_path, generation_id, entry, source_id)
-            table = make_index_table(
-                entry,
-                output_path,
-                index_root,
-                existing["metadata"],
-                existing["pose_frame_id"],
-            )
-            return BagResult(table, [], 0, 0, table.num_rows, 0, False, True)
+            try:
+                existing = read_existing_h5(
+                    output_path, generation_id, entry, source_id
+                )
+            except StaleShard:
+                # The inputs changed after this shard was written. Generate it again.
+                stale = True
+            else:
+                table = make_index_table(
+                    entry,
+                    output_path,
+                    index_root,
+                    existing["metadata"],
+                    existing["pose_frame_id"],
+                )
+                return BagResult(table, [], 0, 0, table.num_rows, 0, False, True)
         generator = build_t4scene_generator(entry, vehicle, config)
+        if stale:
+            generator.warnings.append(
+                "regenerated the shard because the input files changed since it was written"
+            )
     except BagInputError as error:
         return BagResult(None, [], 0, 0, 0, 0, False, False, str(error))
-    metadata = write_h5(output_path, entry, generator, config, generation_id, source_id)
+    try:
+        metadata = write_h5(
+            output_path, entry, generator, config, generation_id, source_id
+        )
+    except BagInputError as error:
+        return BagResult(
+            None,
+            list(generator.warnings),
+            generator.all_frames,
+            generator.usable_frames,
+            0,
+            generator.failed_frames,
+            False,
+            False,
+            str(error),
+        )
     created_frames = 0 if metadata is None else len(metadata["frame_time_ns"])
     table = (
         None
@@ -620,6 +657,13 @@ def main(config: DictConfig) -> None:
     requested_splits = [split for split in SPLITS if split in requested_splits]
     if config.jobs < 1:
         raise ValueError(f"jobs must be at least 1: {config.jobs}")
+    if config.compression not in (None, "zstd"):
+        raise ValueError(f"compression must be zstd or null: {config.compression!r}")
+    if config.compression is None:
+        print(
+            "warning: compression=null writes shards that the training dataloader "
+            "rejects. Use it for tests only."
+        )
 
     root = Path(config.root).expanduser().resolve()
     output_root = Path(config.output_root).expanduser().resolve()
@@ -648,6 +692,13 @@ def main(config: DictConfig) -> None:
             requested_splits,
             traffic_light_timeout_s,
         )
+
+
+def shutdown_now(executor: Any) -> None:
+    """Cancel queued bags and stop the workers that are still generating."""
+    executor.shutdown(wait=False, cancel_futures=True)
+    for process in list(getattr(executor, "_processes", {}).values()):
+        process.terminate()
 
 
 def export_h5(
@@ -766,70 +817,91 @@ def export_h5(
     }
     for temporary_index in temporary_indexes.values():
         temporary_index.unlink(missing_ok=True)
-    warning_log_path = index_root / datetime.now().strftime("%Y-%m-%d-%H-%M-%S.log")
+    # Exports of different splits can share an index root, so the name carries the process id.
+    warning_log_path = index_root / (
+        f"{datetime.now().strftime('%Y-%m-%d-%H-%M-%S')}-{os.getpid()}.log"
+    )
     writers: dict[str, pq.ParquetWriter] = {}
     bag_failures: dict[str, list[dict[str, str]]] = {split: [] for split in splits}
     split_frames = dict.fromkeys(splits, 0)
     split_bags = {split: sum(e.split == split for e in entries) for split in splits}
     total_frames = failed_frames = skipped_bags = empty_bags = resumed_bags = 0
+
+    def write_failure_reports(partial: bool = False) -> None:
+        # An aborted run has seen only some bags. Keep its list apart from the last
+        # complete report.
+        suffix = ".failed-bags.partial.json" if partial else ".failed-bags.json"
+        for split, failures in bag_failures.items():
+            report = index_root / f"{split}{suffix}"
+            pending = report.with_suffix(".json.incomplete")
+            pending.write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
+            pending.replace(report)
+            print(f"{split}: {len(failures)} failed bag(s), report: {report}")
+
     try:
         with (
             warning_log_path.open("w", encoding="utf-8") as warning_log,
             ProcessPoolExecutor(max_workers=workers) as executor,
         ):
-            progress = tqdm(
-                zip(
-                    entries,
-                    # Each worker pulls one bag at a time. Reading results in
-                    # submission order keeps the Parquet index deterministic.
-                    executor.map(process_bag, packed, chunksize=1),
-                    strict=True,
-                ),
-                total=len(entries),
-                unit="bag",
-                smoothing=0.0,
-            )
-            for entry, result in progress:
-                for warning in result.warnings:
-                    warning_log.write(f"{entry.bag_path}: {warning}\n")
-                table = result.table
-                if table is not None and table.num_rows == 0:
-                    table = None
-                failure = result.bag_error
-                if table is None and result.failed_frames:
-                    failure = f"no valid frames ({result.failed_frames} frame generation failures)"
-                if failure is not None:
-                    bag_failures[entry.split].append(
-                        {"bag_path": entry.relative_bag_path, "reason": failure}
-                    )
-                    warning_log.write(f"{entry.bag_path}: bag failed: {failure}\n")
-                if table is None and not result.skipped and result.bag_error is None:
-                    empty_bags += int(failure is None)
-                    warning_log.write(
-                        f"{entry.bag_path}: bag produced no valid frames\n"
-                    )
-                warning_log.flush()
-                failed_frames += result.failed_frames
-                skipped_bags += int(result.skipped)
-                resumed_bags += int(result.resumed)
-                if table is None:
-                    continue
-                writer = writers.get(entry.split)
-                if writer is None:
-                    writer = pq.ParquetWriter(
-                        temporary_indexes[entry.split], table.schema
-                    )
-                    writers[entry.split] = writer
-                writer.write_table(table)
-                split_frames[entry.split] += table.num_rows
-                total_frames += table.num_rows
-                progress.set_postfix(frames=total_frames, resumed=resumed_bags)
-        for split, failures in bag_failures.items():
-            report = index_root / f"{split}.failed-bags.json"
-            pending = report.with_suffix(".json.incomplete")
-            pending.write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
-            pending.replace(report)
-            print(f"{split}: {len(failures)} failed bag(s), report: {report}")
+            try:
+                progress = tqdm(
+                    zip(
+                        entries,
+                        # Each worker pulls one bag at a time. Reading results in
+                        # submission order keeps the Parquet index deterministic.
+                        executor.map(process_bag, packed, chunksize=1),
+                        strict=True,
+                    ),
+                    total=len(entries),
+                    unit="bag",
+                    smoothing=0.0,
+                )
+                for entry, result in progress:
+                    for warning in result.warnings:
+                        warning_log.write(f"{entry.bag_path}: {warning}\n")
+                    table = result.table
+                    if table is not None and table.num_rows == 0:
+                        table = None
+                    failure = result.bag_error
+                    if table is None and result.failed_frames:
+                        failure = f"no valid frames ({result.failed_frames} frame generation failures)"
+                    if failure is not None:
+                        bag_failures[entry.split].append(
+                            {"bag_path": entry.relative_bag_path, "reason": failure}
+                        )
+                        warning_log.write(f"{entry.bag_path}: bag failed: {failure}\n")
+                    if (
+                        table is None
+                        and not result.skipped
+                        and result.bag_error is None
+                    ):
+                        empty_bags += int(failure is None)
+                        warning_log.write(
+                            f"{entry.bag_path}: bag produced no valid frames\n"
+                        )
+                    warning_log.flush()
+                    failed_frames += result.failed_frames
+                    skipped_bags += int(result.skipped)
+                    resumed_bags += int(result.resumed)
+                    if table is None:
+                        continue
+                    writer = writers.get(entry.split)
+                    if writer is None:
+                        writer = pq.ParquetWriter(
+                            temporary_indexes[entry.split], table.schema
+                        )
+                        writers[entry.split] = writer
+                    writer.write_table(table)
+                    split_frames[entry.split] += table.num_rows
+                    total_frames += table.num_rows
+                    progress.set_postfix(frames=total_frames, resumed=resumed_bags)
+            except BaseException:
+                # A worker raised something other than a bag failure. Stop the pool at once
+                # instead of letting it finish every remaining bag, then report what is known.
+                shutdown_now(executor)
+                write_failure_reports(partial=True)
+                raise
+        write_failure_reports()
         if not writers:
             raise RuntimeError(
                 f"no bag produced any valid frame ({failed_frames} frame generation failures). "
@@ -844,6 +916,9 @@ def export_h5(
                 temporary_indexes[split].replace(index_paths[split])
         failed_splits = [split for split in splits if split not in written_splits]
         if failed_splits:
+            # The other splits are published. Close the export so that the failed splits
+            # can be run on their own instead of resuming a plan that cannot finish.
+            in_progress.unlink(missing_ok=True)
             raise RuntimeError(
                 f"no bag produced valid frames in {', '.join(failed_splits)}. "
                 f"Existing data for these splits was preserved. Bag log at {warning_log_path}"

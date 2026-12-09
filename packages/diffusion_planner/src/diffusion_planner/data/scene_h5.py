@@ -157,17 +157,17 @@ class RosbagFrameReader:
             for name, label in _vehicle_classes().items()
             if width[name] or front[name]
         }
-        try:
-            with ExitStack() as stack:
-                if (
-                    traffic_light_timeout_s is not None
-                    and traffic_light_timeout_s < self.traffic_light_timeout_s
-                ):
-                    lights["max_age_ns"] = int(traffic_light_timeout_s * SECOND_NS)
-                    self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
-                    directory = stack.enter_context(TemporaryDirectory())
-                    profile = Path(directory) / "window.yaml"
-                    profile.write_text(yaml.safe_dump(configuration))
+        with ExitStack() as stack:
+            if (
+                traffic_light_timeout_s is not None
+                and traffic_light_timeout_s < self.traffic_light_timeout_s
+            ):
+                lights["max_age_ns"] = int(traffic_light_timeout_s * SECOND_NS)
+                self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
+                directory = stack.enter_context(TemporaryDirectory())
+                profile = Path(directory) / "window.yaml"
+                profile.write_text(yaml.safe_dump(configuration))
+            try:
                 self.source = native.RecordedBag(
                     self.bag_path,
                     profile,
@@ -179,19 +179,20 @@ class RosbagFrameReader:
                         vehicle_spec.base_link_to_front,
                     ),
                 )
-        except ValueError as error:
-            if str(error).startswith(
-                (
-                    "odometry topic missing from bag: ",
-                    "unexpected type or serialization format on ",
+            except (ValueError, RuntimeError, OSError) as error:
+                # The native reader failed on this recording (for example a truncated
+                # mcap or a damaged database). Skip the bag instead of the export.
+                known = str(error).startswith(
+                    (
+                        "odometry topic missing from bag: ",
+                        "unexpected type or serialization format on ",
+                    )
                 )
-            ):
-                raise BagInputError(str(error)) from error
-            raise
-        except RuntimeError as error:
-            if str(error) == "truncated CDR header":
-                raise BagInputError(str(error)) from error
-            raise
+                raise BagInputError(
+                    str(error)
+                    if known
+                    else f"cannot read rosbag: {type(error).__name__}: {error}"
+                ) from error
         self.odometry_ns = self.timestamps("odometry")
 
     def timestamps(self, component: str) -> np.ndarray:
