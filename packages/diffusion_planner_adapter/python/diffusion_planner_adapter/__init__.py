@@ -51,7 +51,9 @@ def _lanelet_signature(lanelet_map) -> list[tuple[int, str, str, int, int]]:
     return sorted(
         (
             lanelet.id,
-            lanelet.attributes["speed_limit"] if "speed_limit" in lanelet.attributes else "",
+            lanelet.attributes["speed_limit"]
+            if "speed_limit" in lanelet.attributes
+            else "",
             lanelet.attributes["subtype"] if "subtype" in lanelet.attributes else "",
             len(lanelet.leftBound),
             len(lanelet.rightBound),
