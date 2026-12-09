@@ -37,6 +37,8 @@ vehicles_json: ???
 
 traffic_light_timeout_s: 0.2
 neighbor_observation_timeout_s: 0.3
+# Match the route start used by the model's inference configuration.
+route_type: segment_start
 # true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
 # Bounding Box, which covers the mirrors. Give it only when all
 # the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as

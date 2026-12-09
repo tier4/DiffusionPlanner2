@@ -196,7 +196,6 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
     ]
 
     with h5py.File(output / bag.relative_to(root) / "frames.h5") as shard:
-        assert shard.attrs["route_type"] == "ego_start"
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]
         assert shard["metadata/x"][:].tolist() == [0.0]
         assert shard.attrs["route_type"] == route_type

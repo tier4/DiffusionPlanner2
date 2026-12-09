@@ -119,10 +119,9 @@ The manifest imports only the repositories needed for H5 export. If you already
 imported the old manifest, use a fresh checkout to avoid retaining the old source
 repositories in `ros2_ws/src/deps`. Run the H5 writer from the active environment.
 
-The exporter samples route waypoints starting from the ego projection onto the
-route (`ego_start`). Remove the old `backend` and `route_type` overrides from
-export commands. Existing format-7 datasets remain readable for training. Use a
-fresh output root or `overwrite=true` to regenerate legacy shards.
+Remove the old `backend` override from export commands. Existing format-7
+datasets remain readable for training. Use a fresh output root or
+`overwrite=true` to regenerate legacy shards.
 
 The T4Scene generator samples a 3.6-second history grid. The model receives
 30 history rows and the anchor at 10 Hz. The existing tracking resampling
