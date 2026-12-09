@@ -47,10 +47,14 @@ TEST_F(LaneletTest, RejectsNegativeCountsAndUnknownSegmentIndices)
   EXPECT_THROW(
     context->select_route_segment_indices({}, identity, 0, 0, 0, -1), std::invalid_argument);
   EXPECT_THROW(context->create_tensor_data_from_indices(identity, {}, -1), std::invalid_argument);
-  EXPECT_THROW(context->create_route_waypoint_tensor(identity, {}, -1, 1.0), std::invalid_argument);
+  EXPECT_THROW(
+    context->create_route_waypoint_tensor(identity, {}, -1, 1.0, RouteType::EgoStart),
+    std::invalid_argument);
   EXPECT_THROW(context->get_traffic_light_ids({-1}), std::out_of_range);
   EXPECT_THROW(context->create_tensor_data_from_indices(identity, {1}, 1), std::out_of_range);
-  EXPECT_THROW(context->create_route_waypoint_tensor(identity, {1}, 1, 1.0), std::out_of_range);
+  EXPECT_THROW(
+    context->create_route_waypoint_tensor(identity, {1}, 1, 1.0, RouteType::EgoStart),
+    std::out_of_range);
 }
 
 TEST_F(LaneletTest, ConvertToLaneSegments)

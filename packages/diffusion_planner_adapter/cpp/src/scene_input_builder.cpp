@@ -149,22 +149,56 @@ std::optional<double> body_component(
   return result;
 }
 
-void write_ego_row(
-  xt::xarray<float> & motions, xt::xarray<float> & indicators, const t4scene::EgoSequence & ego,
-  const size_t row, const size_t i, const Eigen::Matrix4d & scene_to_ego, const bool require_motion)
+struct EgoRow
 {
-  motions(i, EGO_AGENT_PAST_IDX_COS) = 1.0F;
-  if (!value_at(ego.available, row).value_or(true)) {
-    require(!require_motion, "T4Scene training window is missing future ego motion");
-    return;
+  bool motion_available;
+  std::optional<ModelPose> pose;
+  std::optional<double> velocity;
+  std::optional<double> yaw_rate;
+  std::optional<double> steering;
+  std::optional<int64_t> indicator;
+};
+
+EgoRow read_ego_row(
+  const t4scene::EgoSequence & ego, const size_t row, const Eigen::Matrix4d & scene_to_ego)
+{
+  EgoRow result{};
+  result.steering = value_at(ego.tire_steering_angles, row);
+  result.indicator = value_at(ego.turn_indicators, row);
+  result.motion_available = value_at(ego.available, row).value_or(true);
+  if (result.motion_available) {
+    if (const auto pose = pose_at(ego.poses_3d, row)) {
+      result.pose = model_pose(scene_to_ego * *pose);
+      result.velocity = body_component(ego.velocities_3d, row, pose->block<3, 1>(0, 0));
+      result.yaw_rate = body_component(ego.angular_velocities_3d, row, pose->block<3, 1>(0, 2));
+    }
   }
-  const auto pose = pose_at(ego.poses_3d, row);
-  require(pose || !require_motion, "T4Scene training window is missing a future ego pose");
-  if (pose) {
-    const auto projected = model_pose(scene_to_ego * *pose);
-    std::copy(projected.begin(), projected.end(), motions.begin() + i * EGO_HISTORY_DIM);
-    const auto velocity = body_component(ego.velocities_3d, row, pose->block<3, 1>(0, 0));
-    const auto yaw_rate = body_component(ego.angular_velocities_3d, row, pose->block<3, 1>(0, 2));
+  return result;
+}
+
+void write_ego_row(
+  xt::xarray<float> & motions, xt::xarray<float> & indicators, const EgoRow & row, const size_t i,
+  const bool require_motion)
+{
+  const auto & steering = row.steering;
+  const auto & indicator = row.indicator;
+  require(steering.has_value(), "T4Scene ego row is missing its steering angle");
+  require(indicator.has_value(), "T4Scene ego row is missing its turn indicator");
+  require(std::isfinite(*steering), "invalid T4Scene steering angle");
+  require(*indicator >= 0 && *indicator <= 4, "invalid T4Scene turn indicator");
+  motions(i, EGO_AGENT_PAST_IDX_STEERING) = static_cast<float>(*steering);
+  // The model has no hazard class. Use its unknown input and ignore the indicator target.
+  indicators(i) = *indicator == 4 ? 0.0F : static_cast<float>(*indicator);
+
+  motions(i, EGO_AGENT_PAST_IDX_COS) = 1.0F;
+  require(
+    !require_motion || row.motion_available,
+    "T4Scene training window is missing future ego motion");
+  require(row.pose || !require_motion, "T4Scene training window is missing a future ego pose");
+  if (row.pose) {
+    std::copy(row.pose->begin(), row.pose->end(), motions.begin() + i * EGO_HISTORY_DIM);
+    const auto & velocity = row.velocity;
+    const auto & yaw_rate = row.yaw_rate;
     require(
       !require_motion || (velocity && yaw_rate),
       "T4Scene ego motion is missing its longitudinal velocity or yaw rate");
@@ -173,25 +207,43 @@ void write_ego_row(
       motions(i, EGO_AGENT_PAST_IDX_YAW_RATE) = std::clamp(yaw_rate.value_or(0.0), -0.95, 0.95);
     }
   }
-  const auto steering = value_at(ego.tire_steering_angles, row).value_or(0.0);
-  const auto indicator = value_at(ego.turn_indicators, row).value_or(0);
-  require(std::isfinite(steering), "invalid T4Scene steering angle");
-  require(indicator >= 0 && indicator <= 4, "invalid T4Scene turn indicator");
-  motions(i, EGO_AGENT_PAST_IDX_STEERING) = static_cast<float>(steering);
-  // The model has no hazard class. Use its unknown input and ignore the indicator target.
-  indicators(i) = indicator == 4 ? 0.0F : static_cast<float>(indicator);
 }
 
 void add_ego_tensors(
-  TensorMap & tensors, const t4scene::T4Scene & scene, const Eigen::Matrix4d & scene_to_ego)
+  TensorMap & tensors, const t4scene::T4Scene & scene, const size_t first,
+  const Eigen::Matrix4d & scene_to_ego)
 {
   const auto & ego = *scene.ego;
   const auto current = scene.current_index;
+  std::vector<EgoRow> rows;
+  rows.reserve(current - first + 1);
+  for (auto row = first; row <= current; ++row) {
+    rows.push_back(read_ego_row(ego, row, scene_to_ego));
+  }
+  // Use only decision-history rows. An observation in the extra context before
+  // the model's 31 rows makes a later gap a regular dropout, not a startup prefix.
+  const auto pad_prefix = [&rows](auto field) {
+    const auto observed = std::find_if(
+      rows.begin(), rows.end(), [field](const auto & row) { return (row.*field).has_value(); });
+    if (observed != rows.end()) {
+      for (auto dst = rows.begin(); dst != observed; ++dst) {
+        (*dst).*field = (*observed).*field;
+      }
+    }
+  };
+  pad_prefix(&EgoRow::pose);
+  pad_prefix(&EgoRow::velocity);
+  pad_prefix(&EgoRow::yaw_rate);
+  pad_prefix(&EgoRow::steering);
+  pad_prefix(&EgoRow::indicator);
+
   xt::xarray<float> history = xt::zeros<float>({kInputRows, static_cast<size_t>(EGO_HISTORY_DIM)});
   xt::xarray<float> turn_indicators = xt::zeros<float>({kInputRows});
   for (size_t i = 0; i < kInputRows; ++i) {
     const auto row = current - INPUT_T + i;
-    write_ego_row(history, turn_indicators, ego, row, i, scene_to_ego, row == current);
+    const auto & ego_row = rows[row - first];
+    require(ego_row.pose.has_value(), "T4Scene ego history is missing an interior pose");
+    write_ego_row(history, turn_indicators, ego_row, i, row == current);
   }
   tensors.emplace("ego_agent_past", std::move(history));
   tensors.emplace("turn_indicators", std::move(turn_indicators));
@@ -423,34 +475,31 @@ std::vector<std::string> add_neighbor_tensors(
     // The producer has already checked tracking freshness for each available row.
     rows =
       observation_rows(scene, first, current, annotations.available, annotations.timestamps_ns);
-    rows.erase(rows.upper_bound(anchor), rows.end());
     const auto current_stamp =
       measurement_time(value_at(annotations.timestamps_ns, current), anchor);
-    if (current_stamp <= anchor) {
-      rows.insert_or_assign(current_stamp, current);
-      std::vector<AgentCandidate> candidates;
-      std::unordered_set<std::string> seen;
-      const auto select = [&](const auto & group, const size_t i) {
-        if (auto candidate = candidate_at(group, i, scene_to_ego)) {
-          if (seen.insert(candidate->track_id).second) {
-            candidates.push_back(std::move(*candidate));
-          }
+    rows.insert_or_assign(current_stamp, current);
+    std::vector<AgentCandidate> candidates;
+    std::unordered_set<std::string> seen;
+    const auto select = [&](const auto & group, const size_t i) {
+      if (auto candidate = candidate_at(group, i, scene_to_ego)) {
+        if (seen.insert(candidate->track_id).second) {
+          candidates.push_back(std::move(*candidate));
         }
-      };
-      visit_group(annotations.values.boxes, annotations.box_offsets, current, select);
-      visit_group(annotations.values.cylinders, annotations.cylinder_offsets, current, select);
-      std::stable_sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
-        return a.distance < b.distance;
-      });
-      candidates.resize(std::min(kNeighbors, candidates.size()));
-
-      for (size_t i = 0; i < candidates.size(); ++i) {
-        const auto & agent = candidates[i];
-        track_ids.push_back(agent.track_id);
-        shapes(i, 0) = agent.width;
-        shapes(i, 1) = agent.length;
-        labels(i, agent.label) = 1.0F;
       }
+    };
+    visit_group(annotations.values.boxes, annotations.box_offsets, current, select);
+    visit_group(annotations.values.cylinders, annotations.cylinder_offsets, current, select);
+    std::stable_sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
+      return a.distance < b.distance;
+    });
+    candidates.resize(std::min(kNeighbors, candidates.size()));
+
+    for (size_t i = 0; i < candidates.size(); ++i) {
+      const auto & agent = candidates[i];
+      track_ids.push_back(agent.track_id);
+      shapes(i, 0) = agent.width;
+      shapes(i, 1) = agent.length;
+      labels(i, agent.label) = 1.0F;
     }
   }
   // Online and training both hold the last pose through history gaps for anchor tracks.
@@ -571,9 +620,11 @@ std::vector<lanelet::Id> current_route_lane_ids(const t4scene::T4Scene & scene)
 
 SceneInputBuilderResult build_scene_input(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  const TrafficLightFuture traffic_light_future, const double traffic_light_timeout_s)
+  const BuilderParam & param)
 {
   try {
+    const auto traffic_light_future = param.traffic_light_future;
+    const double traffic_light_timeout_s = param.traffic_light_timeout_s;
     const auto current = scene.current_index;
     require(
       current >= static_cast<size_t>(INPUT_T) && current < scene.size(),
@@ -611,6 +662,7 @@ SceneInputBuilderResult build_scene_input(
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
     const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
+    // An unspecified elevation flag uses the same 3D projection as an explicit true flag.
     if (!scene.map->has_elevation.value_or(true)) {
       // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
       // every in-range map feature eligible for the same-level selection.
@@ -622,7 +674,7 @@ SceneInputBuilderResult build_scene_input(
     }
 
     TensorMap tensors;
-    add_ego_tensors(tensors, scene, scene_to_ego);
+    add_ego_tensors(tensors, scene, first, scene_to_ego);
     auto track_ids = add_neighbor_tensors(tensors, scene, first, scene_to_ego);
 
     const auto lane_segments =
@@ -645,12 +697,11 @@ SceneInputBuilderResult build_scene_input(
 
     const auto route = current_route_lane_ids(scene);
     const auto route_segments = map_context.select_route_segment_indices(
-      route, map_to_ego, static_cast<float>(ego_to_map(0, 3)), static_cast<float>(ego_to_map(1, 3)),
-      center_yaw, NUM_SEGMENTS_IN_ROUTE);
+      route, map_to_ego, ego_to_map(0, 3), ego_to_map(1, 3), center_yaw, NUM_SEGMENTS_IN_ROUTE);
     tensors.emplace(
-      "route_waypoints",
-      map_context.create_route_waypoint_tensor(
-        map_to_ego, route_segments, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M));
+      "route_waypoints", map_context.create_route_waypoint_tensor(
+                           map_to_ego, route_segments, NUM_ROUTE_WAYPOINTS,
+                           ROUTE_WAYPOINT_SPACING_M, param.route_type));
     tensors.emplace("intersection_area", map_context.create_intersection_area_tensor(map_to_ego));
     tensors.emplace("stop_lines", map_context.create_stop_line_tensor(map_to_ego));
     tensors.emplace("road_borders", map_context.create_road_border_tensor(map_to_ego));
@@ -664,14 +715,17 @@ SceneInputBuilderResult build_scene_input(
 }
 SceneInputBuilderResult build_training_sample(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  const double traffic_light_timeout_s, const double neighbor_observation_timeout_s)
+  const BuilderParam & param)
 {
+  const double neighbor_observation_timeout_s = param.neighbor_observation_timeout_s;
   if (!std::isfinite(neighbor_observation_timeout_s) || neighbor_observation_timeout_s < 0.0) {
     return tl::unexpected(
       std::string("neighbor observation timeout must be finite and nonnegative"));
   }
-  auto sample =
-    build_scene_input(scene, map_context, TrafficLightFuture::Recorded, traffic_light_timeout_s);
+  // Training labels pair with the recorded future traffic lights.
+  auto input_param = param;
+  input_param.traffic_light_future = TrafficLightFuture::Recorded;
+  auto sample = build_scene_input(scene, map_context, input_param);
   if (!sample) {
     return sample;
   }
@@ -682,14 +736,15 @@ SceneInputBuilderResult build_training_sample(
     const auto last = current + kOutputRows;
     const auto & ego = *scene.ego;
     const auto horizon = scene.timestamps_ns.at(last);
+    const auto last_odometry = value_at(ego.odometry_timestamps_ns, last);
     require(
-      value_at(ego.odometry_timestamps_ns, last).value_or(horizon) >= horizon,
-      "ego odometry does not cover the future horizon");
+      last_odometry.has_value(), "T4Scene training window is missing the final odometry stamp");
+    require(*last_odometry >= horizon, "ego odometry does not cover the future horizon");
     const auto scene_to_ego = Eigen::Isometry3d(*pose_at(ego.poses_3d, current)).inverse().matrix();
     auto motion = xt::xarray<float>(xt::zeros<float>({kOutputRows, size_t{EGO_HISTORY_DIM}}));
     auto indicators = xt::xarray<float>(xt::zeros<float>({kOutputRows}));
     for (size_t i = 0; i < kOutputRows; ++i) {
-      write_ego_row(motion, indicators, ego, current + 1 + i, i, scene_to_ego, true);
+      write_ego_row(motion, indicators, read_ego_row(ego, current + 1 + i, scene_to_ego), i, true);
     }
 
     TimestampedRows observations;

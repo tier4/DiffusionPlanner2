@@ -12,6 +12,17 @@ import pytest
 from omegaconf import OmegaConf
 
 
+def test_t4scene_rejects_unknown_route_mode(monkeypatch):
+    repo = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(repo))
+    generator = import_module("scripts.dataset.create_h5_dataset")
+    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
+    assert config.route_type == "segment_start"
+    config.route_type = "unknown"
+    with pytest.raises(ValueError, match="invalid route_type"):
+        generator.main.__wrapped__(config)
+
+
 @pytest.fixture
 def export(tmp_path, monkeypatch):
     """Run the exporter with small synthetic inputs and real H5 and Parquet files."""

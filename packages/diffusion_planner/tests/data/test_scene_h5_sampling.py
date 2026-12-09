@@ -53,8 +53,7 @@ def test_window_without_active_route_is_skipped():
     reader.source.frame.assert_called_once_with(
         100,
         reader._map,
-        reader.traffic_light_timeout_s,
-        reader.neighbor_observation_timeout_s,
+        reader._builder_param,
     )
     assert generator.done and generator.failed_frames == 0
     assert generator.warnings == []

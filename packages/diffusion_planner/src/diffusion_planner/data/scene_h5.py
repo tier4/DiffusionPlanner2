@@ -110,6 +110,7 @@ class RosbagFrameReader:
         vehicle_spec: VehicleParameters,
         *,
         frame_interval_s: float = 0.1,
+        route_type: str = "segment_start",
         traffic_light_timeout_s: float = 0.2,
         neighbor_observation_timeout_s: float = 0.3,
         agent_width_offsets: Mapping[str, float] | None = None,
@@ -118,6 +119,7 @@ class RosbagFrameReader:
         import yaml
 
         native = import_module("diffusion_planner_h5")
+        adapter = import_module("diffusion_planner_adapter")
 
         if not math.isfinite(frame_interval_s) or frame_interval_s < 1 / SECOND_NS:
             raise ValueError(
@@ -125,12 +127,21 @@ class RosbagFrameReader:
             )
         validate_timeouts(traffic_light_timeout_s, neighbor_observation_timeout_s)
         self.interval_ns = round(frame_interval_s * SECOND_NS)
-        self.traffic_light_timeout_s = traffic_light_timeout_s
-        self.neighbor_observation_timeout_s = neighbor_observation_timeout_s
+        route_modes = {
+            "ego_start": adapter.RouteType.EGO_START,
+            "segment_start": adapter.RouteType.SEGMENT_START,
+        }
+        if route_type not in route_modes:
+            raise ValueError(f"invalid route_type: {route_type!r}")
+        self._builder_param = adapter.BuilderParam(
+            traffic_light_timeout_s=traffic_light_timeout_s,
+            neighbor_observation_timeout_s=neighbor_observation_timeout_s,
+            route_type=route_modes[route_type],
+        )
         self.bag_path = Path(bag_path)
         self.map_path = Path(map_path)
         self._map = None
-        profile = import_module("diffusion_planner_adapter").window_profile()
+        profile = adapter.window_profile()
         configuration = yaml.safe_load(profile.read_text())
         grid = configuration["grid"]
         self.history_ns = grid["history_steps"] * grid["interval_ns"]
@@ -202,12 +213,7 @@ class RosbagFrameReader:
                 f"Ego odometry does not cover the future horizon at {anchor}"
             )
         self._prepare_map()
-        sample = self.source.frame(
-            anchor,
-            self._map,
-            self.traffic_light_timeout_s,
-            self.neighbor_observation_timeout_s,
-        )
+        sample = self.source.frame(anchor, self._map, self._builder_param)
         if sample is None:
             raise _NoActiveRoute(
                 f"No active route at the odometry receipt for {anchor}"

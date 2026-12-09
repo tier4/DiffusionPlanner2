@@ -66,7 +66,7 @@ public:
   const generation::SceneBuilder &source() const { return *source_; }
 
   py::object frame(int64_t anchor, const RecordedMap &map,
-                   double signal_timeout_s, double neighbor_timeout_s) const {
+                   const dp::BuilderParam param) const {
     auto frame = [&] {
       const py::gil_scoped_release release;
       auto recorded = source_->build_recorded_window_with_route(anchor, {"h5"});
@@ -77,8 +77,7 @@ public:
       scene.map = map.map();
       scene.global_origin_3d = h5::identity;
       scene.ego->shape = shape_;
-      auto sample = dp::build_training_sample(
-          scene, map.context(), signal_timeout_s, neighbor_timeout_s);
+      auto sample = dp::build_training_sample(scene, map.context(), param);
       if (!sample) {
         throw std::invalid_argument(sample.error());
       }

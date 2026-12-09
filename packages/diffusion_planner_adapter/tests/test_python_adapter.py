@@ -4,7 +4,12 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from diffusion_planner_adapter import SceneInputBuilder
+from diffusion_planner_adapter import (
+    BuilderParam,
+    RouteType,
+    SceneInputBuilder,
+    denormalize_trajectory,
+)
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
@@ -63,6 +68,8 @@ def scene():
                     ego_pose_3d=pose,
                     ego_velocity_3d=np.array([1.0, 0.0, 0.0]),
                     angular_velocity_3d=np.zeros(3),
+                    tire_steering_angle=0.0,
+                    turn_indicator=0,
                     odometry_timestamp_ns=timestamp,
                     ego_shape=shape,
                 ),
@@ -87,7 +94,9 @@ def scene():
 
 def test_vehicle_inputs(scene):
     builder = SceneInputBuilder(scene.map)
-    result = builder.build(scene)
+    with pytest.raises(TypeError, match="normalize"):
+        builder.build(scene)
+    result = builder.build(scene, normalize=False)
     tensors = result["tensors"]
     assert {name: value.shape for name, value in tensors.items()} == SHAPES
     assert all(
@@ -96,19 +105,57 @@ def test_vehicle_inputs(scene):
     )
     assert result["selected_track_ids"] == ["ahead"]
     np.testing.assert_allclose(result["ego_to_map"][:3, 3], [13, 0, 0])
-    np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3 / 50, 0])
-    np.testing.assert_allclose(
-        tensors["neighbor_agents_past"][0, -1, :], [10 / 50, 0, 1, 0]
-    )
-    np.testing.assert_allclose(
-        tensors["route_waypoints"][1], [5 / 50, 0, 1, 0], atol=1e-6
-    )
-    np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10 / 15])
-    np.testing.assert_allclose(tensors["goal_pose"], [67 / 50, 0, 1, 0])
+    np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3, 0])
+    np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10, 0, 1, 0])
+    # The default route_type is SEGMENT_START: the waypoints start 13 m behind the ego.
+    np.testing.assert_allclose(tensors["route_waypoints"][1], [-8, 0, 1, 0], atol=1e-6)
+    ego_start = BuilderParam(route_type=RouteType.EGO_START)
+    ego_route = builder.build(scene, param=ego_start, normalize=False)["tensors"]
+    np.testing.assert_allclose(ego_route["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
+    np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+    normalized = builder.build(scene, normalize=True)["tensors"]
+    np.testing.assert_allclose(normalized["goal_pose"], [67 / 50, 0, 1, 0])
+    np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
 
-    raw = builder.build(scene, normalize=False)["tensors"]
-    np.testing.assert_allclose(raw["goal_pose"], [67, 0, 1, 0])
-    np.testing.assert_allclose(raw["lanes_speed_limit"][0], [10])
+
+def test_denormalizes_sampler_trajectory_without_mutating_input():
+    trajectory = np.array([[[0.2, -0.4, 3.0, 4.0]]], dtype=np.float32)
+    original = trajectory.copy()
+    np.testing.assert_allclose(
+        denormalize_trajectory(trajectory), [[[10, -20, 0.6, 0.8]]]
+    )
+    np.testing.assert_array_equal(trajectory, original)
+
+
+def test_builds_full_history_from_a_masked_startup_scene(scene):
+    ego = scene.ego
+    ego.tire_steering_angles[-2] = 0.12
+    ego.turn_indicators[-2] = 2
+    missing = np.arange(len(scene.timestamps_ns)) < scene.current_index - 1
+    for column in (
+        "poses_3d",
+        "velocities_3d",
+        "angular_velocities_3d",
+        "odometry_timestamps_ns",
+        "tire_steering_angles",
+        "turn_indicators",
+    ):
+        values = getattr(ego, column)
+        mask = missing.reshape((-1,) + (1,) * (values.ndim - 1))
+        setattr(
+            ego, column, np.ma.array(values, mask=np.broadcast_to(mask, values.shape))
+        )
+    ego.available = ~missing
+
+    tensors = SceneInputBuilder(scene.map).build(scene, normalize=False)["tensors"]
+    history = tensors["ego_agent_past"]
+    assert history.shape == (31, 7)
+    np.testing.assert_allclose(history[:-1, 0], -0.1)
+    np.testing.assert_allclose(history[:-1, 5], 0.12)
+    np.testing.assert_array_equal(tensors["turn_indicators"][:-1], 2)
+    np.testing.assert_array_equal(history[-1, [0, 5]], 0)
+    assert ego.tire_steering_angles.mask[0]
 
 
 def test_preserve_fresh_tracking_at_the_oldest_history_row(scene):
@@ -148,22 +195,25 @@ def test_reuse_map_with_new_registration(scene):
     origin = np.eye(4)
     origin[0, 3] = 4
     moved = replace(scene, map=replace(scene.map, global_origin_3d=origin))
-    np.testing.assert_allclose(builder.build(moved)["ego_to_map"][:3, 3], [9, 0, 0])
-    np.testing.assert_allclose(builder.build(scene)["ego_to_map"][:3, 3], [13, 0, 0])
+    np.testing.assert_allclose(
+        builder.build(moved, normalize=False)["ego_to_map"][:3, 3], [9, 0, 0]
+    )
+    np.testing.assert_allclose(
+        builder.build(scene, normalize=False)["ego_to_map"][:3, 3], [13, 0, 0]
+    )
 
     other_map = replace(scene.map, lanelet_map=LaneletMap())
     with pytest.raises(ValueError, match="builder's Lanelet2 map"):
-        builder.build(replace(scene, map=other_map))
+        builder.build(replace(scene, map=other_map), normalize=False)
 
 
-def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
+def test_skip_sdk_validation_for_prevalidated_scene(scene):
     builder = SceneInputBuilder(scene.map)
-    baseline = builder.build(scene)["tensors"]
+    starts = np.broadcast_to(np.eye(4), (len(scene.timestamps_ns), 4, 4)).copy()
+    starts[0, 3, 3] = 0.0
+    malformed = replace(scene, start_poses_3d=starts)
 
-    def unexpected_validation(self):
-        raise AssertionError("Scene was already validated")
-
-    monkeypatch.setattr(T4Scene, "validate", unexpected_validation)
-    actual = builder.build(scene, validate=False)["tensors"]
-    for name, value in baseline.items():
-        np.testing.assert_array_equal(actual[name], value)
+    with pytest.raises(ValueError, match="start_poses_3d"):
+        builder.build(malformed, normalize=False)
+    with pytest.raises(ValueError, match="invalid homogeneous row"):
+        builder.build(malformed, validate=False, normalize=False)

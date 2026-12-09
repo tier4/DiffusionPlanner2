@@ -52,7 +52,7 @@ SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
 # chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
 CHUNK_CANDIDATES = 16
 # Change when the producer changes frame selection or the values it writes.
-SHARD_PRODUCER = "t4scene-diffusion-planner-v4"
+SHARD_PRODUCER = "t4scene-diffusion-planner-v5"
 
 hdf5plugin.register(filters="zstd")
 
@@ -167,6 +167,7 @@ def build_t4scene_generator(
         entry.map_path,
         vehicle,
         frame_interval_s=config.frame_interval_s,
+        route_type=config.route_type,
         traffic_light_timeout_s=config.traffic_light_timeout_s,
         neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
         agent_width_offsets=config.agent_width_offsets,
@@ -599,6 +600,9 @@ def process_bag(
 )
 def main(config: DictConfig) -> None:
     """Build H5 shards and one Parquet index per split."""
+    route_type = str(config.route_type)
+    if route_type not in ("ego_start", "segment_start"):
+        raise ValueError(f"invalid route_type: {route_type!r}")
     validate_timeouts(
         float(config.traffic_light_timeout_s),
         float(config.neighbor_observation_timeout_s),
