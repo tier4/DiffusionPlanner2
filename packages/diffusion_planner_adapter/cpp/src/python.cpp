@@ -73,8 +73,8 @@ public:
   }
 
   py::list build_batch(
-    const py::sequence & scenes, const py::function & encode,
-    const BuilderParam param, bool normalize, bool training) const
+    const py::sequence & scenes, const py::function & encode, const BuilderParam param,
+    bool normalize, bool training) const
   {
     // Complete all Python access first. Feature assembly can then keep the GIL
     // released for the entire batch, including the training path.
