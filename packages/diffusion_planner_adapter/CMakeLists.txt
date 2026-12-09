@@ -8,7 +8,50 @@ find_package(Boost REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(xtensor REQUIRED)
 find_package(lanelet2_core REQUIRED)
-find_package(t4scene 0.1.0 EXACT CONFIG REQUIRED)
+if(SKBUILD)
+  # `uv sync` builds the Python wheel. Use installed dependencies when CMake finds them and
+  # fetch the pinned versions only otherwise.
+  set(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON ON)
+  set(CMAKE_INSTALL_RPATH "$ORIGIN")
+  # Keep the build-time paths of non-bundled libraries, such as a ROS Lanelet2 install.
+  set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+  include(FetchContent)
+  # Reuse sources already fetched into the build directory instead of updating them.
+  set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
+
+  find_package(t4scene 0.1.0 EXACT CONFIG QUIET)
+  set(adapter_fetched_t4scene OFF)
+  if(NOT t4scene_FOUND)
+    # Fetched SDK libraries are bundled next to the extension.
+    set(T4SCENE_WITH_MAPS ON)
+    FetchContent_Declare(t4scene
+      GIT_REPOSITORY https://github.com/tier4/T4Scene.git
+      GIT_TAG v0.1.0
+      GIT_SHALLOW TRUE
+      SOURCE_SUBDIR t4scene)
+    FetchContent_MakeAvailable(t4scene)
+    set(adapter_fetched_t4scene ON)
+  endif()
+
+  # Headers from uv's temporary build environment would leave dangling include paths in
+  # compile_commands.json, so pybind11 is not a Python build requirement.
+  find_package(pybind11 2.12 CONFIG QUIET)
+  if(NOT pybind11_FOUND)
+    FetchContent_Declare(pybind11
+      GIT_REPOSITORY https://github.com/pybind/pybind11.git
+      GIT_TAG v3.0.1
+      GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(pybind11)
+  endif()
+  message(STATUS "t4scene fetched: ${adapter_fetched_t4scene}, pybind11 found: ${pybind11_FOUND}")
+
+  # Expose the compilation database where clangd looks for it: <package>/build/.
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build")
+  file(CREATE_LINK "${CMAKE_BINARY_DIR}/compile_commands.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/build/compile_commands.json" SYMBOLIC)
+else()
+  find_package(t4scene 0.1.0 EXACT CONFIG REQUIRED)
+endif()
 
 add_library(${PROJECT_NAME} SHARED
   cpp/src/map.cpp
@@ -47,9 +90,11 @@ if(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
   if(NOT TARGET t4scene::protobuf_maps)
     message(FATAL_ERROR "The Python interface needs t4scene built with -DT4SCENE_WITH_MAPS=ON")
   endif()
-  find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
-  find_package(pybind11 CONFIG REQUIRED)
-  if(pybind11_VERSION VERSION_LESS "2.12")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
+  if(NOT SKBUILD)
+    find_package(pybind11 CONFIG REQUIRED)
+  endif()
+  if(pybind11_FOUND AND pybind11_VERSION VERSION_LESS "2.12")
     message(FATAL_ERROR "The Python interface needs pybind11 >= 2.12 for NumPy 2 support")
   endif()
 
@@ -71,11 +116,23 @@ if(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
     endif()
   endif()
   target_compile_definitions(_native PRIVATE DP2_ADAPTER_BUILD_REVISION="${adapter_git_revision}")
-  set(python_package_dir
-    "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/${PROJECT_NAME}")
-  install(FILES python/${PROJECT_NAME}/__init__.py DESTINATION "${python_package_dir}")
-  install(TARGETS _native LIBRARY DESTINATION "${python_package_dir}")
-  install(FILES config/window.yaml DESTINATION "${python_package_dir}")
+  if(SKBUILD)
+    # The wheel root is site-packages. Only the `python` component goes into the wheel.
+    set(python_package_dir "${PROJECT_NAME}")
+    install(TARGETS ${PROJECT_NAME}
+      LIBRARY DESTINATION "${python_package_dir}" COMPONENT python)
+    if(adapter_fetched_t4scene)
+      install(TARGETS t4scene_protobuf t4scene_protobuf_maps
+        LIBRARY DESTINATION "${python_package_dir}" COMPONENT python NAMELINK_SKIP)
+    endif()
+  else()
+    set(python_package_dir
+      "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/${PROJECT_NAME}")
+  endif()
+  install(FILES python/${PROJECT_NAME}/__init__.py DESTINATION "${python_package_dir}"
+    COMPONENT python)
+  install(TARGETS _native LIBRARY DESTINATION "${python_package_dir}" COMPONENT python)
+  install(FILES config/window.yaml DESTINATION "${python_package_dir}" COMPONENT python)
 endif()
 
 option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)

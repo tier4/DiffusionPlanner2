@@ -84,6 +84,31 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
+### Build with uv
+
+In the DP2 workspace, `uv sync --extra adapter` builds and installs the binding.
+A plain `uv sync` leaves it out and uninstalls it. When CMake does not find the
+T4Scene v0.1.0 C++ SDK, the build fetches it and bundles its libraries, so no
+separate SDK install or `LD_LIBRARY_PATH` is needed. An installed SDK must be
+built with `-DT4SCENE_WITH_MAPS=ON` and stay loadable at run time. pybind11 2.12
+or later is likewise used when found and fetched otherwise. The other C++
+dependencies listed above, the Protobuf compiler and C++ library, and OpenSSL
+must be installed on the system. Make Lanelet2 findable by CMake first, for
+example by sourcing a ROS environment; the extension remembers that Lanelet2
+location at run time.
+
+```sh
+source /opt/ros/humble/setup.bash
+uv sync --extra adapter
+```
+
+`uv sync --extra adapter` rebuilds the binding when its C++ sources or the
+checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,
+where `compile_commands.json` is linked for clangd. Fetched sources stay in that
+build directory and are reused. Delete it to pick up a newly installed SDK.
+
+### Build with CMake
+
 For the Python binding, add `-DT4SCENE_WITH_MAPS=ON` when configuring the C++ SDK
 above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
