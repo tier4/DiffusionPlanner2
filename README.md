@@ -138,6 +138,10 @@ history gaps for tracks selected at the anchor. The recorded-window SDK keeps
 its existing anchor selection, receipt cutoff for inputs, and future-label
 sampling.
 
+The T4Scene window profile sets the traffic-light observation age to 200 ms.
+Set `traffic_light_timeout_s` to a shorter value to tighten that limit in the
+Scene generator. The H5 metadata records the effective limit.
+
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
 It skips recordings missing required inputs or declaring an incompatible topic
 type or serialization format, and records their paths and failure reasons.

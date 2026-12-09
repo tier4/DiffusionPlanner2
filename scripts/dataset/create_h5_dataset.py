@@ -115,7 +115,7 @@ class WorkerConfig:
     frame_interval_s: float
     min_travel_distance: float
     topic_drop_thresholds: dict[str, float]
-    traffic_light_timeout_s: float
+    traffic_light_timeout_s: float | None
     neighbor_observation_timeout_s: float
     route_type: str
     backend: str
@@ -394,7 +394,11 @@ def _open_h5(
     file.attrs["source_map_path"] = entry.map_path
     file.attrs["pose_frame_id"] = generator.pose_frame_id
     file.attrs["frame_interval_s"] = config.frame_interval_s
-    file.attrs["traffic_light_timeout_s"] = config.traffic_light_timeout_s
+    file.attrs["traffic_light_timeout_s"] = (
+        generator.traffic_light_timeout_s
+        if config.backend == "t4scene"
+        else config.traffic_light_timeout_s
+    )
     file.attrs["neighbor_observation_timeout_s"] = config.neighbor_observation_timeout_s
     file.attrs["route_type"] = config.route_type
     file.attrs["agent_width_offsets"] = json.dumps(config.agent_width_offsets)
@@ -667,11 +671,16 @@ def main(config: DictConfig) -> None:
         raise ValueError(f"backend must be legacy or t4scene: {backend!r}")
     if route_type not in ("ego_start", "segment_start"):
         raise ValueError(f"invalid route_type: {route_type!r}")
+    traffic_light_timeout_s = config.traffic_light_timeout_s
+    if traffic_light_timeout_s is not None:
+        traffic_light_timeout_s = float(traffic_light_timeout_s)
     if backend == "t4scene":
         validate_timeouts(
-            float(config.traffic_light_timeout_s),
+            traffic_light_timeout_s,
             float(config.neighbor_observation_timeout_s),
         )
+    elif traffic_light_timeout_s is None:
+        traffic_light_timeout_s = 0.2
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
@@ -701,10 +710,19 @@ def main(config: DictConfig) -> None:
                     raise RuntimeError(
                         f"an H5 export is already using {directory} for {split}"
                     ) from error
-        export_h5(config, root, output_root, index_root, requested_splits)
+        export_h5(
+            config,
+            root,
+            output_root,
+            index_root,
+            requested_splits,
+            traffic_light_timeout_s,
+        )
 
 
-def export_h5(config, root, output_root, index_root, requested_splits):
+def export_h5(
+    config, root, output_root, index_root, requested_splits, traffic_light_timeout_s
+):
     """Generate one export while holding the output and index directory locks."""
     backend = str(config.backend)
     entries = discover_bags(
@@ -753,6 +771,7 @@ def export_h5(config, root, output_root, index_root, requested_splits):
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
+    settings["traffic_light_timeout_s"] = traffic_light_timeout_s
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)
     plan_id = hashlib.sha256(
@@ -802,7 +821,7 @@ def export_h5(config, root, output_root, index_root, requested_splits):
                 str(topic): float(limit)
                 for topic, limit in config.topic_drop_thresholds.items()
             },
-            traffic_light_timeout_s=float(config.traffic_light_timeout_s),
+            traffic_light_timeout_s=traffic_light_timeout_s,
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
             route_type=str(config.route_type),
             backend=backend,
