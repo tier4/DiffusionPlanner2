@@ -32,7 +32,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -73,8 +72,7 @@ const std::set<std::string> ACCEPTABLE_LANE_SUBTYPES = {
 std::vector<LanePoint> interpolate_points(const std::vector<LanePoint> & input, size_t num_points)
 {
   if (input.size() < 2 || num_points < 2) {
-    std::cerr << "Need at least 2 input points\n";
-    return input;
+    throw std::invalid_argument("Lanelet resampling requires at least two input and output points");
   }
   // Step 1: Compute cumulative distances
   std::vector<double> arc_lengths(input.size(), 0.0);
@@ -755,8 +753,8 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
 
   struct ColWithDistance
   {
-    int64_t index;           //!< Column index in the input matrix.
-    float distance_squared;  //!< Squared distance from the center.
+    int64_t index;
+    float distance;
   };
 
   auto to_ego_frame = [&](const LanePoint & point) {
@@ -798,15 +796,15 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
     // Note: Because the last point (centerline.size() - 1) of the centerline is the same as the
     // first point of the next segment, we use (centerline.size() - 2) to avoid obtaining the same
     // distance for adjacent segments.
-    const float distance_squared = std::min(
+    const float distance = std::min(
       calc_distance(centerline_in_ego_frame.front()),
       calc_distance(centerline_in_ego_frame[centerline.size() - 2]));
-    distances.push_back({static_cast<int64_t>(i), distance_squared});
+    distances.push_back({static_cast<int64_t>(i), distance});
   }
 
   // Step 2: Sort indices by distance
-  std::sort(distances.begin(), distances.end(), [](const auto & a, const auto & b) {
-    return a.distance_squared < b.distance_squared;
+  std::stable_sort(distances.begin(), distances.end(), [](const auto & a, const auto & b) {
+    return a.distance < b.distance;
   });
 
   // Step 3: Select indices that are inside the mask
@@ -900,9 +898,20 @@ LaneSegmentContext::create_tensor_data_from_indices(
   return {std::move(tensor_data), std::move(lane_type_tensor), std::move(speed_limit_tensor)};
 }
 
+std::optional<RouteType> parse_route_type(const std::string & value)
+{
+  if (value == "ego_start") {
+    return RouteType::EgoStart;
+  }
+  if (value == "segment_start") {
+    return RouteType::SegmentStart;
+  }
+  return std::nullopt;
+}
+
 xt::xarray<float> LaneSegmentContext::create_route_waypoint_tensor(
   const Eigen::Matrix4d & transform_matrix, const std::vector<int64_t> & segment_indices,
-  const int64_t num_waypoints, const double spacing_m) const
+  const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const
 {
   std::vector<Eigen::Vector2d> line;
   line.reserve(segment_indices.size() * static_cast<size_t>(POINTS_PER_SEGMENT));
@@ -920,11 +929,12 @@ xt::xarray<float> LaneSegmentContext::create_route_waypoint_tensor(
       line.emplace_back(transformed.x(), transformed.y());
     }
   }
-  return sample_route_waypoints(line, num_waypoints, spacing_m);
+  return sample_route_waypoints(line, num_waypoints, spacing_m, route_type);
 }
 
 xt::xarray<float> sample_route_waypoints(
-  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m)
+  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m,
+  const RouteType route_type)
 {
   constexpr int64_t cos_index = 2;
   constexpr int64_t sin_index = 3;
@@ -943,23 +953,26 @@ xt::xarray<float> sample_route_waypoints(
     arc[i + 1] = arc[i] + (line[i + 1] - line[i]).norm();
   }
 
-  // The ego stands where the origin projects onto the nearest line part (the first one on a tie)
-  double nearest_distance = std::numeric_limits<double>::infinity();
-  double ego_arc = 0.0;
-  for (size_t i = 0; i < num_parts; ++i) {
-    const Eigen::Vector2d step = line[i + 1] - line[i];
-    const double t =
-      std::clamp(-line[i].dot(step) / std::max(step.squaredNorm(), epsilon), 0.0, 1.0);
-    const double distance = (line[i] + t * step).norm();
-    if (distance < nearest_distance) {
-      nearest_distance = distance;
-      ego_arc = arc[i] + t * (arc[i + 1] - arc[i]);
+  // SegmentStart starts at the first point of the line. EgoStart starts where the origin
+  // projects onto the nearest line part (the first one on a tie).
+  double start_arc = 0.0;
+  if (route_type == RouteType::EgoStart) {
+    double nearest_distance = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < num_parts; ++i) {
+      const Eigen::Vector2d step = line[i + 1] - line[i];
+      const double t =
+        std::clamp(-line[i].dot(step) / std::max(step.squaredNorm(), epsilon), 0.0, 1.0);
+      const double distance = (line[i] + t * step).norm();
+      if (distance < nearest_distance) {
+        nearest_distance = distance;
+        start_arc = arc[i] + t * (arc[i + 1] - arc[i]);
+      }
     }
   }
 
   size_t part = 0;
   for (int64_t k = 0; k < num_waypoints; ++k) {
-    const double target = ego_arc + static_cast<double>(k) * spacing_m;
+    const double target = start_arc + static_cast<double>(k) * spacing_m;
     if (target >= arc.back()) {
       break;  // The route ends before this waypoint: it and the ones after it stay zero
     }
@@ -1022,7 +1035,7 @@ xt::xarray<float> create_polyline_tensor(
     selected.push_back({std::move(transformed), min_distance});
   }
 
-  std::sort(
+  std::stable_sort(
     selected.begin(), selected.end(),
     [](const PolylineWithDistance & a, const PolylineWithDistance & b) {
       return a.min_distance < b.min_distance;

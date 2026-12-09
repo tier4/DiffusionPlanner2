@@ -11,10 +11,12 @@ from t4scene.data.map import MapData
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 from . import _native
-from ._native import BUILD_REVISION, TrafficLightFuture
+from ._native import BUILD_REVISION, BuilderParam, RouteType, TrafficLightFuture
 
 __all__ = [
     "BUILD_REVISION",
+    "BuilderParam",
+    "RouteType",
     "SceneInput",
     "SceneInputBuilder",
     "TrafficLightFuture",
@@ -69,16 +71,14 @@ class SceneInputBuilder:
         self,
         scene: T4Scene,
         *,
-        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
-        traffic_light_timeout_s: float = 0.2,
+        param: BuilderParam | None = None,
         validate: bool = True,
         normalize: bool,
     ) -> SceneInput:
         """Build raw or normalized window features as requested by the caller."""
         return self.build_batch(
             (scene,),
-            traffic_light_future=traffic_light_future,
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            param=param,
             validate=validate,
             normalize=normalize,
         )[0]
@@ -87,8 +87,7 @@ class SceneInputBuilder:
         self,
         scenes: Sequence[T4Scene],
         *,
-        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
-        traffic_light_timeout_s: float = 0.2,
+        param: BuilderParam | None = None,
         validate: bool = True,
         normalize: bool,
     ) -> list[SceneInput]:
@@ -96,8 +95,7 @@ class SceneInputBuilder:
         return self._builder.build_batch(
             [self._observations(scene, validate) for scene in scenes],
             self._encode,
-            traffic_light_future=traffic_light_future,
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            param=param or BuilderParam(),
             normalize=normalize,
         )
 
@@ -105,18 +103,16 @@ class SceneInputBuilder:
         self,
         scene: T4Scene,
         *,
-        traffic_light_timeout_s: float = 0.2,
-        neighbor_observation_timeout_s: float = 0.3,
+        param: BuilderParam | None = None,
         validate: bool = True,
     ) -> SceneInput:
         """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
         return self._builder.build_batch(
             [self._observations(scene, validate)],
             self._encode,
-            traffic_light_future=TrafficLightFuture.RECORDED,
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            param=param or BuilderParam(),
             normalize=False,
-            neighbor_observation_timeout_s=neighbor_observation_timeout_s,
+            training=True,
         )[0]
 
     def _observations(self, scene: T4Scene, validate: bool) -> T4Scene:

@@ -203,8 +203,7 @@ TEST(MapLaneSelectionTest, PreservesMapIterationOrderBeforeTheDistanceSort)
     }
   }
   ASSERT_EQ(expected.size(), tied_count);
-  // The original full scan fed these tied distances to std::sort in map order.
-  std::sort(expected.begin(), expected.end(), [](int64_t, int64_t) { return false; });
+  // Equal distances keep the order in which the map provides the segments.
   expected.resize(NUM_SEGMENTS_IN_LANE);
   EXPECT_EQ(
     context.select_lane_segment_indices(Eigen::Matrix4d::Identity(), NUM_SEGMENTS_IN_LANE),

@@ -4,7 +4,12 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from diffusion_planner_adapter import SceneInputBuilder, denormalize_trajectory
+from diffusion_planner_adapter import (
+    BuilderParam,
+    RouteType,
+    SceneInputBuilder,
+    denormalize_trajectory,
+)
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
@@ -104,7 +109,12 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(result["ego_to_map"][:3, 3], [13, 0, 0])
     np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3, 0])
     np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10, 0, 1, 0])
-    np.testing.assert_allclose(tensors["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(tensors["route_waypoints"][0], [-13, 0, 1, 0], atol=1e-6)
+    ego_start = BuilderParam(route_type=RouteType.EGO_START)
+    projected = builder.build_batch([scene], param=ego_start, normalize=False)[0]
+    np.testing.assert_allclose(
+        projected["tensors"]["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6
+    )
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
     normalized = builder.build(scene, normalize=True)["tensors"]
@@ -228,17 +238,16 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
         SceneInputBuilder(scene.map, map_resource=resource)
 
 
-def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
+def test_skip_sdk_validation_for_prevalidated_scene(scene):
     builder = SceneInputBuilder(scene.map)
-    baseline = builder.build(scene, normalize=False)["tensors"]
+    starts = np.broadcast_to(np.eye(4), (len(scene.timestamps_ns), 4, 4)).copy()
+    starts[0, 3, 3] = 0.0
+    malformed = replace(scene, start_poses_3d=starts)
 
-    def unexpected_validation(self):
-        raise AssertionError("Scene was already validated")
-
-    monkeypatch.setattr(T4Scene, "validate", unexpected_validation)
-    actual = builder.build(scene, validate=False, normalize=False)["tensors"]
-    for name, value in baseline.items():
-        np.testing.assert_array_equal(actual[name], value)
+    with pytest.raises(ValueError, match="start_poses_3d"):
+        builder.build(malformed, normalize=False)
+    with pytest.raises(ValueError, match="invalid homogeneous row"):
+        builder.build(malformed, validate=False, normalize=False)
 
 
 def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch):

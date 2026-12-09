@@ -14,7 +14,6 @@
 
 #pragma once
 
-#include <tl/expected.hpp>
 #include <xtensor/xarray.hpp>
 
 #include <string>
@@ -24,7 +23,6 @@ namespace diffusion_planner::adapter
 {
 
 using TensorMap = std::unordered_map<std::string, xt::xarray<float>>;
-using TensorMapResult = tl::expected<TensorMap, std::string>;
 
 /// Apply the fixed scales used by the Python training dataset.
 void normalize_input_data(TensorMap & input_data_map);
