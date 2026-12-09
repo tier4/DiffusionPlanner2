@@ -114,7 +114,9 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   // A subsequent ego pose can be far from the current decision pose.
   scene.ego->poses_3d->set((current_index + 1) * 16 + 3, 1000.0);
 
-  const auto result = build_scene_input(scene, *context);
+  BuilderParam param;
+  param.route_type = RouteType::EgoStart;
+  const auto result = build_scene_input(scene, *context, param);
   ASSERT_TRUE(result.has_value()) << result.error();
   EXPECT_DOUBLE_EQ(result->ego_to_map(0, 3), 5.0);
   EXPECT_FLOAT_EQ(result->tensors.at("goal_pose")(0), 19.0);

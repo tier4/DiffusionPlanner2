@@ -39,8 +39,8 @@ struct BuilderParam
   /// Training only: a future neighbor row whose latest observation is older than this stays
   /// empty [s].
   double neighbor_observation_timeout_s{0.3};
-  /// Where route_waypoints start.
-  RouteType route_type{RouteType::EgoStart};
+  /// Where route_waypoints start. SegmentStart matches the dataset generator's default.
+  RouteType route_type{RouteType::SegmentStart};
 };
 
 struct SceneInputBuilderOutput

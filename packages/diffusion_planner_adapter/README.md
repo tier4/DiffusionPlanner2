@@ -195,12 +195,13 @@ the decision anchor by default. Set `traffic_light_future` to
 to use 80 recorded future rows for traffic lights. Other inputs do not read
 those future rows. Training samples always use the recorded rows.
 
-`route_type` sets where `route_waypoints` start: `RouteType::EgoStart` (the
-default) at the ego's projection on the route, or `RouteType::SegmentStart` at
-the start of the ego's route segment (`RouteType.EGO_START` and
-`RouteType.SEGMENT_START` in Python). They correspond to `"ego_start"` and
-`"segment_start"` of the `route_type` parameter of `ml_planner_data` and the
-ml_planner node.
+`route_type` sets where `route_waypoints` start: `RouteType::SegmentStart`
+(the default) at the start of the ego's route segment, or `RouteType::EgoStart`
+at the ego's projection on the route (`RouteType.SEGMENT_START` and
+`RouteType.EGO_START` in Python). They correspond to `"segment_start"` and
+`"ego_start"` of the `route_type` parameter of `ml_planner_data` and the
+ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
+node defaults to `"ego_start"`.
 
 The Scene generator selects the groups available in each traffic-light row.
 The adapter does not fill missing groups from other rows. It checks freshness
