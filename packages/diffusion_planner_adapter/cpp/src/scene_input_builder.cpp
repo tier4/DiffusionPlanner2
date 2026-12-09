@@ -654,6 +654,9 @@ SceneInputBuilderResult build_scene_input(
 
     require(
       scene.map.has_value() && scene.ego.has_value(), "T4Scene requires a map and ego history");
+    require(
+      scene.map->has_elevation.has_value(), "T4Scene map requires an explicit has_elevation flag");
+    const bool has_elevation = *scene.map->has_elevation;
     const auto ego_pose = pose_at(scene.ego->poses_3d, current);
     require(
       ego_pose && value_at(scene.ego->available, current).value_or(true),
@@ -663,15 +666,14 @@ SceneInputBuilderResult build_scene_input(
     // A planar map ignores height. A map with elevation needs the ego height to select
     // the lanes on its level.
     require(
-      !scene.map->has_elevation.value_or(true) || pose_height_known(scene.ego->poses_3d, current),
+      !has_elevation || pose_height_known(scene.ego->poses_3d, current),
       "T4Scene ego height is unknown for a map with elevation");
 
     const Eigen::Matrix4d ego_to_map = scene_to_map(scene) * *ego_pose;
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
     const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
-    // An unspecified elevation flag uses the same 3D projection as an explicit true flag.
-    if (!scene.map->has_elevation.value_or(true)) {
+    if (!has_elevation) {
       // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
       // every in-range map feature eligible for the same-level selection.
       map_to_ego.setIdentity();

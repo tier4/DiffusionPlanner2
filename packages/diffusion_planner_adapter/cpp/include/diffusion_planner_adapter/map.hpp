@@ -126,6 +126,7 @@ public:
   explicit LaneSegmentContext(const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr);
 
   /// Select up to max_segments (nonnegative) from the preferred lane IDs in route order.
+  /// With a positive limit, a nonempty route must have at least one lane with map geometry.
   std::vector<int64_t> select_route_segment_indices(
     const std::vector<lanelet::Id> & preferred_lane_ids, const Eigen::Matrix4d & transform_matrix,
     double center_x, double center_y, double center_yaw, int64_t max_segments) const;
