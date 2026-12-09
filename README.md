@@ -115,13 +115,9 @@ uv pip install ros2_ws/src/deps/T4Scene
 ```
 
 The ROS workspace installs the native rosbag binding alongside the adapter.
-The manifest imports only the repositories needed for H5 export. If you already
-imported the old manifest, use a fresh checkout to avoid retaining the old source
-repositories in `ros2_ws/src/deps`. Run the H5 writer from the active environment.
-
-Remove the old `backend` override from export commands. Existing format-7
-datasets remain readable for training. Use a fresh output root or
-`overwrite=true` to regenerate legacy shards.
+The manifest imports only the repositories needed for H5 export. Run the H5
+writer from the active environment. Existing format-7 datasets remain readable
+for training.
 
 The T4Scene generator samples a 3.6-second history grid. The model receives
 30 history rows and the anchor at 10 Hz. The existing tracking resampling

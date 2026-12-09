@@ -214,9 +214,9 @@ those future rows. Training samples always use the recorded rows.
 (the default) at the start of the ego's route segment, or `RouteType::EgoStart`
 at the ego's projection on the route (`RouteType.SEGMENT_START` and
 `RouteType.EGO_START` in Python). They correspond to `"segment_start"` and
-`"ego_start"` of the `route_type` parameter of `ml_planner_data` and the
-ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
-node defaults to `"ego_start"`.
+`"ego_start"` of the `route_type` parameter of the Autoware inference node
+(`autoware_ml_planner` in pilot_auto_planning). The default follows
+`create_h5_dataset.yaml`; the inference node defaults to `"ego_start"`.
 
 The Scene generator selects the groups available in each traffic-light row.
 The bundled online and offline profiles use `resampling.traffic_lights.max_age_ns`
