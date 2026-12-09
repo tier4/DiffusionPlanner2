@@ -157,6 +157,16 @@ TEST_F(LaneletEdgeCaseTest, ConvertZeroLengthLanelet)
   EXPECT_GE(segments.lane_segments[0].centerline.size(), 2);
 }
 
+TEST_F(LaneletEdgeCaseTest, RejectSinglePointLaneletCenterline)
+{
+  auto lanelet = createLanelet(
+    createLineString({{0, 2, 0}, {10, 2, 0}}), createLineString({{0, -2, 0}, {10, -2, 0}}),
+    {{"subtype", "road"}});
+  lanelet.setCenterline(createLineString({{5, 0, 0}}));
+  lanelet_map_ptr_->add(lanelet);
+  EXPECT_THROW(convert_to_internal_lanelet_map(lanelet_map_ptr_), std::invalid_argument);
+}
+
 // Test edge case: Very large number of interpolation points
 TEST_F(LaneletEdgeCaseTest, ConvertLaneletManyInterpolationPoints)
 {

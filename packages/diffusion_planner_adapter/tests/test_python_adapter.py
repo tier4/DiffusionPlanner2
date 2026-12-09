@@ -207,14 +207,15 @@ def test_reuse_map_with_new_registration(scene):
         builder.build(replace(scene, map=other_map), normalize=False)
 
 
-def test_skip_sdk_validation_for_prevalidated_scene(scene, monkeypatch):
+def test_skip_sdk_validation_for_prevalidated_scene(scene):
     builder = SceneInputBuilder(scene.map)
     baseline = builder.build(scene, normalize=False)["tensors"]
+    starts = np.broadcast_to(np.eye(4), (len(scene.timestamps_ns), 4, 4)).copy()
+    starts[0, 3, 3] = 0.0
+    malformed = replace(scene, start_poses_3d=starts)
 
-    def unexpected_validation(self):
-        raise AssertionError("Scene was already validated")
-
-    monkeypatch.setattr(T4Scene, "validate", unexpected_validation)
-    actual = builder.build(scene, validate=False, normalize=False)["tensors"]
+    with pytest.raises(ValueError, match="start_poses_3d"):
+        builder.build(malformed, normalize=False)
+    actual = builder.build(malformed, validate=False, normalize=False)["tensors"]
     for name, value in baseline.items():
         np.testing.assert_array_equal(actual[name], value)

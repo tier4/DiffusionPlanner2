@@ -49,7 +49,7 @@ public:
   }
 
   py::dict build(
-    const py::bytes & scene, const BuilderParam & param, bool normalize, bool training) const
+    const py::bytes & scene, const BuilderParam param, bool normalize, bool training) const
   {
     const auto bytes = std::string(scene);
     const auto output = [&] {

@@ -18,6 +18,7 @@
 #include "diffusion_planner_adapter/tensor.hpp"
 
 #include <t4_scene/scene.hpp>
+#include <tl/expected.hpp>
 
 #include <memory>
 #include <string>

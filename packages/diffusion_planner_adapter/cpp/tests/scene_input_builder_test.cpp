@@ -248,6 +248,12 @@ TEST(SceneInputBuilder, SharesVehicleStateRequirementsBetweenInferenceAndTrainin
   const auto future = build_training_sample(scene, *context);
   ASSERT_FALSE(future.has_value());
   EXPECT_EQ(future.error(), "T4Scene ego row is missing its turn indicator");
+
+  scene.ego->turn_indicators->set_mask(std::vector<uint8_t>(sample_count));
+  std::vector<uint8_t> missing_pose(sample_count * 16);
+  std::fill_n(missing_pose.begin() + (current_index - 1) * 16, 16, 1);
+  scene.ego->poses_3d->set_mask(std::move(missing_pose));
+  check_shared_failure("T4Scene ego history is missing an interior pose");
 }
 
 TEST(SceneInputBuilder, RequiresAnOdometryStampThatCoversTheTrainingHorizon)
@@ -503,6 +509,68 @@ TEST(SceneInputBuilder, PreservesMeasuredCylinderSides)
   EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"cylinder"}));
   EXPECT_FLOAT_EQ(result->tensors.at("agent_shape")(0, 0), 0.65F);
   EXPECT_FLOAT_EQ(result->tensors.at("agent_shape")(0, 1), 1.15F);
+}
+
+TEST(SceneInputBuilder, RotatesGoalRouteActorAndMotionIntoTheDecisionFrame)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.map->global_origin_3d =
+    t4scene::Transform3D{0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto row = current_index;
+  auto & pose = *scene.ego->poses_3d;
+  pose.set(row * 16, 0.0);
+  pose.set(row * 16 + 1, -1.0);
+  pose.set(row * 16 + 3, 0.0);
+  pose.set(row * 16 + 4, 1.0);
+  pose.set(row * 16 + 5, 0.0);
+  pose.set(row * 16 + 7, 5.0);
+  scene.ego->velocities_3d->set(row * 3, 0.0);
+  scene.ego->velocities_3d->set(row * 3 + 1, 2.0);
+  scene.ego->angular_velocities_3d->set(row * 3 + 2, -0.3);
+  scene.goal_poses_3d->set(row * 16 + 3, 0.0);
+  scene.goal_poses_3d->set(row * 16 + 7, 20.0);
+
+  auto & annotations = scene.annotations.emplace();
+  annotations.available = t4scene::Array<bool>({sample_count});
+  annotations.available.set(row, true);
+  annotations.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
+  annotations.timestamps_ns->set(row, scene.timestamps_ns.at(row) + 1);
+  annotations.box_offsets.emplace(std::vector<uint64_t>{sample_count + 1});
+  for (size_t i = row + 1; i <= sample_count; ++i) {
+    annotations.box_offsets->set(i, 1);
+  }
+  auto & actor = annotations.values.boxes.emplace();
+  actor.positions = t4scene::Array<double>::from_values({2.0, 12.0, 0.0}, {1, 3});
+  actor.orientations = t4scene::Array<double>::from_values({0.0, 0.0, 0.0, 1.0}, {1, 4});
+  actor.labels = t4scene::Array<int64_t>::from_values({2}, {1});
+  actor.dimensions = t4scene::Array<double>::from_values({2.0, 4.0, 1.5}, {1, 3});
+  actor.track_ids.emplace(1, std::string{"car"});
+
+  BuilderParam param;
+  param.route_type = RouteType::EgoStart;
+  const auto result = build_scene_input(scene, *context, param);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_DOUBLE_EQ(result->ego_to_map(0, 3), 5.0);
+  const auto & goal = result->tensors.at("goal_pose");
+  EXPECT_FLOAT_EQ(goal(0), 15.0F);
+  EXPECT_NEAR(goal(2), 0.0F, 1e-6F);
+  EXPECT_FLOAT_EQ(goal(3), -1.0F);
+  const auto & route = result->tensors.at("route_waypoints");
+  EXPECT_FLOAT_EQ(route(0, 0), 0.0F);
+  EXPECT_FLOAT_EQ(route(1, 0), 5.0F);
+  EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"car"}));
+  const auto & history = result->tensors.at("neighbor_agents_past");
+  EXPECT_FLOAT_EQ(history(0, row, 0), 7.0F);
+  EXPECT_FLOAT_EQ(history(0, row, 1), -2.0F);
+  EXPECT_FLOAT_EQ(history(0, row, 3), -1.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("ego_agent_past")(row, EGO_AGENT_PAST_IDX_YAW_RATE), -0.3F);
+
+  annotations.timestamps_ns->set(row, scene.timestamps_ns.at(row) + 1'001);
+  const auto outside_tolerance = build_scene_input(scene, *context, param);
+  ASSERT_FALSE(outside_tolerance.has_value());
+  EXPECT_EQ(outside_tolerance.error(), "T4Scene observation is ahead of its grid row");
 }
 
 TEST(SceneInputBuilder, ReadsSlicedNeighborPoseColumnsAndMasks)

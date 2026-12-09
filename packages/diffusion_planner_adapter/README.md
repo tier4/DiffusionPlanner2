@@ -173,7 +173,7 @@ validation. The C++ converter still checks the model input requirements.
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
 decision history. This produces 31 model rows from the same masked Scene in
-inference and training. A steering or indicator gap after an observation still
+inference and training. A pose, steering, or indicator gap after an observation
 rejects the window. Reported Unknown indicators and hazards use the model's
 Unknown class. Training also requires odometry coverage through the last future
 row.
@@ -182,7 +182,7 @@ Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
 planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
 which use the full pose and same-level filtering for lane geometry, intersection
 areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
-use the same 3D policy as legacy Lanelet2 preprocessing. Protobuf evaluation
+use the 3D policy. Protobuf evaluation
 loaders validate the flag on the stored Scene.
 
 Both interfaces take their options as a `BuilderParam`: `traffic_light_future`,

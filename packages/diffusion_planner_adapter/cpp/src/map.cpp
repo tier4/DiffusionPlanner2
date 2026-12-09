@@ -32,7 +32,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -73,8 +72,7 @@ const std::set<std::string> ACCEPTABLE_LANE_SUBTYPES = {
 std::vector<LanePoint> interpolate_points(const std::vector<LanePoint> & input, size_t num_points)
 {
   if (input.size() < 2 || num_points < 2) {
-    std::cerr << "Need at least 2 input points\n";
-    return input;
+    throw std::invalid_argument("Lanelet resampling requires at least two input and output points");
   }
   // Step 1: Compute cumulative distances
   std::vector<double> arc_lengths(input.size(), 0.0);
@@ -755,8 +753,8 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
 
   struct ColWithDistance
   {
-    int64_t index;           //!< Column index in the input matrix.
-    float distance_squared;  //!< Squared distance from the center.
+    int64_t index;
+    float distance;
   };
 
   auto to_ego_frame = [&](const LanePoint & point) {
@@ -798,15 +796,15 @@ std::vector<int64_t> LaneSegmentContext::select_lane_segment_indices(
     // Note: Because the last point (centerline.size() - 1) of the centerline is the same as the
     // first point of the next segment, we use (centerline.size() - 2) to avoid obtaining the same
     // distance for adjacent segments.
-    const float distance_squared = std::min(
+    const float distance = std::min(
       calc_distance(centerline_in_ego_frame.front()),
       calc_distance(centerline_in_ego_frame[centerline.size() - 2]));
-    distances.push_back({static_cast<int64_t>(i), distance_squared});
+    distances.push_back({static_cast<int64_t>(i), distance});
   }
 
   // Step 2: Sort indices by distance
-  std::sort(distances.begin(), distances.end(), [](const auto & a, const auto & b) {
-    return a.distance_squared < b.distance_squared;
+  std::stable_sort(distances.begin(), distances.end(), [](const auto & a, const auto & b) {
+    return a.distance < b.distance;
   });
 
   // Step 3: Select indices that are inside the mask
@@ -1037,7 +1035,7 @@ xt::xarray<float> create_polyline_tensor(
     selected.push_back({std::move(transformed), min_distance});
   }
 
-  std::sort(
+  std::stable_sort(
     selected.begin(), selected.end(),
     [](const PolylineWithDistance & a, const PolylineWithDistance & b) {
       return a.min_distance < b.min_distance;

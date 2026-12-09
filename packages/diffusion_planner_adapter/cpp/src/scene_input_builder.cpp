@@ -241,7 +241,9 @@ void add_ego_tensors(
   xt::xarray<float> turn_indicators = xt::zeros<float>({kInputRows});
   for (size_t i = 0; i < kInputRows; ++i) {
     const auto row = current - INPUT_T + i;
-    write_ego_row(history, turn_indicators, rows[row - first], i, row == current);
+    const auto & ego_row = rows[row - first];
+    require(ego_row.pose.has_value(), "T4Scene ego history is missing an interior pose");
+    write_ego_row(history, turn_indicators, ego_row, i, row == current);
   }
   tensors.emplace("ego_agent_past", std::move(history));
   tensors.emplace("turn_indicators", std::move(turn_indicators));
@@ -473,34 +475,31 @@ std::vector<std::string> add_neighbor_tensors(
     // The producer has already checked tracking freshness for each available row.
     rows =
       observation_rows(scene, first, current, annotations.available, annotations.timestamps_ns);
-    rows.erase(rows.upper_bound(anchor), rows.end());
     const auto current_stamp =
       measurement_time(value_at(annotations.timestamps_ns, current), anchor);
-    if (current_stamp <= anchor) {
-      rows.insert_or_assign(current_stamp, current);
-      std::vector<AgentCandidate> candidates;
-      std::unordered_set<std::string> seen;
-      const auto select = [&](const auto & group, const size_t i) {
-        if (auto candidate = candidate_at(group, i, scene_to_ego)) {
-          if (seen.insert(candidate->track_id).second) {
-            candidates.push_back(std::move(*candidate));
-          }
+    rows.insert_or_assign(current_stamp, current);
+    std::vector<AgentCandidate> candidates;
+    std::unordered_set<std::string> seen;
+    const auto select = [&](const auto & group, const size_t i) {
+      if (auto candidate = candidate_at(group, i, scene_to_ego)) {
+        if (seen.insert(candidate->track_id).second) {
+          candidates.push_back(std::move(*candidate));
         }
-      };
-      visit_group(annotations.values.boxes, annotations.box_offsets, current, select);
-      visit_group(annotations.values.cylinders, annotations.cylinder_offsets, current, select);
-      std::stable_sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
-        return a.distance < b.distance;
-      });
-      candidates.resize(std::min(kNeighbors, candidates.size()));
-
-      for (size_t i = 0; i < candidates.size(); ++i) {
-        const auto & agent = candidates[i];
-        track_ids.push_back(agent.track_id);
-        shapes(i, 0) = agent.width;
-        shapes(i, 1) = agent.length;
-        labels(i, agent.label) = 1.0F;
       }
+    };
+    visit_group(annotations.values.boxes, annotations.box_offsets, current, select);
+    visit_group(annotations.values.cylinders, annotations.cylinder_offsets, current, select);
+    std::stable_sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
+      return a.distance < b.distance;
+    });
+    candidates.resize(std::min(kNeighbors, candidates.size()));
+
+    for (size_t i = 0; i < candidates.size(); ++i) {
+      const auto & agent = candidates[i];
+      track_ids.push_back(agent.track_id);
+      shapes(i, 0) = agent.width;
+      shapes(i, 1) = agent.length;
+      labels(i, agent.label) = 1.0F;
     }
   }
   // Online and training both hold the last pose through history gaps for anchor tracks.
@@ -663,7 +662,7 @@ SceneInputBuilderResult build_scene_input(
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
     const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
-    // Legacy Lanelet2 inputs used 3D geometry without a separate elevation flag.
+    // An unspecified elevation flag uses the same 3D projection as an explicit true flag.
     if (!scene.map->has_elevation.value_or(true)) {
       // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
       // every in-range map feature eligible for the same-level selection.
@@ -698,8 +697,7 @@ SceneInputBuilderResult build_scene_input(
 
     const auto route = current_route_lane_ids(scene);
     const auto route_segments = map_context.select_route_segment_indices(
-      route, map_to_ego, static_cast<float>(ego_to_map(0, 3)), static_cast<float>(ego_to_map(1, 3)),
-      center_yaw, NUM_SEGMENTS_IN_ROUTE);
+      route, map_to_ego, ego_to_map(0, 3), ego_to_map(1, 3), center_yaw, NUM_SEGMENTS_IN_ROUTE);
     tensors.emplace(
       "route_waypoints", map_context.create_route_waypoint_tensor(
                            map_to_ego, route_segments, NUM_ROUTE_WAYPOINTS,
