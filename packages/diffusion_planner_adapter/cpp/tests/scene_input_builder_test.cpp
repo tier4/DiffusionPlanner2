@@ -340,10 +340,6 @@ TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
   scene.map->has_elevation = true;
   const auto elevated = build_scene_input(scene, *context);
   ASSERT_TRUE(elevated.has_value()) << elevated.error();
-  scene.map->has_elevation.reset();
-  const auto legacy = build_scene_input(scene, *context);
-  ASSERT_TRUE(legacy.has_value()) << legacy.error();
-  EXPECT_EQ(legacy->tensors, elevated->tensors);
   for (const auto * key : {"lanes", "road_borders", "stop_lines", "intersection_area"}) {
     const auto & reference = level->tensors.at(key);
     const xt::xarray<float> zeros = xt::zeros<float>(reference.shape());
@@ -351,6 +347,11 @@ TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
     EXPECT_EQ(tilted->tensors.at(key), reference) << key;
     EXPECT_EQ(elevated->tensors.at(key), zeros) << key;
   }
+
+  scene.map->has_elevation.reset();
+  const auto missing_flag = build_scene_input(scene, *context);
+  ASSERT_FALSE(missing_flag.has_value());
+  EXPECT_EQ(missing_flag.error(), "T4Scene map requires an explicit has_elevation flag");
 }
 
 TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)

@@ -190,15 +190,13 @@ observation rejects the window. Reported Unknown indicators and hazards use the 
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
-planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
-which use the full pose and same-level filtering for lane geometry, intersection
-areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
-use the 3D policy. Protobuf evaluation
-loaders validate the flag on the stored Scene. The ego pose may leave its height
-unknown (a planar Scene does). That is accepted for planar maps and rejected for
-maps with elevation. A tracked object with an unknown height takes the anchor
-ego's height. Unknown object x, y or heading still excludes that object.
+The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+`false` for planar maps, which use ego position and heading in XY. Set it to
+`true` for 3D maps, which use the full pose and same-level filtering for lane
+geometry, intersection areas, stop lines and road borders. Planar maps accept a
+missing ego height at the decision row. 3D maps require a known height at that
+row. A tracked object with an unknown height takes the anchor ego's height.
+Unknown object x, y or heading still excludes that object.
 
 Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
 and `route_type` in a `BuilderParam`. Match the route mode and the sampling
