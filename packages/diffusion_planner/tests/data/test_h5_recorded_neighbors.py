@@ -11,7 +11,12 @@ from omegaconf import OmegaConf
 from diffusion_planner.data.h5_layout import read_frame
 
 
-def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "route_type,first_waypoint", [("ego_start", 0.0), ("segment_start", -10.0)]
+)
+def test_recorded_neighbor_history_keeps_support_before_the_grid(
+    tmp_path, monkeypatch, route_type, first_waypoint
+):
     pytest.importorskip("diffusion_planner_h5")
     rosbag = pytest.importorskip("rosbag2_py")
     perception = pytest.importorskip("autoware_perception_msgs.msg")
@@ -172,7 +177,7 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
     config.merge_with(
         {
             "backend": "t4scene",
-            "route_type": "ego_start",
+            "route_type": route_type,
             "root": str(root),
             "output_root": str(output),
             "vehicles_json": str(vehicles),
@@ -194,7 +199,9 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(tmp_path, monke
     with h5py.File(output / bag.relative_to(root) / "frames.h5") as shard:
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]
         assert shard["metadata/x"][:].tolist() == [0.0]
+        assert shard.attrs["route_type"] == route_type
         tensors = read_frame(shard, 0)
+    assert tensors["route_waypoints"][0, 0] == pytest.approx(first_waypoint)
     history = tensors["neighbor_agents_past"]
     assert history.shape[1] == 31
     assert history[0, 0, 0] == pytest.approx(

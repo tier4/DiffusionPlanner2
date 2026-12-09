@@ -10,9 +10,28 @@ from t4scene.data.map import MapData
 from t4scene.protobuf import MapResourceStore
 
 from . import _native
-from ._native import TrafficLightFuture
+from ._native import BUILD_REVISION, BuilderParam, RouteType, TrafficLightFuture
 
-__all__ = ["SceneInput", "SceneInputBuilder", "TrafficLightFuture", "window_profile"]
+__all__ = [
+    "BUILD_REVISION",
+    "BuilderParam",
+    "RouteType",
+    "SceneInput",
+    "SceneInputBuilder",
+    "TrafficLightFuture",
+    "denormalize_trajectory",
+    "window_profile",
+]
+
+
+def denormalize_trajectory(trajectory: np.ndarray) -> np.ndarray:
+    """Restore metric XY and unit heading vectors from the ONNX sampler output."""
+    result = np.array(trajectory, copy=True)
+    result[..., :2] *= _native.POSITION_SCALE
+    heading = result[..., 2:4]
+    norm = np.maximum(np.linalg.norm(heading, axis=-1, keepdims=True), 1e-6)
+    heading /= norm
+    return result
 
 
 def window_profile() -> Path:
@@ -41,34 +60,33 @@ class SceneInputBuilder:
         self,
         scene: T4Scene,
         *,
-        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
-        traffic_light_timeout_s: float = 0.2,
-        normalize: bool = True,
+        param: BuilderParam | None = None,
         validate: bool = True,
+        normalize: bool,
     ) -> SceneInput:
-        """Build one window's features. Keep recorded signal futures opt-in."""
+        """Build raw or normalized window features as requested by the caller."""
         return self._builder.build(
             self._payload(scene, validate),
-            traffic_light_future,
-            traffic_light_timeout_s,
-            normalize,
+            param=param or BuilderParam(),
+            normalize=normalize,
         )
 
     def build_training(
         self,
         scene: T4Scene,
         *,
-        traffic_light_timeout_s: float = 0.2,
-        neighbor_observation_timeout_s: float = 0.3,
+        param: BuilderParam | None = None,
         validate: bool = True,
     ) -> SceneInput:
-        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
+        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates.
+
+        Future traffic lights are always the recorded rows, whatever param says.
+        """
         return self._builder.build(
             self._payload(scene, validate),
-            TrafficLightFuture.RECORDED,
-            traffic_light_timeout_s,
-            False,
-            neighbor_observation_timeout_s,
+            param=param or BuilderParam(),
+            normalize=False,
+            training=True,
         )
 
     def _payload(self, scene: T4Scene, validate: bool) -> bytes:

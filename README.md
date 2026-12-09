@@ -90,10 +90,10 @@ The dataset format is documented in `docs/h5_dataset_schema.md`.
 
 ### Generate with T4Scene
 
-Use `backend=t4scene` to generate H5 through the standalone adapter. For
-comparison with the legacy converter, set `route_type=ego_start` in both runs and
-use a separate output directory for each. The T4Scene adapter samples route
-waypoints from the ego projection on the route.
+Use `backend=t4scene` to generate H5 through the standalone adapter. Both
+exporters accept `route_type=segment_start` (the default) or
+`route_type=ego_start` (the ego projection). Set the same option for training
+and inference, and use separate output directories when comparing exporters.
 
 Use the ROS distribution's Python. The following commands use Humble, with the
 [T4Scene generation prerequisites](https://github.com/tier4/T4Scene/tree/7385099b8659dab485a3d98ed6e173c5885e8fcc/ros2/t4scene_generation)

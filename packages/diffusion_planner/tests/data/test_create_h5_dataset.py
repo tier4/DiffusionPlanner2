@@ -12,7 +12,7 @@ import pytest
 from omegaconf import OmegaConf
 
 
-def test_t4scene_requires_ego_start(monkeypatch):
+def test_t4scene_rejects_unknown_route_mode(monkeypatch):
     repo = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(repo))
     generator = import_module("scripts.dataset.create_h5_dataset")
@@ -20,9 +20,8 @@ def test_t4scene_requires_ego_start(monkeypatch):
     assert config.backend == "legacy"
     assert config.route_type == "segment_start"
     config.backend = "t4scene"
-    with pytest.raises(
-        ValueError, match="backend=t4scene requires route_type=ego_start"
-    ):
+    config.route_type = "unknown"
+    with pytest.raises(ValueError, match="invalid route_type"):
         generator.main.__wrapped__(config)
 
 

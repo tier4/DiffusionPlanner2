@@ -20,7 +20,7 @@ frame_interval:
   sft_train: ${.train}
   sft_valid: ${.valid}
 jobs: 200
-# Use t4scene with route_type=ego_start to export through the standalone adapter.
+# Use t4scene to export through the standalone adapter.
 backend: legacy
 # Optional cap on the number of bags processed per split.
 limit: null

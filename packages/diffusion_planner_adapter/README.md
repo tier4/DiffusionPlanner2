@@ -3,30 +3,53 @@
 Convert a T4Scene decision window to the 16 unbatched `float32` features for the
 Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value lane
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
-history rows, current longitudinal velocity and yaw rate, vehicle dimensions,
-a loaded Lanelet2 map, a preferred route and a goal. Scene and map
+history grid rows, steering and turn-indicator samples, current longitudinal velocity
+and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
+goal. Scene and map
 registrations are applied per window. Supply identity registrations when they
 already share a world frame.
 
-The C++ converter takes a native Scene and a resolved Lanelet2 map. It selects
-features and transforms coordinates. C++ callers explicitly normalize the
-result. The optional Python binding calls the same converter and returns
-normalized NumPy arrays by default.
+The converter takes a Scene and a resolved Lanelet2 map. It selects features,
+transforms coordinates, and returns raw tensors in C++. Python inference callers
+choose raw or normalized tensors explicitly.
+Inference callers apply DP2's normalization before invoking the model.
 
 ## C++ converter
 
-Build with a C++17 compiler, CMake, the installed T4Scene SDK, Lanelet2 Core,
-Boost, Eigen3, xtensor and tl-expected. Set `CMAKE_PREFIX_PATH` to the install
-prefixes of any dependencies outside the system search path. From the repository root:
+The adapter builds independently of the DP2 ROS workspace. It requires a C++17
+compiler, CMake, Lanelet2 Core, Boost, Eigen3, xtensor, tl-expected, and the
+T4Scene v0.1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
+environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
+
+### Install the T4Scene C++ SDK
+
+If the v0.1.0 SDK is already installed, set `t4scene_prefix` to its install
+prefix and continue to the adapter build. To install the SDK from source, run
+the following from the DP2 repository root. This step requires the Protobuf
+compiler and C++ development library.
 
 ```sh
-cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner -DCMAKE_BUILD_TYPE=Release \
+mkdir -p build
+git clone --depth 1 --branch v0.1.0 \
+  https://github.com/tier4/T4Scene.git build/T4Scene-v0.1.0
+t4scene_prefix="$PWD/build/t4scene-install"
+cmake -S build/T4Scene-v0.1.0/t4scene -B build/t4scene \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
+cmake --build build/t4scene --parallel
+cmake --install build/t4scene
+```
+
+### Build the adapter
+
+```sh
+cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$t4scene_prefix" \
   -DCMAKE_INSTALL_PREFIX="$PWD/install"
 cmake --build build/diffusion_planner --parallel
 cmake --install build/diffusion_planner
 ```
 
-A colcon workspace can also build this CMake package with
+A colcon workspace with the SDK available can also build this package with
 `colcon build --packages-up-to diffusion_planner_adapter`.
 The package installs two sampling profiles under `share/diffusion_planner_adapter/config`.
 `online.yaml` follows the T4Scene online preset for Planning with monotonic
@@ -61,7 +84,8 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
-Build the binding with the T4Scene C++ SDK (`-DT4SCENE_WITH_MAPS=ON`),
+For the Python binding, add `-DT4SCENE_WITH_MAPS=ON` when configuring the C++ SDK
+above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
 
 For standalone evaluation, activate your Python environment and install
@@ -78,12 +102,13 @@ From the repository root, build and install into the active virtual environment.
 ```sh
 cmake -S packages/diffusion_planner_adapter -B build/diffusion_planner_python \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$VIRTUAL_ENV" \
+  -DCMAKE_PREFIX_PATH="$t4scene_prefix" \
   -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
   -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python" \
   -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
 cmake --build build/diffusion_planner_python --parallel
 cmake --install build/diffusion_planner_python
-export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib:$t4scene_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
 The dynamic loader must also be able to find the SDK and Lanelet2 libraries.
@@ -127,28 +152,56 @@ message = t4_scene_pb2.T4Scene.FromString(scene_path.read_bytes())
 scene = T4Scene.from_proto(message, map_resources=resources)
 
 builder = SceneInputBuilder(scene.map)
-result = builder.build(scene)
-batch = {name: array[None, ...] for name, array in result["tensors"].items()}
+model_inputs = builder.build(scene, normalize=True)["tensors"]
+batch = {name: array[None, ...] for name, array in model_inputs.items()}
 print(batch["ego_agent_past"].shape)  # (1, 31, 7)
 ```
 
 Decode further windows from the same map with the same `resources` and reuse
 the builder. Rebuild the context when the geometry changes. Each window supplies
 its own coordinate registration. The [Python adapter tests](tests/test_python_adapter.py)
-also show how to construct a map and window in memory. Pass `normalize=False`
-to `build()` for raw features.
+also show how to construct a map and window in memory. For an ONNX sampler,
+`denormalize_trajectory()` restores the predicted positions in metres and
+normalizes the heading vectors.
+
+The installed Python binding reports the checkout commit selected at CMake
+configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
 Set `validate=False` only for windows that have already passed SDK scene
 validation. The C++ converter still checks the model input requirements.
 
-With `scene.map.has_elevation = false`, all map features use the ego position
-and heading in XY. Maps with elevation use the full pose and the same-level
-filter for lane geometry, intersection areas, stop lines and road borders.
+At startup, T4Scene can leave the oldest history rows masked. The adapter fills
+each ego input field's missing prefix with its earliest valid value from the
+decision history. This produces 31 model rows from the same masked Scene in
+inference and training. A pose, steering, or indicator gap after an observation
+rejects the window. Reported Unknown indicators and hazards use the model's
+Unknown class. Training also requires odometry coverage through the last future
+row.
+
+Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
+planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
+which use the full pose and same-level filtering for lane geometry, intersection
+areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
+use the 3D policy. Protobuf evaluation
+loaders validate the flag on the stored Scene.
+
+Both interfaces take their options as a `BuilderParam`: `traffic_light_future`,
+`traffic_light_timeout_s`, `neighbor_observation_timeout_s` and `route_type`. Match
+them to the parameters of the dataset the model was trained with.
 
 Both interfaces infer future traffic-light features from observations through
-the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
-`TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic
-lights. Other inputs do not read those future rows.
+the decision anchor by default. Set `traffic_light_future` to
+`TrafficLightFuture::Recorded` in C++ or `TrafficLightFuture.RECORDED` in Python
+to use 80 recorded future rows for traffic lights. Other inputs do not read
+those future rows. Training samples always use the recorded rows.
+
+`route_type` sets where `route_waypoints` start: `RouteType::SegmentStart`
+(the default) at the start of the ego's route segment, or `RouteType::EgoStart`
+at the ego's projection on the route (`RouteType.SEGMENT_START` and
+`RouteType.EGO_START` in Python). They correspond to `"segment_start"` and
+`"ego_start"` of the `route_type` parameter of `ml_planner_data` and the
+ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
+node defaults to `"ego_start"`.
 
 The Scene generator selects the groups available in each traffic-light row.
 The adapter does not fill missing groups from other rows. It checks freshness
