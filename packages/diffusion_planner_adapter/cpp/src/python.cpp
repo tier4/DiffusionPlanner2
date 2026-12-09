@@ -113,27 +113,22 @@ PYBIND11_MODULE(_native, module)
   py::class_<BuilderParam>(module, "BuilderParam")
     .def(
       py::init([](
-                 TrafficLightFuture traffic_light_future, double traffic_light_timeout_s,
-                 double neighbor_observation_timeout_s, RouteType route_type) {
-        return BuilderParam{
-          traffic_light_future, traffic_light_timeout_s, neighbor_observation_timeout_s,
-          route_type};
+                 TrafficLightFuture traffic_light_future, double neighbor_observation_timeout_s,
+                 RouteType route_type) {
+        return BuilderParam{traffic_light_future, neighbor_observation_timeout_s, route_type};
       }),
       py::kw_only(), py::arg("traffic_light_future") = defaults.traffic_light_future,
-      py::arg("traffic_light_timeout_s") = defaults.traffic_light_timeout_s,
       py::arg("neighbor_observation_timeout_s") = defaults.neighbor_observation_timeout_s,
       py::arg("route_type") = defaults.route_type)
     .def_readwrite("traffic_light_future", &BuilderParam::traffic_light_future)
-    .def_readwrite("traffic_light_timeout_s", &BuilderParam::traffic_light_timeout_s)
     .def_readwrite("neighbor_observation_timeout_s", &BuilderParam::neighbor_observation_timeout_s)
     .def_readwrite("route_type", &BuilderParam::route_type)
     .def("__repr__", [](const BuilderParam & param) {
       return py::str(
-               "BuilderParam(traffic_light_future={!r}, traffic_light_timeout_s={!r}, "
+               "BuilderParam(traffic_light_future={!r}, "
                "neighbor_observation_timeout_s={!r}, route_type={!r})")
         .format(
-          param.traffic_light_future, param.traffic_light_timeout_s,
-          param.neighbor_observation_timeout_s, param.route_type);
+          param.traffic_light_future, param.neighbor_observation_timeout_s, param.route_type);
     });
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))

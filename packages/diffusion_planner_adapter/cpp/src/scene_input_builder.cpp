@@ -513,7 +513,7 @@ std::vector<std::string> add_neighbor_tensors(
 }
 
 std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
-  const t4scene::T4Scene & scene, const size_t row, const double timeout_s)
+  const t4scene::T4Scene & scene, const size_t row)
 {
   std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signals;
   if (!scene.traffic_lights || !scene.traffic_lights->available.at(row)) {
@@ -521,8 +521,6 @@ std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
   }
   const auto & sequence = *scene.traffic_lights;
   const auto & data = sequence.values;
-  const auto grid_time = scene.timestamps_ns.at(row);
-  const auto batch_stamp = measurement_time(value_at(sequence.timestamps_ns, row), grid_time);
   const auto first_group = sequence.group_offsets.at(row);
   const auto last_group = sequence.group_offsets.at(row + 1);
   require(
@@ -536,15 +534,9 @@ std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
     require(
       first_element >= 0 && last_element >= first_element,
       "invalid T4Scene traffic light element offsets");
-    std::optional<int64_t> group_stamp;
     std::vector<TrafficLightObservation> elements;
     elements.reserve(last_element - first_element);
     for (auto i = first_element; i < last_element; ++i) {
-      if (const auto stamp = value_at(data.element_timestamps_ns, i)) {
-        require(*stamp <= batch_stamp, "T4Scene traffic light group is ahead of its batch");
-        require(!group_stamp || *group_stamp == *stamp, "T4Scene traffic light group mixes stamps");
-        group_stamp = stamp;
-      }
       const auto color = value_at(data.element_colors, i).value_or(0);
       const auto shape = value_at(data.element_shapes, i).value_or(0);
       const auto confidence = value_at(data.element_confidences, i).value_or(0.0);
@@ -556,13 +548,6 @@ std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
         {static_cast<TrafficLightColor>(color), static_cast<TrafficLightShape>(shape),
          static_cast<float>(confidence)});
     }
-    const auto stamp = group_stamp.value_or(batch_stamp);
-    if (
-      stamp <= grid_time &&
-      static_cast<double>(static_cast<uint64_t>(grid_time) - static_cast<uint64_t>(stamp)) >
-        timeout_s * 1'000'000'000.0) {
-      continue;
-    }
     signals.insert_or_assign(data.group_ids->at(group), std::move(elements));
   }
   return signals;
@@ -570,7 +555,7 @@ std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
 
 xt::xarray<float> signal_tensor(
   const t4scene::T4Scene & scene, const std::vector<std::pair<lanelet::Id, int64_t>> & lane_signals,
-  const size_t start, const size_t count, const double timeout_s)
+  const size_t start, const size_t count)
 {
   const auto rows = static_cast<size_t>(NUM_SEGMENTS_IN_LANE);
   constexpr auto kChannels = static_cast<size_t>(TRAFFIC_LIGHT_ONE_HOT_DIM);
@@ -579,7 +564,7 @@ xt::xarray<float> signal_tensor(
   constexpr std::array<size_t, 5> kColorChannels{3, 2, 1, 0, 4};
   // The producer already resampled each row. Missing groups must stay missing.
   for (size_t i = 0; i < count; ++i) {
-    const auto signals = signal_row(scene, start + i, timeout_s);
+    const auto signals = signal_row(scene, start + i);
     for (size_t slot = 0; slot < std::min(rows, lane_signals.size()); ++slot) {
       const auto & [id, turn_direction] = lane_signals[slot];
       const auto found = signals.find(id);
@@ -624,14 +609,10 @@ SceneInputBuilderResult build_scene_input(
 {
   try {
     const auto traffic_light_future = param.traffic_light_future;
-    const double traffic_light_timeout_s = param.traffic_light_timeout_s;
     const auto current = scene.current_index;
     require(
       current >= static_cast<size_t>(INPUT_T) && current < scene.size(),
       "Diffusion Planner requires 30 T4Scene history rows plus the anchor");
-    require(
-      std::isfinite(traffic_light_timeout_s) && traffic_light_timeout_s >= 0.0,
-      "traffic light timeout must be finite and nonnegative");
     const auto first = current - std::min(current, kHistorySteps);
     auto last = current;
     if (traffic_light_future == TrafficLightFuture::Recorded) {
@@ -686,11 +667,10 @@ SceneInputBuilderResult build_scene_input(
     tensors.emplace("lanes_speed_limit", std::move(speed_limits));
 
     const auto lane_signals = map_context.get_traffic_light_ids(lane_segments);
-    auto past =
-      signal_tensor(scene, lane_signals, current - INPUT_T, kInputRows, traffic_light_timeout_s);
+    auto past = signal_tensor(scene, lane_signals, current - INPUT_T, kInputRows);
     auto future =
       traffic_light_future == TrafficLightFuture::Recorded
-        ? signal_tensor(scene, lane_signals, current + 1, kOutputRows, traffic_light_timeout_s)
+        ? signal_tensor(scene, lane_signals, current + 1, kOutputRows)
         : infer_traffic_light_future(past);
     tensors.emplace("lane_traffic_light_past", std::move(past));
     tensors.emplace("lane_traffic_light_future", std::move(future));
