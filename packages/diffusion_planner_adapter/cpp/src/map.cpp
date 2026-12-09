@@ -691,6 +691,9 @@ std::vector<int64_t> LaneSegmentContext::select_route_segment_indices(
       array_indices.push_back(static_cast<int64_t>(array_index));
     }
   }
+  if (!preferred_lane_ids.empty() && array_indices.empty()) {
+    throw std::invalid_argument("No preferred route lane has usable geometry in the prepared map");
+  }
 
   // calculate closest index
   // prefer lanelets aligned with ego yaw to avoid picking a crossing part of the route
