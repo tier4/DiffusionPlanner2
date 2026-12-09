@@ -168,8 +168,7 @@ PYBIND11_MODULE(_native, module)
       return py::str(
                "BuilderParam(traffic_light_future={!r}, "
                "neighbor_observation_timeout_s={!r}, route_type={!r})")
-        .format(
-          param.traffic_light_future, param.neighbor_observation_timeout_s, param.route_type);
+        .format(param.traffic_light_future, param.neighbor_observation_timeout_s, param.route_type);
     });
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
