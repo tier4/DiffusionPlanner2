@@ -172,6 +172,14 @@ validation. It skips Python validation before encoding. The native Protobuf
 decoder still validates the decoded Scene, and the converter checks the model
 input requirements.
 
+A Python call encodes the Scene to Protobuf and the native side decodes it, so
+validation and encoding dominate its cost. For a synthetic window with 50
+tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
+encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
+tensor building about 1.4 ms. Callers that build many windows should validate
+once and pass `validate=False`. C++ callers that already hold a Scene skip the
+encoding.
+
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
 decision history. This produces 31 model rows from the same masked Scene in

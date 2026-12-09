@@ -52,7 +52,7 @@ jobs:
           expected="$RUNNER_TEMP/expected"
           venv="$RUNNER_TEMP/venv"
           python3 -m venv "$venv"
-          "$venv/bin/python" -m pip install ./sdk-source 'pybind11>=2.12,<4' pytest
+          "$venv/bin/python" -m pip install ./sdk-source 'pybind11>=2.12,<4' pytest pyyaml
           cmake -S expected-source -B "$RUNNER_TEMP/expected-build" \
             -DBUILD_TESTING=OFF -DEXPECTED_BUILD_PACKAGE=OFF -DCMAKE_INSTALL_PREFIX="$expected"
           cmake --install "$RUNNER_TEMP/expected-build"
