@@ -24,7 +24,8 @@ class DiffusionPlanner(nn.Module):
         num_heads: int = 8,
         scene_fusion_depth: int = 4,
         element_encoder_depth: int = 2,
-        decoder_depth: int = 6,
+        trajectory_decoder_depth: int = 6,
+        turn_indicator_decoder_depth: int = 6,
         trajectory_encoder_depth: int = 2,
         trajectory_mixer_hidden_dim: int = 128,
         feedforward_dim: int = 1024,
@@ -50,7 +51,7 @@ class DiffusionPlanner(nn.Module):
         self.trajectory_decoder = TrajectoryDecoder(
             hidden_dim=hidden_dim,
             num_heads=num_heads,
-            depth=decoder_depth,
+            depth=trajectory_decoder_depth,
             feedforward_dim=feedforward_dim,
             dropout=dropout,
             trajectory_encoder_depth=trajectory_encoder_depth,
@@ -60,7 +61,7 @@ class DiffusionPlanner(nn.Module):
             hidden_dim=hidden_dim,
             num_heads=num_heads,
             dropout=dropout,
-            depth=decoder_depth,
+            depth=turn_indicator_decoder_depth,
             trajectory_encoder_depth=trajectory_encoder_depth,
             trajectory_mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
