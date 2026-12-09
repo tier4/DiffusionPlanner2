@@ -28,6 +28,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,9 +69,20 @@ public:
     const auto bytes = std::string(map_resource);
     const py::gil_scoped_release release;
     const auto resource = pb::parse<pb::MapResource>(bytes);
-    map_context_ = build_map_context(pb::decode_map(resource));
+    const auto map = pb::decode_map(resource);
+    for (const auto & lanelet : map->laneletLayer) {
+      signature_.emplace_back(
+        lanelet.id(), lanelet.attributeOr("speed_limit", ""), lanelet.attributeOr("subtype", ""),
+        lanelet.leftBound().size(), lanelet.rightBound().size());
+    }
+    std::sort(signature_.begin(), signature_.end());
+    map_context_ = build_map_context(map);
     map_sha256_ = resource.sha256();
   }
+
+  /// Per lanelet: id, speed limit, subtype and the number of left and right bound points.
+  using LaneletSignature = std::tuple<int64_t, std::string, std::string, size_t, size_t>;
+  const std::vector<LaneletSignature> & lanelet_signature() const { return signature_; }
 
   py::list build_batch(
     const py::sequence & scenes, const py::function & encode, const BuilderParam param,
@@ -135,6 +147,7 @@ private:
 
   PythonSceneReader reader_;
   std::string map_sha256_;
+  std::vector<LaneletSignature> signature_;
   std::unique_ptr<LaneSegmentContext> map_context_;
 };
 }  // namespace
@@ -172,6 +185,7 @@ PYBIND11_MODULE(_native, module)
     });
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
+    .def("lanelet_signature", &SceneInputBuilder::lanelet_signature)
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
       py::kw_only(), py::arg("param") = defaults, py::arg("normalize"),

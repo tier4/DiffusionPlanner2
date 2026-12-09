@@ -169,7 +169,10 @@ normalizes the heading vectors.
 When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
 to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
 The builder verifies the resource digest and uses its bytes to create the native
-context. The caller supplies geometry and resource from the same map entry.
+context. It also compares each lanelet's id, speed limit, subtype and bound point
+counts with the supplied geometry and raises `ValueError` on a mismatch. The caller
+still supplies geometry and resource from the same map entry, because that check
+does not compare every coordinate.
 
 Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
 map. It returns one result per window in input order. Decoded NumPy columns
@@ -179,18 +182,27 @@ with the Python GIL released.
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
-Set `validate=False` only for windows that have already passed SDK scene
-validation. It skips Python validation before encoding. The native Protobuf
-decoder still validates the decoded Scene, and the converter checks the model
-input requirements.
+A window whose columns are float64, native-endian NumPy arrays is copied straight
+into the native converter. Windows with other column types (float32, torch,
+object dtype) or mismatched array shapes take a fallback: the binding encodes the
+Scene to Protobuf and the native side decodes it. Both paths produce the same
+tensors.
 
-A Python call encodes the Scene to Protobuf and the native side decodes it, so
-validation and encoding dominate its cost. For a synthetic window with 50
-tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
-encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
-tensor building about 1.4 ms. Callers that build many windows should validate
-once and pass `validate=False`. C++ callers that already hold a Scene skip the
-encoding.
+`validate=True` runs the SDK's Python validation before the window is read.
+`validate=False` skips only that step, so use it for windows that have already
+passed SDK validation. The native side always validates the window it receives (on
+the fallback path, the Protobuf decoder does), and the converter checks the model
+input requirements. A malformed window still raises with `validate=False`.
+
+For a synthetic window with 50 tracked boxes on 31 rows (one CPU core), a call
+takes about 6.4 ms with validation and 0.66 ms without on the direct path. The
+fallback takes about 13.6 ms and 3.4 ms. SDK validation is the largest part of the
+cost, so callers that build many windows should validate once and pass
+`validate=False`. C++ callers that already hold a Scene skip both steps.
+
+`build_batch` holds a native copy of every window and all of their tensors until
+it returns, so its memory use grows with the batch size. Bound the number of
+windows in one call.
 
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the

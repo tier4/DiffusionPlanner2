@@ -46,6 +46,20 @@ class SceneInput(TypedDict):
     ego_to_map: np.ndarray
 
 
+def _lanelet_signature(lanelet_map) -> list[tuple[int, str, str, int, int]]:
+    """Describe each lanelet cheaply: id, speed limit, subtype and bound point counts."""
+    return sorted(
+        (
+            lanelet.id,
+            lanelet.attributes["speed_limit"] if "speed_limit" in lanelet.attributes else "",
+            lanelet.attributes["subtype"] if "subtype" in lanelet.attributes else "",
+            len(lanelet.leftBound),
+            len(lanelet.rightBound),
+        )
+        for lanelet in lanelet_map.laneletLayer
+    )
+
+
 class SceneInputBuilder:
     """Reuse one native map context for windows that share the same immutable geometry."""
 
@@ -57,6 +71,7 @@ class SceneInputBuilder:
             raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
         self._geometry = map_data.lanelet_map
         self._resources = MapResourceStore(max_maps=1)
+        supplied_resource = map_resource
         if map_resource is None:
             map_resource = self._resources.export_map(map_data)
         else:
@@ -66,6 +81,13 @@ class SceneInputBuilder:
                 raise ValueError("map_resource must use LANELET2_OSM encoding")
             self._resources.adopt(map_data, map_resource)
         self._builder = _native.SceneInputBuilder(map_resource.SerializeToString())
+        # The digest only proves that the resource bytes are intact. Compare the lanelets it
+        # decodes to with the supplied geometry so a stale resource fails here, not silently.
+        if (
+            supplied_resource is not None
+            and _lanelet_signature(self._geometry) != self._builder.lanelet_signature()
+        ):
+            raise ValueError("map_resource does not describe the supplied map geometry")
 
     def build(
         self,
