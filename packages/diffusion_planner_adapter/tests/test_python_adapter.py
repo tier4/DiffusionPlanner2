@@ -14,7 +14,7 @@ from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
-from t4scene.data.objects import Annotations, BoxAnnotations, ObjectCategory
+from t4scene.data.objects import BoxObjects, ObjectCategory, Objects
 from t4scene.data.route import RouteData, RouteSegment
 from t4scene.data.traffic_light import TrafficLights, TrafficLightSequence
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
@@ -75,8 +75,8 @@ def scene():
                     odometry_timestamp_ns=timestamp,
                     ego_shape=shape,
                 ),
-                annotations=Annotations(
-                    boxes=BoxAnnotations(
+                annotations=Objects(
+                    boxes=BoxObjects(
                         positions=np.array([[pose[0, 3] + 10, 0.0, 0.0]]),
                         orientations=np.array([[0.0, 0.0, 0.0, 1.0]]),
                         dimensions=np.array([[2.0, 4.0, 1.5]]),

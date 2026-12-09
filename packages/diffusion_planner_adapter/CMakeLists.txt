@@ -8,7 +8,7 @@ find_package(Boost REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(xtensor REQUIRED)
 find_package(lanelet2_core REQUIRED)
-find_package(t4scene 0.1.0 EXACT CONFIG REQUIRED)
+find_package(t4scene 1.0 CONFIG REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   cpp/src/map.cpp
