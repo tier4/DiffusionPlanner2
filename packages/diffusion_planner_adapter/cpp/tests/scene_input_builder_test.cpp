@@ -128,6 +128,26 @@ TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
   EXPECT_EQ(result->tensors.count("initial_noise"), 0U);
 }
 
+TEST(SceneInputBuilder, RequiresAtLeastOnePreferredLaneInThePreparedMap)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  auto & segments = scene.routes->rows.front().segments;
+  const auto unknown_lane_id = lanelet::utils::getId();
+  const t4scene::RouteSegment unknown_segment{{unknown_lane_id}, unknown_lane_id};
+
+  segments.insert(segments.begin(), unknown_segment);
+  const auto partial = build_scene_input(scene, *context);
+  ASSERT_TRUE(partial.has_value()) << partial.error();
+  EXPECT_FLOAT_EQ(partial->tensors.at("route_waypoints")(0, 2), 1.0);
+
+  segments = {unknown_segment};
+  const auto missing = build_scene_input(scene, *context);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error(), "No preferred route lane has usable geometry in the prepared map");
+}
+
 TEST(SceneInputBuilder, PadsMaskedStartupHistoryFromTheFirstValueOfEachField)
 {
   const auto map = make_map();
@@ -320,10 +340,6 @@ TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
   scene.map->has_elevation = true;
   const auto elevated = build_scene_input(scene, *context);
   ASSERT_TRUE(elevated.has_value()) << elevated.error();
-  scene.map->has_elevation.reset();
-  const auto legacy = build_scene_input(scene, *context);
-  ASSERT_TRUE(legacy.has_value()) << legacy.error();
-  EXPECT_EQ(legacy->tensors, elevated->tensors);
   for (const auto * key : {"lanes", "road_borders", "stop_lines", "intersection_area"}) {
     const auto & reference = level->tensors.at(key);
     const xt::xarray<float> zeros = xt::zeros<float>(reference.shape());
@@ -331,6 +347,11 @@ TEST(SceneInputBuilder, ProjectsPlanarMapUsingOnlyEgoPositionAndHeadingInXY)
     EXPECT_EQ(tilted->tensors.at(key), reference) << key;
     EXPECT_EQ(elevated->tensors.at(key), zeros) << key;
   }
+
+  scene.map->has_elevation.reset();
+  const auto missing_flag = build_scene_input(scene, *context);
+  ASSERT_FALSE(missing_flag.has_value());
+  EXPECT_EQ(missing_flag.error(), "T4Scene map requires an explicit has_elevation flag");
 }
 
 TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)

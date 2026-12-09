@@ -5,9 +5,9 @@ Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value 
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
 history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
-goal. Scene and map
-registrations are applied per window. Supply identity registrations when they
-already share a world frame.
+goal. The prepared map must contain usable geometry for at least one preferred
+route lane. Scene and map registrations are applied per window. Supply identity
+registrations when they already share a world frame.
 
 The converter takes a Scene and a resolved Lanelet2 map. It selects features,
 transforms coordinates, and returns raw tensors in C++. Python inference callers
@@ -212,15 +212,13 @@ observation rejects the window. Reported Unknown indicators and hazards use the 
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
-planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
-which use the full pose and same-level filtering for lane geometry, intersection
-areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
-use the 3D policy. Protobuf evaluation
-loaders validate the flag on the stored Scene. The ego pose may leave its height
-unknown (a planar Scene does). That is accepted for planar maps and rejected for
-maps with elevation. A tracked object with an unknown height takes the anchor
-ego's height. Unknown object x, y or heading still excludes that object.
+The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+`false` for planar maps, which use ego position and heading in XY. Set it to
+`true` for 3D maps, which use the full pose and same-level filtering for lane
+geometry, intersection areas, stop lines and road borders. Planar maps accept a
+missing ego height at the decision row. 3D maps require a known height at that
+row. A tracked object with an unknown height takes the anchor ego's height.
+Unknown object x, y or heading still excludes that object.
 
 Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
 and `route_type` in a `BuilderParam`. Match the route mode and the sampling
