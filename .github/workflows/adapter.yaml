@@ -69,4 +69,4 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/adapter-build" --output-on-failure --no-tests=error
           export LD_LIBRARY_PATH="$adapter/lib:$sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export PYTHONPATH="$adapter/lib/python3.10/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-          "$venv/bin/python" -m pytest -q packages/diffusion_planner_adapter/tests
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$venv/bin/python" -m pytest -q packages/diffusion_planner_adapter/tests
