@@ -26,14 +26,16 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library.
+compiler and C++ development library. The commands pin the T4Scene 1.0.0 release
+candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When the
+`v1.0.0` tag exists, use it instead of the commit.
 
 ```sh
 mkdir -p build
-git clone --depth 1 --branch v1.0.0 \
-  https://github.com/tier4/T4Scene.git build/T4Scene-v1.0.0
+git clone https://github.com/tier4/T4Scene.git build/T4Scene
+git -C build/T4Scene checkout e3ce2472f9454bc8df68f374a8bae9d14bee141c
 t4scene_prefix="$PWD/build/t4scene-install"
-cmake -S build/T4Scene-v1.0.0/t4scene -B build/t4scene \
+cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
 cmake --build build/t4scene --parallel
 cmake --install build/t4scene
@@ -92,7 +94,7 @@ For standalone evaluation, activate your Python environment and install
 T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e3ce2472f9454bc8df68f374a8bae9d14bee141c' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -193,8 +195,8 @@ encoding.
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
 decision history. This produces 31 model rows from the same masked Scene in
-inference and training. A pose, steering, or indicator gap after an observation
-rejects the window. Reported Unknown indicators and hazards use the model's
+inference and training. A pose, velocity, yaw rate, steering, or indicator gap after an
+observation rejects the window. Reported Unknown indicators and hazards use the model's
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
@@ -203,7 +205,10 @@ planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
 which use the full pose and same-level filtering for lane geometry, intersection
 areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
 use the 3D policy. Protobuf evaluation
-loaders validate the flag on the stored Scene.
+loaders validate the flag on the stored Scene. The ego pose may leave its height
+unknown (a planar Scene does). That is accepted for planar maps and rejected for
+maps with elevation. A tracked object with an unknown height takes the anchor
+ego's height. Unknown object x, y or heading still excludes that object.
 
 Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
 and `route_type` in a `BuilderParam`. Match the route mode and the sampling

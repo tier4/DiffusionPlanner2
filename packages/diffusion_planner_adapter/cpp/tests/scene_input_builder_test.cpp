@@ -571,6 +571,97 @@ TEST(SceneInputBuilder, RotatesGoalRouteActorAndMotionIntoTheDecisionFrame)
   EXPECT_EQ(outside_tolerance.error(), "T4Scene observation is ahead of its grid row");
 }
 
+TEST(SceneInputBuilder, AcceptsPlanarEgoPosesWithUnknownHeightOnlyForPlanarMaps)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  const auto reference = build_scene_input(scene, *context);
+  ASSERT_TRUE(reference.has_value()) << reference.error();
+
+  std::vector<uint8_t> unknown_height(sample_count * 16);
+  for (size_t row = 0; row < sample_count; ++row) {
+    unknown_height[row * 16 + 11] = 1;
+  }
+  scene.ego->poses_3d->set_mask(std::move(unknown_height));
+  scene.map->has_elevation = false;
+  const auto planar = build_scene_input(scene, *context);
+  ASSERT_TRUE(planar.has_value()) << planar.error();
+  EXPECT_EQ(planar->tensors.at("ego_agent_past"), reference->tensors.at("ego_agent_past"));
+
+  scene.map->has_elevation = true;
+  const auto elevated = build_scene_input(scene, *context);
+  ASSERT_FALSE(elevated.has_value());
+  EXPECT_EQ(elevated.error(), "T4Scene ego height is unknown for a map with elevation");
+
+  // Another unknown pose element is still an unknown pose.
+  std::vector<uint8_t> unknown_x(sample_count * 16);
+  unknown_x[current_index * 16 + 3] = 1;
+  scene.ego->poses_3d->set_mask(std::move(unknown_x));
+  scene.map->has_elevation = false;
+  const auto missing = build_scene_input(scene, *context);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error(), "T4Scene requires a known current ego pose");
+}
+
+TEST(SceneInputBuilder, RejectsAnInteriorVelocityOrYawRateGap)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  scene.traffic_lights.emplace();
+  scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
+  scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  for (const bool velocity : {true, false}) {
+    auto candidate = scene;
+    auto & column = velocity ? candidate.ego->velocities_3d : candidate.ego->angular_velocities_3d;
+    std::vector<uint8_t> missing(sample_count * 3);
+    std::fill_n(missing.begin() + (current_index - 10) * 3, 3, 1);
+    column->set_mask(std::move(missing));
+    const auto online = build_scene_input(candidate, *context);
+    const auto training = build_training_sample(candidate, *context);
+    ASSERT_FALSE(online.has_value());
+    ASSERT_FALSE(training.has_value());
+    EXPECT_EQ(online.error(), "T4Scene ego history is missing an interior velocity or yaw rate");
+    EXPECT_EQ(training.error(), online.error());
+  }
+  // A missing startup prefix is still filled from the first observed value.
+  std::vector<uint8_t> prefix(sample_count * 3);
+  std::fill_n(prefix.begin(), 3 * 6, 1);
+  scene.ego->velocities_3d->set_mask(prefix);
+  scene.ego->angular_velocities_3d->set_mask(std::move(prefix));
+  ASSERT_TRUE(build_scene_input(scene, *context).has_value());
+}
+
+TEST(SceneInputBuilder, KeepsNeighborsWhoseHeightIsUnknown)
+{
+  const auto map = make_map();
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  auto & sequence = scene.annotations.emplace();
+  sequence.available = t4scene::Array<bool>({sample_count});
+  sequence.available.set(current_index, true);
+  sequence.box_offsets.emplace(std::vector<uint64_t>{sample_count + 1});
+  for (size_t row = current_index + 1; row <= sample_count; ++row) {
+    sequence.box_offsets->set(row, 1);
+  }
+  auto & boxes = sequence.values.boxes.emplace();
+  auto positions = t4scene::Array<double>::from_values({7.0, 2.0, 0.0}, {1, 3});
+  positions.set_mask({0, 0, 1});
+  boxes.positions = positions;
+  boxes.orientations = t4scene::Array<double>::from_values({0.0, 0.0, 0.0, 1.0}, {1, 4});
+  boxes.labels = t4scene::Array<int64_t>::from_values({2}, {1});
+  boxes.dimensions = t4scene::Array<double>::from_values({2.0, 4.0, 1.5}, {1, 3});
+  boxes.track_ids = std::vector<std::optional<std::string>>{"flat"};
+  scene.validate();
+
+  const auto result = build_scene_input(scene, *context);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"flat"}));
+  EXPECT_FLOAT_EQ(result->tensors.at("neighbor_agents_past")(0, current_index, 0), 6.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("neighbor_agents_past")(0, current_index, 1), 2.0F);
+}
+
 TEST(SceneInputBuilder, ReadsSlicedNeighborPoseColumnsAndMasks)
 {
   const auto map = make_map();
