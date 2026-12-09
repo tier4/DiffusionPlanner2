@@ -35,8 +35,6 @@ struct BuilderParam
   /// Infer future traffic lights from observations through the anchor, or read the recorded
   /// future rows. build_training_sample always uses Recorded.
   TrafficLightFuture traffic_light_future{TrafficLightFuture::Infer};
-  /// Traffic-light groups older than this at a row are treated as missing [s].
-  double traffic_light_timeout_s{0.2};
   /// Training only: a future neighbor row whose latest observation is older than this stays
   /// empty [s].
   double neighbor_observation_timeout_s{0.3};
@@ -60,8 +58,8 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 /// Convert one 10 Hz T4Scene window at current_index. Map context must use scene.map's
 /// native geometry; the Scene's map registration is applied for each window.
 /// Produces raw model features for one frame, with no batch dimension. Call normalize_input_data
-/// for inference and supply initial_noise separately. Recorded mode reads only future traffic
-/// lights.
+/// for inference and supply initial_noise separately. Traffic-light groups are sampled by the
+/// Scene producer. Recorded mode reads only future traffic lights.
 SceneInputBuilderResult build_scene_input(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
   const BuilderParam & param = {});

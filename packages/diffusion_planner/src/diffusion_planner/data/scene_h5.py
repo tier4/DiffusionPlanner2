@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -82,13 +84,13 @@ def _offsets(values: Mapping[str, float] | None) -> dict[str, float]:
 
 
 def validate_timeouts(
-    traffic_light_timeout_s: float, neighbor_observation_timeout_s: float
+    traffic_light_timeout_s: float | None, neighbor_observation_timeout_s: float
 ) -> None:
     for name, value in (
         ("traffic_light_timeout_s", traffic_light_timeout_s),
         ("neighbor_observation_timeout_s", neighbor_observation_timeout_s),
     ):
-        if not math.isfinite(value) or value < 0:
+        if value is not None and (not math.isfinite(value) or value < 0):
             raise ValueError(f"{name} must be finite and nonnegative: {value}")
 
 
@@ -111,7 +113,7 @@ class RosbagFrameReader:
         *,
         frame_interval_s: float = 0.1,
         route_type: str = "segment_start",
-        traffic_light_timeout_s: float = 0.2,
+        traffic_light_timeout_s: float | None = None,
         neighbor_observation_timeout_s: float = 0.3,
         agent_width_offsets: Mapping[str, float] | None = None,
         agent_front_extensions: Mapping[str, float] | None = None,
@@ -134,7 +136,6 @@ class RosbagFrameReader:
         if route_type not in route_modes:
             raise ValueError(f"invalid route_type: {route_type!r}")
         self._builder_param = adapter.BuilderParam(
-            traffic_light_timeout_s=traffic_light_timeout_s,
             neighbor_observation_timeout_s=neighbor_observation_timeout_s,
             route_type=route_modes[route_type],
         )
@@ -147,6 +148,8 @@ class RosbagFrameReader:
         self.history_ns = grid["history_steps"] * grid["interval_ns"]
         self.future_ns = grid["future_steps"] * grid["interval_ns"]
         self.pose_frame_id = configuration["frames"]["scene"]
+        lights = configuration["resampling"]["traffic_lights"]
+        self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
         width = _offsets(agent_width_offsets)
         front = _offsets(agent_front_extensions)
         expansion = {
@@ -155,17 +158,27 @@ class RosbagFrameReader:
             if width[name] or front[name]
         }
         try:
-            self.source = native.RecordedBag(
-                self.bag_path,
-                profile,
-                expansion,
-                (
-                    vehicle_spec.vehicle_length,
-                    vehicle_spec.vehicle_width,
-                    vehicle_spec.wheel_base,
-                    vehicle_spec.base_link_to_front,
-                ),
-            )
+            with ExitStack() as stack:
+                if (
+                    traffic_light_timeout_s is not None
+                    and traffic_light_timeout_s < self.traffic_light_timeout_s
+                ):
+                    lights["max_age_ns"] = int(traffic_light_timeout_s * SECOND_NS)
+                    self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
+                    directory = stack.enter_context(TemporaryDirectory())
+                    profile = Path(directory) / "window.yaml"
+                    profile.write_text(yaml.safe_dump(configuration))
+                self.source = native.RecordedBag(
+                    self.bag_path,
+                    profile,
+                    expansion,
+                    (
+                        vehicle_spec.vehicle_length,
+                        vehicle_spec.vehicle_width,
+                        vehicle_spec.wheel_base,
+                        vehicle_spec.base_link_to_front,
+                    ),
+                )
         except ValueError as error:
             if str(error).startswith(
                 (
@@ -253,6 +266,7 @@ class BagFrameGenerator:
         self.all_frames = self.usable_frames = 0
         self.warnings: list[str] = []
         self.pose_frame_id = reader.pose_frame_id
+        self.traffic_light_timeout_s = reader.traffic_light_timeout_s
         self._candidates = np.empty(0, dtype=np.int64)
         if not math.isfinite(min_travel_distance) or min_travel_distance < 0.0:
             raise ValueError("min_travel_distance must be finite and non-negative")

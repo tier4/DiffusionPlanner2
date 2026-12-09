@@ -12,10 +12,11 @@ from diffusion_planner.data.h5_layout import read_frame
 
 
 @pytest.mark.parametrize(
-    "route_type,first_waypoint", [("ego_start", 0.0), ("segment_start", -10.0)]
+    "route_type,first_waypoint,light_timeout",
+    [("ego_start", 0.0, None), ("segment_start", -10.0, 0.05)],
 )
-def test_recorded_neighbor_history_keeps_support_before_the_grid(
-    tmp_path, monkeypatch, route_type, first_waypoint
+def test_recorded_window_sampling(
+    tmp_path, monkeypatch, route_type, first_waypoint, light_timeout
 ):
     pytest.importorskip("diffusion_planner_h5")
     rosbag = pytest.importorskip("rosbag2_py")
@@ -96,6 +97,18 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
     record("/planning/mission_planning/route", route, 1)
 
     lights = perception.TrafficLightGroupArray()
+    lights.traffic_light_groups = [
+        perception.TrafficLightGroup(
+            traffic_light_group_id=21,
+            elements=[
+                perception.TrafficLightElement(
+                    color=perception.TrafficLightElement.RED,
+                    shape=perception.TrafficLightElement.CIRCLE,
+                    confidence=1.0,
+                )
+            ],
+        )
+    ]
     stamp(lights.stamp, anchor)
     record("/perception/traffic_light_recognition/traffic_signals", lights, anchor)
 
@@ -163,7 +176,12 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
   <way id="12"><nd ref="3"/><nd ref="4"/></way>
   <relation id="5">
     <member type="way" ref="11" role="left"/><member type="way" ref="12" role="right"/>
+    <member type="relation" ref="21" role="regulatory_element"/>
     <tag k="type" v="lanelet"/><tag k="subtype" v="road"/>
+  </relation>
+  <relation id="21">
+    <member type="way" ref="11" role="refers"/>
+    <tag k="type" v="regulatory_element"/><tag k="subtype" v="traffic_light"/>
   </relation>
 </osm>"""
     )
@@ -177,6 +195,7 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
     config.merge_with(
         {
             "route_type": route_type,
+            "traffic_light_timeout_s": light_timeout,
             "root": str(root),
             "output_root": str(output),
             "vehicles_json": str(vehicles),
@@ -199,6 +218,9 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
         assert shard["metadata/frame_time_ns"][:].tolist() == [anchor]
         assert shard["metadata/x"][:].tolist() == [0.0]
         assert shard.attrs["route_type"] == route_type
+        assert shard.attrs["traffic_light_timeout_s"] == (
+            0.2 if light_timeout is None else light_timeout
+        )
         tensors = read_frame(shard, 0)
     assert tensors["route_waypoints"][0, 0] == pytest.approx(first_waypoint)
     history = tensors["neighbor_agents_past"]
@@ -211,3 +233,8 @@ def test_recorded_neighbor_history_keeps_support_before_the_grid(
     )  # Carry through the gap before the anchor.
     assert history[0, -1, 0] == pytest.approx(8.0)
     assert tensors["neighbor_agents_future"][0, 0, 0] == pytest.approx(9.0)
+    assert tensors["lane_traffic_light_past"][0, -1, 2] == 1.0  # Red at the decision.
+    future_lights = tensors["lane_traffic_light_future"]
+    first_channel = 2 if light_timeout is None else 3  # Red or Unknown.
+    assert future_lights[0, 0, first_channel] == 1.0
+    assert future_lights[0, 2, 3] == 1.0  # Unknown after the profile's 200 ms limit.

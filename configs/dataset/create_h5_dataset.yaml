@@ -35,7 +35,8 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-traffic_light_timeout_s: 0.2
+# A shorter value tightens the sampling profile's age limit in the Scene generator.
+traffic_light_timeout_s: null
 neighbor_observation_timeout_s: 0.3
 # Match the route start used by the model's inference configuration.
 route_type: segment_start
