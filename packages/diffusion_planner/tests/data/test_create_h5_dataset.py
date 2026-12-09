@@ -1,6 +1,8 @@
 """Regression tests for publishing the generated dataset."""
 
 import json
+import os
+import re
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +25,13 @@ def test_t4scene_rejects_unknown_route_mode(monkeypatch):
     config.route_type = "unknown"
     with pytest.raises(ValueError, match="invalid route_type"):
         generator.main.__wrapped__(config)
+
+
+class Failure:
+    """Fail while the bag is being read, after its generator exists."""
+
+    def __init__(self, error):
+        self.error = error
 
 
 @pytest.fixture
@@ -69,9 +78,14 @@ def export(tmp_path, monkeypatch):
         )
         bags.append(bag)
 
+    shutdowns = []
+
     class InlinePool:
         def __init__(self, **_):
             pass
+
+        def shutdown(self, **kwargs):
+            shutdowns.append(kwargs)
 
         def __enter__(self):
             return self
@@ -89,7 +103,7 @@ def export(tmp_path, monkeypatch):
     def fake_generator(entry, vehicle, config):
         generated.append(entry.bag_path)
         frame = results[entry.bag_path]
-        if isinstance(frame, Exception):
+        if isinstance(frame, BaseException):
             raise frame
         generator = SimpleNamespace(
             num_candidates=1,
@@ -105,6 +119,10 @@ def export(tmp_path, monkeypatch):
 
         def next_chunk(_):
             generator.done = True
+            if isinstance(frame, Failure):
+                raise frame.error
+            if frame is None:
+                return {"frames": {}, "metadata": {"frame_time_ns": np.array([])}}
             metadata = {
                 key: np.zeros(1)
                 for key in (
@@ -154,6 +172,9 @@ def export(tmp_path, monkeypatch):
         results=results,
         generated=generated,
         rows=rows,
+        shutdowns=shutdowns,
+        root=root,
+        output_root=Path(config.output_root),
     )
 
 
@@ -211,7 +232,7 @@ def test_interrupted_overwrite_preserves_index_and_resumes(export):
 
 
 @pytest.mark.parametrize("changed", ["map", "projector", "bag"])
-def test_resume_rejects_a_changed_input(export, changed):
+def test_resume_regenerates_a_shard_whose_input_changed(export, changed):
     export.results[str(export.bags[1])] = RuntimeError("worker stopped")
     with pytest.raises(RuntimeError, match="worker stopped"):
         export.run()
@@ -221,5 +242,103 @@ def test_resume_rejects_a_changed_input(export, changed):
         "bag": export.bags[0] / "input.mcap",
     }
     paths[changed].write_text("changed input")
-    with pytest.raises(ValueError, match="source_sha256"):
+    export.results[str(export.bags[1])] = 102
+    export.generated.clear()
+    export.run()
+    # The finished shard is generated again instead of stopping the export.
+    assert str(export.bags[0]) in export.generated
+    assert export.rows()[1] == [101, 102]
+    log = next(export.indexes.glob("*.log"))
+    assert re.fullmatch(r"\d{4}(-\d{2}){5}-\d+\.log", log.name)
+    assert "input files changed" in log.read_text()
+
+
+def test_resume_ignores_inode_and_change_time(export):
+    export.results[str(export.bags[1])] = RuntimeError("worker stopped")
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        export.run()
+    # chmod rewrites the change time and a replacement file gets a new inode.
+    mcap = export.bags[0] / "input.mcap"
+    stat = mcap.stat()
+    os.chmod(mcap, 0o600)
+    replacement = mcap.with_name("replacement")
+    replacement.write_bytes(mcap.read_bytes())
+    os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    replacement.replace(mcap)
+    export.results[str(export.bags[1])] = 102
+    export.generated.clear()
+    export.run()
+    assert export.generated == [str(export.bags[1])]
+
+
+def test_unreadable_recording_is_skipped_and_reported(export):
+    error = RuntimeError("sqlite3 database is corrupt")
+    export.results[str(export.bags[1])] = Failure(error)
+    export.run()
+    assert export.rows()[1] == [101]
+    failures = json.loads((export.indexes / "train.failed-bags.json").read_text())
+    assert failures == [
+        {
+            "bag_path": "area/train/day/1",
+            "reason": "cannot read frames: RuntimeError: sqlite3 database is corrupt",
+        }
+    ]
+    assert not list(export.output_root.rglob("*.incomplete"))
+
+
+def test_inconsistent_frame_times_fail_only_their_bag(export, monkeypatch):
+    script = import_module("scripts.dataset.create_h5_dataset")
+    original = script.validate_chunk
+
+    def reject_second_bag(chunk, expected_keys, last_time_ns):
+        if int(chunk["metadata"]["frame_time_ns"][0]) == 102:
+            raise ValueError("native result contains non-increasing frame times")
+        return original(chunk, expected_keys, last_time_ns)
+
+    monkeypatch.setattr(script, "validate_chunk", reject_second_bag)
+    export.run()
+    assert export.rows()[1] == [101]
+    (failure,) = json.loads((export.indexes / "train.failed-bags.json").read_text())
+    assert "non-increasing frame times" in failure["reason"]
+
+
+def test_fatal_worker_error_stops_the_pool_and_keeps_known_failures(export):
+    (export.bags[0] / "metadata.yaml").unlink()
+    export.results[str(export.bags[1])] = MemoryError("worker killed")
+    with pytest.raises(MemoryError):
+        export.run()
+    assert export.shutdowns == [{"wait": False, "cancel_futures": True}]
+    # The aborted run does not replace a complete report.
+    assert not (export.indexes / "train.failed-bags.json").exists()
+    partial = json.loads(
+        (export.indexes / "train.failed-bags.partial.json").read_text()
+    )
+    assert [item["bag_path"] for item in partial] == ["area/train/day/0"]
+
+
+def test_split_without_frames_closes_the_export(export):
+    valid = export.root / "area" / "valid" / "day" / "0"
+    valid.mkdir(parents=True)
+    (valid / "metadata.yaml").write_text("metadata")
+    (valid / "log_file_info.json").write_text(
+        json.dumps(
+            {"project_id": "car", "area_map_id": "map", "area_map_version_id": "v1"}
+        )
+    )
+    export.results[str(valid)] = None
+    export.config.splits = ["train", "valid"]
+    with pytest.raises(RuntimeError, match="no bag produced valid frames in valid"):
+        export.run()
+    assert export.rows()[1] == [101, 102]
+    assert not list(export.indexes.glob(".h5-export-*.in-progress.json"))
+    # The failed split can be run on its own.
+    export.config.splits = ["valid"]
+    export.results[str(valid)] = 103
+    export.run()
+    assert (export.indexes / "valid.parquet").is_file()
+
+
+def test_compression_must_be_readable_by_the_dataloader(export):
+    export.config.compression = "gzip"
+    with pytest.raises(ValueError, match="compression must be zstd or null"):
         export.run()

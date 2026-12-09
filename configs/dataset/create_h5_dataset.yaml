@@ -30,6 +30,7 @@ resume: true
 # Start a new shard generation and replace the index after the new shards are ready.
 # To continue an interrupted overwrite, set overwrite=false and resume=true.
 overwrite: false
+# The training dataloader reads only zstd-compressed shards. `null` is for tests.
 compression: zstd
 
 # Ego dimensions per project id, as a json of {"<project_id>": {"ego_wheel_base": m,
