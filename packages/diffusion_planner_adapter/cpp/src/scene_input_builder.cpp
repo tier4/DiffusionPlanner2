@@ -441,7 +441,7 @@ std::optional<AgentCandidate> candidate_at(
   require(dimensions.shape() == std::vector<uint64_t>{3}, "invalid T4Scene object dimensions");
   const auto length = dimensions.get(1);
   auto width = dimensions.get(0);
-  if constexpr (std::is_same_v<Group, t4scene::CylinderAnnotations>) {
+  if constexpr (std::is_same_v<Group, t4scene::CylinderObjects>) {
     // Measured sides stay separate. A missing width uses the measured diameter.
     if (!width) {
       width = length;

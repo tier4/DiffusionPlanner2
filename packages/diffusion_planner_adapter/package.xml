@@ -11,7 +11,7 @@
   <depend>eigen</depend>
   <depend>lanelet2_core</depend>
   <depend>libexpected-dev</depend>
-  <depend version_eq="0.1.0">t4scene</depend>
+  <depend version_gte="1.0.0" version_lt="2.0.0">t4scene</depend>
   <depend>xtensor</depend>
 
   <test_depend>libgtest-dev</test_depend>

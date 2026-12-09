@@ -18,22 +18,22 @@ Inference callers apply DP2's normalization before invoking the model.
 
 The adapter builds independently of the DP2 ROS workspace. It requires a C++17
 compiler, CMake, Lanelet2 Core, Boost, Eigen3, xtensor, tl-expected, and the
-T4Scene v0.1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
+T4Scene 1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
 environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 
 ### Install the T4Scene C++ SDK
 
-If the v0.1.0 SDK is already installed, set `t4scene_prefix` to its install
+If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
 compiler and C++ development library.
 
 ```sh
 mkdir -p build
-git clone --depth 1 --branch v0.1.0 \
-  https://github.com/tier4/T4Scene.git build/T4Scene-v0.1.0
+git clone --depth 1 --branch v1.0.0 \
+  https://github.com/tier4/T4Scene.git build/T4Scene-v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
-cmake -S build/T4Scene-v0.1.0/t4scene -B build/t4scene \
+cmake -S build/T4Scene-v1.0.0/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
 cmake --build build/t4scene --parallel
 cmake --install build/t4scene
@@ -89,10 +89,10 @@ above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
 
 For standalone evaluation, activate your Python environment and install
-T4Scene v0.1.0 with its Lanelet2 bindings:
+T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.1.0' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -171,6 +171,14 @@ Set `validate=False` only for windows that have already passed SDK scene
 validation. It skips Python validation before encoding. The native Protobuf
 decoder still validates the decoded Scene, and the converter checks the model
 input requirements.
+
+A Python call encodes the Scene to Protobuf and the native side decodes it, so
+validation and encoding dominate its cost. For a synthetic window with 50
+tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
+encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
+tensor building about 1.4 ms. Callers that build many windows should validate
+once and pass `validate=False`. C++ callers that already hold a Scene skip the
+encoding.
 
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
