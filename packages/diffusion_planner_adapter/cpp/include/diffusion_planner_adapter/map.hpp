@@ -38,6 +38,15 @@
 namespace diffusion_planner::adapter
 {
 
+/// Where the route waypoints start.
+enum class RouteType {
+  EgoStart,      ///< Ego projection on the route ("ego_start").
+  SegmentStart,  ///< Start of the ego's route segment ("segment_start").
+};
+
+/// Parse "ego_start" or "segment_start"; std::nullopt otherwise.
+std::optional<RouteType> parse_route_type(const std::string & value);
+
 using LanePoint = Eigen::Vector3d;
 using Polyline = std::vector<LanePoint>;
 
@@ -155,11 +164,12 @@ public:
    * @param segment_indices Route segment indices, in route order.
    * @param num_waypoints Nonnegative number of waypoints.
    * @param spacing_m Distance between two consecutive waypoints along the route [m].
+   * @param route_type Where the waypoints start.
    * @return Route waypoints with shape (num_waypoints, 4).
    */
   xt::xarray<float> create_route_waypoint_tensor(
     const Eigen::Matrix4d & transform_matrix, const std::vector<int64_t> & segment_indices,
-    const int64_t num_waypoints, const double spacing_m) const;
+    const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
 
   /**
    * @brief Get (traffic light id, turn_direction) of the given lane segments.
@@ -188,10 +198,11 @@ private:
 };
 
 /**
- * @brief Place waypoints at equal spacing along a line, starting at the origin's projection on it.
+ * @brief Place waypoints at equal spacing along a line.
  *
- * The origin (the ego in the ego frame) is projected onto the nearest part of the line, and
- * waypoint k lies k * spacing_m further along the line. A join between two consecutive route
+ * With EgoStart the waypoints start where the origin (the ego in the ego frame) projects onto the
+ * nearest part of the line; with SegmentStart they start at the first point of the line. Waypoint
+ * k lies k * spacing_m further along the line. A join between two consecutive route
  * segments, such as the sideways step of a lane change, is a part of the line like any other.
  * Each waypoint holds x, y and the cos, sin of the direction of the line part it lies on.
  * Waypoints beyond the end of the line stay all zero.
@@ -199,9 +210,11 @@ private:
  * @param line Points of the line in the ego frame, in route order.
  * @param num_waypoints Nonnegative number of waypoints.
  * @param spacing_m Distance between two consecutive waypoints along the line [m].
+ * @param route_type Where the waypoints start.
  * @return Route waypoints with shape (num_waypoints, 4).
  */
 xt::xarray<float> sample_route_waypoints(
-  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m);
+  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m,
+  const RouteType route_type);
 
 }  // namespace diffusion_planner::adapter

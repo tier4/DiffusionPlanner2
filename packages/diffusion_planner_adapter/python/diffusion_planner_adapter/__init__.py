@@ -10,10 +10,12 @@ from t4scene.data.map import MapData
 from t4scene.protobuf import MapResourceStore
 
 from . import _native
-from ._native import BUILD_REVISION, TrafficLightFuture
+from ._native import BUILD_REVISION, BuilderParam, RouteType, TrafficLightFuture
 
 __all__ = [
     "BUILD_REVISION",
+    "BuilderParam",
+    "RouteType",
     "SceneInput",
     "SceneInputBuilder",
     "TrafficLightFuture",
@@ -58,16 +60,14 @@ class SceneInputBuilder:
         self,
         scene: T4Scene,
         *,
-        traffic_light_future: TrafficLightFuture = TrafficLightFuture.INFER,
-        traffic_light_timeout_s: float = 0.2,
+        param: BuilderParam | None = None,
         validate: bool = True,
         normalize: bool,
     ) -> SceneInput:
         """Build raw or normalized window features as requested by the caller."""
         return self._builder.build(
             self._payload(scene, validate),
-            traffic_light_future=traffic_light_future,
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            param=param or BuilderParam(),
             normalize=normalize,
         )
 
@@ -75,17 +75,18 @@ class SceneInputBuilder:
         self,
         scene: T4Scene,
         *,
-        traffic_light_timeout_s: float = 0.2,
-        neighbor_observation_timeout_s: float = 0.3,
+        param: BuilderParam | None = None,
         validate: bool = True,
     ) -> SceneInput:
-        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
+        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates.
+
+        Future traffic lights are always the recorded rows, whatever param says.
+        """
         return self._builder.build(
             self._payload(scene, validate),
-            traffic_light_future=TrafficLightFuture.RECORDED,
-            traffic_light_timeout_s=traffic_light_timeout_s,
+            param=param or BuilderParam(),
             normalize=False,
-            neighbor_observation_timeout_s=neighbor_observation_timeout_s,
+            training=True,
         )
 
     def _payload(self, scene: T4Scene, validate: bool) -> bytes:

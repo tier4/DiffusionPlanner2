@@ -26,8 +26,7 @@ if(SKBUILD)
     set(T4SCENE_WITH_MAPS ON)
     FetchContent_Declare(t4scene
       GIT_REPOSITORY https://github.com/tier4/T4Scene.git
-      GIT_TAG v0.1.0
-      GIT_SHALLOW TRUE
+      GIT_TAG aef44beff1a356e96005caf63b20476999439096 # v0.1.0
       SOURCE_SUBDIR t4scene)
     FetchContent_MakeAvailable(t4scene)
     set(adapter_fetched_t4scene ON)
@@ -90,7 +89,7 @@ if(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
   if(NOT TARGET t4scene::protobuf_maps)
     message(FATAL_ERROR "The Python interface needs t4scene built with -DT4SCENE_WITH_MAPS=ON")
   endif()
-  find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
   if(NOT SKBUILD)
     find_package(pybind11 CONFIG REQUIRED)
   endif()

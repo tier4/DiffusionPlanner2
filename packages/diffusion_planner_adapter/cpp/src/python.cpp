@@ -49,9 +49,7 @@ public:
   }
 
   py::dict build(
-    const py::bytes & scene, TrafficLightFuture traffic_light_future,
-    double traffic_light_timeout_s, bool normalize,
-    std::optional<double> neighbor_observation_timeout_s = std::nullopt) const
+    const py::bytes & scene, const BuilderParam param, bool normalize, bool training) const
   {
     const auto bytes = std::string(scene);
     const auto output = [&] {
@@ -61,11 +59,8 @@ public:
         throw std::invalid_argument("Scene does not reference the builder's map resource");
       }
       const auto window = pb::from_proto(message);
-      auto result =
-        neighbor_observation_timeout_s
-          ? build_training_sample(
-              window, *map_context_, traffic_light_timeout_s, *neighbor_observation_timeout_s)
-          : build_scene_input(window, *map_context_, traffic_light_future, traffic_light_timeout_s);
+      auto result = training ? build_training_sample(window, *map_context_, param)
+                             : build_scene_input(window, *map_context_, param);
       if (!result) {
         throw std::invalid_argument(result.error());
       }
@@ -111,12 +106,39 @@ PYBIND11_MODULE(_native, module)
   py::enum_<TrafficLightFuture>(module, "TrafficLightFuture")
     .value("INFER", TrafficLightFuture::Infer)
     .value("RECORDED", TrafficLightFuture::Recorded);
+  py::enum_<RouteType>(module, "RouteType")
+    .value("EGO_START", RouteType::EgoStart)
+    .value("SEGMENT_START", RouteType::SegmentStart);
+  const BuilderParam defaults;
+  py::class_<BuilderParam>(module, "BuilderParam")
+    .def(
+      py::init([](
+                 TrafficLightFuture traffic_light_future, double traffic_light_timeout_s,
+                 double neighbor_observation_timeout_s, RouteType route_type) {
+        return BuilderParam{
+          traffic_light_future, traffic_light_timeout_s, neighbor_observation_timeout_s,
+          route_type};
+      }),
+      py::kw_only(), py::arg("traffic_light_future") = defaults.traffic_light_future,
+      py::arg("traffic_light_timeout_s") = defaults.traffic_light_timeout_s,
+      py::arg("neighbor_observation_timeout_s") = defaults.neighbor_observation_timeout_s,
+      py::arg("route_type") = defaults.route_type)
+    .def_readwrite("traffic_light_future", &BuilderParam::traffic_light_future)
+    .def_readwrite("traffic_light_timeout_s", &BuilderParam::traffic_light_timeout_s)
+    .def_readwrite("neighbor_observation_timeout_s", &BuilderParam::neighbor_observation_timeout_s)
+    .def_readwrite("route_type", &BuilderParam::route_type)
+    .def("__repr__", [](const BuilderParam & param) {
+      return py::str(
+               "BuilderParam(traffic_light_future={!r}, traffic_light_timeout_s={!r}, "
+               "neighbor_observation_timeout_s={!r}, route_type={!r})")
+        .format(
+          param.traffic_light_future, param.traffic_light_timeout_s,
+          param.neighbor_observation_timeout_s, param.route_type);
+    });
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
       "build", &SceneInputBuilder::build, py::arg("scene"), py::kw_only(),
-      py::arg("traffic_light_future") = TrafficLightFuture::Infer,
-      py::arg("traffic_light_timeout_s") = 0.2, py::arg("normalize"),
-      py::arg("neighbor_observation_timeout_s") = py::none());
+      py::arg("param") = defaults, py::arg("normalize"), py::arg("training") = false);
 }
 }  // namespace diffusion_planner::adapter
