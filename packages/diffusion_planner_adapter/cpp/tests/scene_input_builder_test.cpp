@@ -426,7 +426,7 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);
 }
 
-TEST(SceneInputBuilder, UsesGroupTimeAndKeepsLateSignalCorrectionOutOfInputs)
+TEST(SceneInputBuilder, UsesSampledSignalGroupsForEachRow)
 {
   const auto map = make_map();
   auto lane = map->laneletLayer.get(map->laneletLayer.begin()->id());
@@ -440,7 +440,7 @@ TEST(SceneInputBuilder, UsesGroupTimeAndKeepsLateSignalCorrectionOutOfInputs)
   auto & sequence = scene.traffic_lights.emplace();
   sequence.available = t4scene::Array<bool>({sample_count});
   sequence.timestamps_ns.emplace(std::vector<uint64_t>{sample_count});
-  const auto group_stamp = scene.timestamps_ns.at(current_index - 1);
+  const auto group_stamp = scene.timestamps_ns.at(current_index - 2);
   const auto batch_stamp = scene.timestamps_ns.at(current_index);
   for (auto row = current_index - 1; row <= current_index + 2; ++row) {
     sequence.available.set(row, true);
@@ -462,16 +462,13 @@ TEST(SceneInputBuilder, UsesGroupTimeAndKeepsLateSignalCorrectionOutOfInputs)
     {group_stamp, batch_stamp, group_stamp, batch_stamp, group_stamp, batch_stamp}, {6});
   scene.validate();
 
-  const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded, 0.4});
+  const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
   const auto & past = result->tensors.at("lane_traffic_light_past");
   const auto & future = result->tensors.at("lane_traffic_light_future");
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 2), 1.0F);  // Red was visible at the decision.
-  EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // Equal-stamped correction visible to targets.
+  EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // A sampled group may be older than 200 ms.
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);      // A group omitted by the producer stays unknown.
-  const auto stricter = build_scene_input(scene, *context, {TrafficLightFuture::Recorded, 0.15});
-  ASSERT_TRUE(stricter.has_value()) << stricter.error();
-  EXPECT_FLOAT_EQ(stricter->tensors.at("lane_traffic_light_future")(0, 0, 3), 1.0F);
 }
 
 TEST(SceneInputBuilder, RequiresCoordinateRegistration)
@@ -675,8 +672,9 @@ TEST(SceneInputBuilder, TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObser
   boxes.track_ids = std::vector<std::optional<std::string>>{"selected", "new", "selected"};
   scene.validate();
 
-  const auto result =
-    build_training_sample(scene, *context, {TrafficLightFuture::Infer, 0.2, 0.15});
+  BuilderParam param;
+  param.neighbor_observation_timeout_s = 0.15;
+  const auto result = build_training_sample(scene, *context, param);
   ASSERT_TRUE(result.has_value()) << result.error();
   EXPECT_EQ(result->tensors.size(), 19U);
   EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"selected"}));
