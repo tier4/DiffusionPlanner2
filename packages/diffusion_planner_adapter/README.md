@@ -168,7 +168,9 @@ The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
 Set `validate=False` only for windows that have already passed SDK scene
-validation. The C++ converter still checks the model input requirements.
+validation. It skips Python validation before encoding. The native Protobuf
+decoder still validates the decoded Scene, and the converter checks the model
+input requirements.
 
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
