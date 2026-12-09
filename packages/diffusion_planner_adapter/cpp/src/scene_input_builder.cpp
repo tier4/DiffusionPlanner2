@@ -621,9 +621,11 @@ std::vector<lanelet::Id> current_route_lane_ids(const t4scene::T4Scene & scene)
 
 SceneInputBuilderResult build_scene_input(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  const TrafficLightFuture traffic_light_future, const double traffic_light_timeout_s)
+  const BuilderParam & param)
 {
   try {
+    const auto traffic_light_future = param.traffic_light_future;
+    const double traffic_light_timeout_s = param.traffic_light_timeout_s;
     const auto current = scene.current_index;
     require(
       current >= static_cast<size_t>(INPUT_T) && current < scene.size(),
@@ -699,9 +701,9 @@ SceneInputBuilderResult build_scene_input(
       route, map_to_ego, static_cast<float>(ego_to_map(0, 3)), static_cast<float>(ego_to_map(1, 3)),
       center_yaw, NUM_SEGMENTS_IN_ROUTE);
     tensors.emplace(
-      "route_waypoints",
-      map_context.create_route_waypoint_tensor(
-        map_to_ego, route_segments, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M));
+      "route_waypoints", map_context.create_route_waypoint_tensor(
+                           map_to_ego, route_segments, NUM_ROUTE_WAYPOINTS,
+                           ROUTE_WAYPOINT_SPACING_M, param.route_type));
     tensors.emplace("intersection_area", map_context.create_intersection_area_tensor(map_to_ego));
     tensors.emplace("stop_lines", map_context.create_stop_line_tensor(map_to_ego));
     tensors.emplace("road_borders", map_context.create_road_border_tensor(map_to_ego));
@@ -715,14 +717,17 @@ SceneInputBuilderResult build_scene_input(
 }
 SceneInputBuilderResult build_training_sample(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  const double traffic_light_timeout_s, const double neighbor_observation_timeout_s)
+  const BuilderParam & param)
 {
+  const double neighbor_observation_timeout_s = param.neighbor_observation_timeout_s;
   if (!std::isfinite(neighbor_observation_timeout_s) || neighbor_observation_timeout_s < 0.0) {
     return tl::unexpected(
       std::string("neighbor observation timeout must be finite and nonnegative"));
   }
-  auto sample =
-    build_scene_input(scene, map_context, TrafficLightFuture::Recorded, traffic_light_timeout_s);
+  // Training labels pair with the recorded future traffic lights.
+  auto input_param = param;
+  input_param.traffic_light_future = TrafficLightFuture::Recorded;
+  auto sample = build_scene_input(scene, map_context, input_param);
   if (!sample) {
     return sample;
   }

@@ -28,6 +28,21 @@ namespace diffusion_planner::adapter
 
 enum class TrafficLightFuture { Infer, Recorded };
 
+/// Preprocessing parameters. Match them to the dataset parameters the model was trained with.
+struct BuilderParam
+{
+  /// Infer future traffic lights from observations through the anchor, or read the recorded
+  /// future rows. build_training_sample always uses Recorded.
+  TrafficLightFuture traffic_light_future{TrafficLightFuture::Infer};
+  /// Traffic-light groups older than this at a row are treated as missing [s].
+  double traffic_light_timeout_s{0.2};
+  /// Training only: a future neighbor row whose latest observation is older than this stays
+  /// empty [s].
+  double neighbor_observation_timeout_s{0.3};
+  /// Where route_waypoints start.
+  RouteType route_type{RouteType::EgoStart};
+};
+
 struct SceneInputBuilderOutput
 {
   TensorMap tensors;
@@ -48,13 +63,12 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 /// lights.
 SceneInputBuilderResult build_scene_input(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  TrafficLightFuture traffic_light_future = TrafficLightFuture::Infer,
-  double traffic_light_timeout_s = 0.2);
+  const BuilderParam & param = {});
 
 /// Add recorded future targets to the unnormalized features. Neighbor targets follow
 /// the row order selected from the current observation, using only post-anchor measurements.
 SceneInputBuilderResult build_training_sample(
   const t4scene::T4Scene & scene, const LaneSegmentContext & map_context,
-  double traffic_light_timeout_s = 0.2, double neighbor_observation_timeout_s = 0.3);
+  const BuilderParam & param = {});
 
 }  // namespace diffusion_planner::adapter

@@ -79,7 +79,8 @@ lanelet::Lanelet make_straight_lanelet(
 TEST(RouteWaypointsTest, StartAtEgoProjectionOnStraightLine)
 {
   const std::vector<Eigen::Vector2d> line = {{-10.0, 2.0}, {190.0, 2.0}};
-  const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
 
   ASSERT_EQ(waypoints.shape(0), static_cast<size_t>(NUM_ROUTE_WAYPOINTS));
   ASSERT_EQ(waypoints.shape(1), static_cast<size_t>(POSE_DIM));
@@ -88,10 +89,29 @@ TEST(RouteWaypointsTest, StartAtEgoProjectionOnStraightLine)
   }
 }
 
+TEST(RouteWaypointsTest, SegmentStartBeginsAtFirstLinePoint)
+{
+  const std::vector<Eigen::Vector2d> line = {{-10.0, 2.0}, {190.0, 2.0}};
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::SegmentStart);
+
+  for (int64_t k = 0; k < NUM_ROUTE_WAYPOINTS; ++k) {
+    expect_waypoint(waypoints, k, -10.0 + 5.0 * static_cast<double>(k), 2.0, 1.0, 0.0);
+  }
+}
+
+TEST(RouteWaypointsTest, ParseRouteType)
+{
+  EXPECT_EQ(parse_route_type("ego_start"), RouteType::EgoStart);
+  EXPECT_EQ(parse_route_type("segment_start"), RouteType::SegmentStart);
+  EXPECT_FALSE(parse_route_type("unknown").has_value());
+}
+
 TEST(RouteWaypointsTest, WaypointsBeyondRouteEndAreZero)
 {
   const std::vector<Eigen::Vector2d> line = {{-10.0, 0.0}, {12.0, 0.0}};
-  const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
 
   expect_waypoint(waypoints, 0, 0.0, 0.0, 1.0, 0.0);
   expect_waypoint(waypoints, 1, 5.0, 0.0, 1.0, 0.0);
@@ -104,7 +124,8 @@ TEST(RouteWaypointsTest, LaneChangeStepIsPartOfLine)
   // The route moves to the left lane at x = 10: the join between the two segments is a sideways
   // step of 3.5 m that counts as route length.
   const std::vector<Eigen::Vector2d> line = {{-10.0, 0.0}, {10.0, 0.0}, {10.0, 3.5}, {30.0, 3.5}};
-  const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
 
   expect_waypoint(waypoints, 0, 0.0, 0.0, 1.0, 0.0);
   expect_waypoint(waypoints, 1, 5.0, 0.0, 1.0, 0.0);
@@ -118,7 +139,8 @@ TEST(RouteWaypointsTest, LaneChangeStepIsPartOfLine)
 TEST(RouteWaypointsTest, EgoBesideLineProjectsOntoIt)
 {
   const std::vector<Eigen::Vector2d> line = {{-20.0, -3.0}, {80.0, -3.0}};
-  const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
 
   expect_waypoint(waypoints, 0, 0.0, -3.0, 1.0, 0.0);
   expect_waypoint(waypoints, 15, 75.0, -3.0, 1.0, 0.0);
@@ -128,7 +150,8 @@ TEST(RouteWaypointsTest, EgoBesideLineProjectsOntoIt)
 TEST(RouteWaypointsTest, EgoPastRouteEndGivesZeros)
 {
   const std::vector<Eigen::Vector2d> line = {{-50.0, 0.0}, {-10.0, 0.0}};
-  const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+  const auto waypoints =
+    sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
 
   expect_zero_from(waypoints, 0);
 }
@@ -137,7 +160,8 @@ TEST(RouteWaypointsTest, LineWithoutPartGivesZeros)
 {
   for (const auto & line :
        {std::vector<Eigen::Vector2d>{}, std::vector<Eigen::Vector2d>{{1.0, 2.0}}}) {
-    const auto waypoints = sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0);
+    const auto waypoints =
+      sample_route_waypoints(line, NUM_ROUTE_WAYPOINTS, 5.0, RouteType::EgoStart);
     ASSERT_EQ(waypoints.shape(0), static_cast<size_t>(NUM_ROUTE_WAYPOINTS));
     expect_zero_from(waypoints, 0);
   }
@@ -162,7 +186,8 @@ TEST(RouteWaypointsTest, FollowsRouteSegmentCenterlinesInEgoFrame)
   ASSERT_EQ(segment_indices.size(), 6U);  // Each 100 m lanelet is split into three map segments.
 
   const auto waypoints = context.create_route_waypoint_tensor(
-    map_to_ego, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M);
+    map_to_ego, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
+    RouteType::EgoStart);
 
   // Waypoint 14 lies where the two lanelets meet
   for (int64_t k = 0; k < NUM_ROUTE_WAYPOINTS; ++k) {

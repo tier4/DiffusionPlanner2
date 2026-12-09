@@ -185,10 +185,22 @@ areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
 use the same 3D policy as legacy Lanelet2 preprocessing. Protobuf evaluation
 loaders validate the flag on the stored Scene.
 
+Both interfaces take their options as a `BuilderParam`: `traffic_light_future`,
+`traffic_light_timeout_s`, `neighbor_observation_timeout_s` and `route_type`. Match
+them to the parameters of the dataset the model was trained with.
+
 Both interfaces infer future traffic-light features from observations through
-the decision anchor by default. Select `TrafficLightFuture::Recorded` in C++ or
-`TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for traffic
-lights. Other inputs do not read those future rows.
+the decision anchor by default. Set `traffic_light_future` to
+`TrafficLightFuture::Recorded` in C++ or `TrafficLightFuture.RECORDED` in Python
+to use 80 recorded future rows for traffic lights. Other inputs do not read
+those future rows. Training samples always use the recorded rows.
+
+`route_type` sets where `route_waypoints` start: `RouteType::EgoStart` (the
+default) at the ego's projection on the route, or `RouteType::SegmentStart` at
+the start of the ego's route segment (`RouteType.EGO_START` and
+`RouteType.SEGMENT_START` in Python). They correspond to `"ego_start"` and
+`"segment_start"` of the `route_type` parameter of `ml_planner_data` and the
+ml_planner node.
 
 The Scene generator selects the groups available in each traffic-light row.
 The adapter does not fill missing groups from other rows. It checks freshness

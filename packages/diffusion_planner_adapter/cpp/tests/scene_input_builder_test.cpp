@@ -329,12 +329,12 @@ TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)
   const auto map = make_map();
   const auto context = build_map_context(map);
   auto scene = make_scene(map);
-  EXPECT_FALSE(build_scene_input(scene, *context, TrafficLightFuture::Recorded).has_value());
+  EXPECT_FALSE(build_scene_input(scene, *context, {TrafficLightFuture::Recorded}).has_value());
   scene.traffic_lights.emplace();
   scene.traffic_lights->available = t4scene::Array<bool>({sample_count});
   scene.traffic_lights->group_offsets = t4scene::Array<int64_t>({sample_count + 1});
   scene.validate();
-  const auto baseline = build_scene_input(scene, *context, TrafficLightFuture::Recorded);
+  const auto baseline = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(baseline.has_value()) << baseline.error();
   for (size_t row = current_index + 1; row < sample_count; ++row) {
     scene.ego->poses_3d->set(row * 16 + 3, -900.0);
@@ -342,7 +342,7 @@ TEST(SceneInputBuilder, RecordedSignalsDoNotReadFutureEgo)
     scene.ego->tire_steering_angles->set(row, -0.8);
     scene.goal_poses_3d->set(row * 16 + 3, -250.0);
   }
-  const auto changed = build_scene_input(scene, *context, TrafficLightFuture::Recorded);
+  const auto changed = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(changed.has_value()) << changed.error();
   EXPECT_EQ(baseline->tensors, changed->tensors);
 }
@@ -411,7 +411,7 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
   sequence.values.element_colors = t4scene::Array<int64_t>::from_values({1, 1, 1}, {3});
   scene.validate();
 
-  const auto result = build_scene_input(scene, *context, TrafficLightFuture::Recorded);
+  const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
   const auto & future = result->tensors.at("lane_traffic_light_future");
   EXPECT_FLOAT_EQ(future(0, 0, 2), 1.0F);
@@ -454,14 +454,14 @@ TEST(SceneInputBuilder, UsesGroupTimeAndKeepsLateSignalCorrectionOutOfInputs)
     {group_stamp, batch_stamp, group_stamp, batch_stamp, group_stamp, batch_stamp}, {6});
   scene.validate();
 
-  const auto result = build_scene_input(scene, *context, TrafficLightFuture::Recorded, 0.4);
+  const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded, 0.4});
   ASSERT_TRUE(result.has_value()) << result.error();
   const auto & past = result->tensors.at("lane_traffic_light_past");
   const auto & future = result->tensors.at("lane_traffic_light_future");
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 2), 1.0F);  // Red was visible at the decision.
   EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // Equal-stamped correction visible to targets.
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);      // A group omitted by the producer stays unknown.
-  const auto stricter = build_scene_input(scene, *context, TrafficLightFuture::Recorded, 0.15);
+  const auto stricter = build_scene_input(scene, *context, {TrafficLightFuture::Recorded, 0.15});
   ASSERT_TRUE(stricter.has_value()) << stricter.error();
   EXPECT_FLOAT_EQ(stricter->tensors.at("lane_traffic_light_future")(0, 0, 3), 1.0F);
 }
@@ -605,7 +605,8 @@ TEST(SceneInputBuilder, TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObser
   boxes.track_ids = std::vector<std::optional<std::string>>{"selected", "new", "selected"};
   scene.validate();
 
-  const auto result = build_training_sample(scene, *context, 0.2, 0.15);
+  const auto result =
+    build_training_sample(scene, *context, {TrafficLightFuture::Infer, 0.2, 0.15});
   ASSERT_TRUE(result.has_value()) << result.error();
   EXPECT_EQ(result->tensors.size(), 19U);
   EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"selected"}));
@@ -621,7 +622,7 @@ TEST(SceneInputBuilder, TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObser
   scene.ego->odometry_timestamps_ns->set(
     sample_count - 1, scene.timestamps_ns.at(sample_count - 2));
   EXPECT_FALSE(build_training_sample(scene, *context).has_value());
-  EXPECT_TRUE(build_scene_input(scene, *context, TrafficLightFuture::Recorded).has_value());
+  EXPECT_TRUE(build_scene_input(scene, *context, {TrafficLightFuture::Recorded}).has_value());
 }
 
 }  // namespace diffusion_planner::adapter
