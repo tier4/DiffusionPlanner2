@@ -26,14 +26,16 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library. The commands pin the T4Scene 1.0.0 release
-candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When the
-`v1.0.0` tag exists, use it instead of the commit.
+compiler and C++ development library. Source builds also need Python 3 with PyYAML to generate the SDK's label header.
+Install PyYAML in the interpreter CMake selects. When using Ubuntu's `python3-yaml`
+package, select the system interpreter with `-DPython3_EXECUTABLE=/usr/bin/python3`
+if an active virtual environment would otherwise be selected.
+The commands use the released T4Scene `v1.0.0` SDK.
 
 ```sh
 mkdir -p build
 git clone https://github.com/tier4/T4Scene.git build/T4Scene
-git -C build/T4Scene checkout e3ce2472f9454bc8df68f374a8bae9d14bee141c
+git -C build/T4Scene checkout v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
 cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
@@ -86,6 +88,31 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
+### Build with uv
+
+In the DP2 workspace, `uv sync --extra adapter` builds and installs the binding.
+A plain `uv sync` leaves it out and uninstalls it. When CMake does not find the
+T4Scene v1.0.0 C++ SDK, the build fetches it and bundles its libraries, so no
+separate SDK install or `LD_LIBRARY_PATH` is needed. An installed SDK must be
+built with `-DT4SCENE_WITH_MAPS=ON` and stay loadable at run time. pybind11 2.12
+or later is likewise used when found and fetched otherwise. The other C++
+dependencies listed above, the Protobuf compiler and C++ library, and OpenSSL
+must be installed on the system. Make Lanelet2 findable by CMake first, for
+example by sourcing a ROS environment; the extension remembers that Lanelet2
+location at run time.
+
+```sh
+source /opt/ros/humble/setup.bash
+uv sync --extra adapter
+```
+
+`uv sync --extra adapter` rebuilds the binding when its C++ sources or the
+checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,
+where `compile_commands.json` is linked for clangd. Fetched sources stay in that
+build directory and are reused. Delete it to pick up a newly installed SDK.
+
+### Build with CMake
+
 For the Python binding, add `-DT4SCENE_WITH_MAPS=ON` when configuring the C++ SDK
 above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
@@ -94,7 +121,7 @@ For standalone evaluation, activate your Python environment and install
 T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e3ce2472f9454bc8df68f374a8bae9d14bee141c' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -119,21 +146,25 @@ sampling profile from Python.
 
 ### Convert a saved window
 
-For maps with Autoware regulatory elements, register those types in native
-Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
-In a ROS environment, import
-`autoware_lanelet2_extension_python.regulatory_elements`. When using the
-`simple-lanelet2` Python wheel, load the compatible native extension with
-`ctypes` in each worker that reads Autoware maps.
+For maps with Autoware regulatory elements, register those types once per reader
+process before decoding the map resource. With ROS Lanelet2 bindings, import
+`autoware_lanelet2_extension_python.regulatory_elements`.
+
+The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
+registries. Register the SDK's Python types before `MapResourceStore.register()`,
+and load the compatible native extension before creating `SceneInputBuilder`:
 
 ```python
 import ctypes
 
+from t4scene.autoware import register_regulatory_elements
+
+register_regulatory_elements()
 autoware_map_extension = ctypes.CDLL("libautoware_lanelet2_extension_lib.so")
 ```
 
-Keep the library loaded for the worker's lifetime. Maps that use only standard
-Lanelet2 elements can use the binding directly.
+Keep the native library loaded for the worker's lifetime. Maps that use only
+standard Lanelet2 elements need neither registration step.
 
 To convert a saved window, run the following Python script with the window's
 Scene Protobuf as its first argument and its MapResource Protobuf as its second.

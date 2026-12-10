@@ -1,0 +1,39 @@
+[project]
+name = "diffusion-planner-adapter"
+version = "0.1.0"
+description = "Convert T4Scene windows into Diffusion Planner model inputs"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=2.2.6",
+    "t4scene[maps]",
+]
+
+[build-system]
+requires = ["scikit-build-core>=0.10", "PyYAML>=6"]
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+cmake.version = ">=3.17"
+cmake.build-type = "Release"
+# Write compile_commands.json for clangd; CMakeLists.txt links it to build/.
+cmake.define = { CMAKE_EXPORT_COMPILE_COMMANDS = "ON" }
+# Keep the CMake build between `uv sync` runs so C++ changes rebuild incrementally.
+build-dir = "build/{wheel_tag}"
+# CMake installs the Python files; the default component holds the C++ SDK files.
+wheel.packages = []
+install.components = ["python"]
+
+[tool.uv]
+# Rebuild on `uv sync` when the native sources or the checked-out commit change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "cpp/include/**/*.hpp" },
+    { file = "cpp/src/**/*" },
+    { file = "python/**/*.py" },
+    { file = "config/*.yaml" },
+    { git = { commit = true } },
+]
+
+[tool.uv.sources]
+t4scene = { git = "https://github.com/tier4/T4Scene.git", rev = "v1.0.0" }
