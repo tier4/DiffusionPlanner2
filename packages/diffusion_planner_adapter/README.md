@@ -26,14 +26,17 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library. The commands pin the T4Scene 1.0.0 release
-candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When the
-`v1.0.0` tag exists, use it instead of the commit.
+compiler and C++ development library. Source builds also need Python 3 with
+PyYAML to generate the SDK's label header.
+Install PyYAML in the interpreter CMake selects. When using Ubuntu's `python3-yaml`
+package, select the system interpreter with `-DPython3_EXECUTABLE=/usr/bin/python3`
+if an active virtual environment would otherwise be selected.
+The commands use the released T4Scene `v1.0.0` SDK.
 
 ```sh
 mkdir -p build
 git clone https://github.com/tier4/T4Scene.git build/T4Scene
-git -C build/T4Scene checkout e3ce2472f9454bc8df68f374a8bae9d14bee141c
+git -C build/T4Scene checkout v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
 cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
@@ -94,7 +97,7 @@ For standalone evaluation, activate your Python environment and install
 T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e3ce2472f9454bc8df68f374a8bae9d14bee141c' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -119,21 +122,25 @@ sampling profile from Python.
 
 ### Convert a saved window
 
-For maps with Autoware regulatory elements, register those types in native
-Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
-In a ROS environment, import
-`autoware_lanelet2_extension_python.regulatory_elements`. When using the
-`simple-lanelet2` Python wheel, load the compatible native extension with
-`ctypes` in each worker that reads Autoware maps.
+For maps with Autoware regulatory elements, register those types once per reader
+process before decoding the map resource. With ROS Lanelet2 bindings, import
+`autoware_lanelet2_extension_python.regulatory_elements`.
+
+The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
+registries. Register the SDK's Python types before `MapResourceStore.register()`,
+and load the compatible native extension before creating `SceneInputBuilder`:
 
 ```python
 import ctypes
 
+from t4scene.autoware import register_regulatory_elements
+
+register_regulatory_elements()
 autoware_map_extension = ctypes.CDLL("libautoware_lanelet2_extension_lib.so")
 ```
 
-Keep the library loaded for the worker's lifetime. Maps that use only standard
-Lanelet2 elements can use the binding directly.
+Keep the native library loaded for the worker's lifetime. Maps that use only
+standard Lanelet2 elements need neither registration step.
 
 To convert a saved window, run the following Python script with the window's
 Scene Protobuf as its first argument and its MapResource Protobuf as its second.
@@ -166,21 +173,43 @@ also show how to construct a map and window in memory. For an ONNX sampler,
 `denormalize_trajectory()` restores the predicted positions in metres and
 normalizes the heading vectors.
 
+When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
+to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
+The builder verifies the resource digest and uses its bytes to create the native
+context. It also compares each lanelet's id, speed limit, subtype and bound point
+counts with the supplied geometry and raises `ValueError` on a mismatch. The caller
+still supplies geometry and resource from the same map entry, because that check
+does not compare every coordinate.
+
+Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
+map. It returns one result per window in input order. Decoded NumPy columns
+are copied directly into the native converter, which assembles the batch
+with the Python GIL released.
+
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
-Set `validate=False` only for windows that have already passed SDK scene
-validation. It skips Python validation before encoding. The native Protobuf
-decoder still validates the decoded Scene, and the converter checks the model
-input requirements.
+A window whose columns are float64, native-endian NumPy arrays is copied straight
+into the native converter. Windows with other column types (float32, torch,
+object dtype) or mismatched array shapes take a fallback: the binding encodes the
+Scene to Protobuf and the native side decodes it. Both paths produce the same
+tensors.
 
-A Python call encodes the Scene to Protobuf and the native side decodes it, so
-validation and encoding dominate its cost. For a synthetic window with 50
-tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
-encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
-tensor building about 1.4 ms. Callers that build many windows should validate
-once and pass `validate=False`. C++ callers that already hold a Scene skip the
-encoding.
+`validate=True` runs the SDK's Python validation before the window is read.
+`validate=False` skips only that step, so use it for windows that have already
+passed SDK validation. The native side always validates the window it receives (on
+the fallback path, the Protobuf decoder does), and the converter checks the model
+input requirements. A malformed window still raises with `validate=False`.
+
+For a synthetic window with 50 tracked boxes on 31 rows (one CPU core), a call
+takes about 6.4 ms with validation and 0.66 ms without on the direct path. The
+fallback takes about 13.6 ms and 3.4 ms. SDK validation is the largest part of the
+cost, so callers that build many windows should validate once and pass
+`validate=False`. C++ callers that already hold a Scene skip both steps.
+
+`build_batch` holds a native copy of every window and all of their tensors until
+it returns, so its memory use grows with the batch size. Bound the number of
+windows in one call.
 
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
