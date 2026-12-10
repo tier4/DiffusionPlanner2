@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [build-system]
-requires = ["scikit-build-core>=0.10"]
+requires = ["scikit-build-core>=0.10", "PyYAML>=6"]
 build-backend = "scikit_build_core.build"
 
 [tool.scikit-build]
