@@ -26,9 +26,7 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library. The commands pin the T4Scene 1.0.0 release
-candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When the
-`v1.0.0` tag exists, use it instead of the commit.
+compiler and C++ development library. The commands pin the T4Scene 1.0.0 release tag.
 
 ```sh
 mkdir -p build
