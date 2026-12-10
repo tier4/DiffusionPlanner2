@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tier4/T4Scene
-          ref: e3ce2472f9454bc8df68f374a8bae9d14bee141c # T4Scene 1.0.0 release candidate (tier4/T4Scene#51); switch to the v1.0.0 tag once published
+          ref: c1a4747dd9947bc0c5534586d87547ad5dc364f3 # T4Scene v1.0.0
           path: sdk-source
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

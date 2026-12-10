@@ -33,7 +33,7 @@ candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When t
 ```sh
 mkdir -p build
 git clone https://github.com/tier4/T4Scene.git build/T4Scene
-git -C build/T4Scene checkout e3ce2472f9454bc8df68f374a8bae9d14bee141c
+git -C build/T4Scene checkout v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
 cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
@@ -94,7 +94,7 @@ For standalone evaluation, activate your Python environment and install
 T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e3ce2472f9454bc8df68f374a8bae9d14bee141c' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -216,11 +216,16 @@ at the ego's projection on the route (`RouteType.SEGMENT_START` and
 (`autoware_ml_planner` in pilot_auto_planning). The default follows
 `create_h5_dataset.yaml`; the inference node defaults to `"ego_start"`.
 
-The Scene generator selects the groups available in each traffic-light row.
-The bundled online and offline profiles use `resampling.traffic_lights.max_age_ns`
-to retain observations for up to 200 ms. Set the desired age when generating the
-Scene. The adapter uses the supplied groups for each row and encodes missing
-groups as Unknown.
+Supply a T4Scene window whose observations have already been resampled onto the
+model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
+each row to model features and encodes missing groups as Unknown.
+
+The bundled online and offline ROS generation profiles use `previous_per_group`
+with `resampling.traffic_lights.max_age_ns: 200000000`. At each grid time, the
+generator selects each group's latest observation within 200 ms and preserves
+its source timestamp. For example, if group A was red 100 ms earlier and group
+B is updated to green now, the generated row contains both A red and B green.
+Prepare input Scenes with the sampling policy used to train the model.
 
 `neighbor_observation_timeout_s` limits how long a previously observed track
 can fill its own future trajectory in a training shard. The Scene generator
