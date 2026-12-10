@@ -194,7 +194,6 @@ def test_recorded_window_sampling(
     config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
     config.merge_with(
         {
-            "backend": "t4scene",
             "route_type": route_type,
             "traffic_light_timeout_s": light_timeout,
             "root": str(root),

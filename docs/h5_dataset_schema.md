@@ -36,7 +36,7 @@ resolve relative to the index directory.
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
 | `format_version` | `7` |
-| `producer` | T4Scene producer revision, when using the T4Scene backend |
+| `producer` | T4Scene producer revision, absent on older shards from the legacy exporter |
 | `generation_config_sha256` | T4Scene fingerprint for the exporter, native producer, sampling profile, and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |

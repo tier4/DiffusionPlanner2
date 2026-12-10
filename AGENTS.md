@@ -12,13 +12,13 @@ Diffusion Planner is an autonomous-driving planner using diffusion models for tr
 - packages/diffusion_planner/
   - Core Python package: datasets, models, diffusion logic, visualization.
 
-- ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/
-  - ROS 2 data processing and inference package. Git repository root of this package is `ros2_ws/src/deps/autoware_universe/`
-
-- ros2_ws/src/ml_planner_data/
+- ros2_ws/src/diffusion_planner_h5/
   - C++/pybind11 tools for generating model inputs and labels from rosbags.
 
-The ROS 2 inference node and `ml_planner_data` share preprocessing logic. When changing model inputs, feature definitions, normalization, tensor shapes, or preprocessing behavior, check both sides for consistency.
+The ROS 2 inference node lives in `universe/autoware_ml_planner/` in the separate
+[`tier4/pilot_auto_planning`](https://github.com/tier4/pilot_auto_planning) repository.
+
+The H5 exporter uses `packages/diffusion_planner_adapter/` for model inputs and labels. Check training and inference for consistency when changing feature definitions, normalization, tensor shapes, or preprocessing.
 
 ## Rules
 

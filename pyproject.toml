@@ -73,7 +73,3 @@ typeCheckingMode = "basic"
 reportMissingTypeStubs = false
 reportUnusedImport = "warning"
 reportUnusedVariable = "warning"
-
-extraPaths = [
-    "ros2_ws/install/ml_planner_data/local/lib/python3.10/dist-packages",
-]

@@ -1,51 +1,17 @@
-# Minimal set of repositories required by `colcon build --packages-up-to ml_planner_data`.
+# Source repositories required by `colcon build --packages-up-to diffusion_planner_h5`.
 repositories:
-  # core
   deps/autoware_msgs:
     type: git
     url: https://github.com/tier4/autoware_msgs.git
     version: 1.9.0-without-predicted-traffic-light
-  deps/autoware_adapi_msgs:
-    type: git
-    url: https://github.com/autowarefoundation/autoware_adapi_msgs.git
-    version: 1.9.1
-  deps/autoware_internal_msgs:
-    type: git
-    url: https://github.com/autowarefoundation/autoware_internal_msgs.git
-    version: 1.14.0
   deps/autoware_cmake:
     type: git
     url: https://github.com/autowarefoundation/autoware_cmake.git
     version: 1.4.0
-  deps/autoware_utils:
-    type: git
-    url: https://github.com/autowarefoundation/autoware_utils.git
-    version: 1.5.0
   deps/autoware_lanelet2_extension:
     type: git
     url: https://github.com/autowarefoundation/autoware_lanelet2_extension.git
     version: 1.2.0
-  deps/tier4_autoware_msgs:
-    type: git
-    url: https://github.com/tier4/tier4_autoware_msgs.git
-    version: v0.58.0
-  # pilot_auto
-  deps/pilot_auto_common:
-    type: git
-    url: https://github.com/tier4/pilot_auto_common.git
-    version: a2daddaf7514e01a857f49bb1609b28a2ef17414 # com2.2-alpha, same as pilot_auto_planning/build_depends_jazzy.repos
-  deps/pilot_auto_localization_map: # autoware_map_loader, autoware_map_projection_loader
-    type: git
-    url: https://github.com/tier4/pilot_auto_localization_map.git
-    version: 9dfd6d8ad9201221d48804ed80043de868c611a7 # dev
-  deps/pilot_auto_planning:
-    type: git
-    url: https://github.com/tier4/pilot_auto_planning.git
-    version: 2c5de278f4e14affab4517d9b903884aaf5ffd18
-  deps/pilot_auto_sensing_perception: # autoware_cuda_utils, autoware_tensorrt_common
-    type: git
-    url: https://github.com/tier4/pilot_auto_sensing_perception.git
-    version: b37e69bd71b0ff9929e0a5a3b320a57f35dd0e85 # dev
   deps/T4Scene:
     type: git
     url: https://github.com/tier4/T4Scene.git
