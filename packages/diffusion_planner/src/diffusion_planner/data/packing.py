@@ -10,7 +10,6 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn.functional as F
-from numba import njit
 from torch.utils.data import default_collate, get_worker_info
 
 from .dimensions import (
@@ -64,29 +63,18 @@ TRAFFIC_LIGHT_KEYS = (
 )
 
 
-def traffic_light_bits(states: np.ndarray) -> np.ndarray:
-    """`(..., TRAFFIC_LIGHT_DIM)` 0/1 traffic-light states as `(...)` uint8, channel c in bit c."""
+def traffic_light_bits(states: torch.Tensor) -> torch.Tensor:
+    """`(..., TRAFFIC_LIGHT_DIM)` 0/1 traffic-light states as `(...)` uint8 on their device, channel c in bit c; other values raise (one host sync per call)."""
     if states.shape[-1] != TRAFFIC_LIGHT_DIM:
         raise ValueError(
-            f"traffic-light states need {TRAFFIC_LIGHT_DIM} channels, got {states.shape}"
+            f"traffic-light states need {TRAFFIC_LIGHT_DIM} channels, got {tuple(states.shape)}"
         )
-    bits = np.empty(states.shape[:-1], dtype=np.uint8)
-    _pack_bits(states.reshape(-1, states.shape[-1]), bits.reshape(-1))
-    return bits
-
-
-@njit(cache=True)
-def _pack_bits(states: np.ndarray, out: np.ndarray) -> None:
-    """Each row of 0/1 `states` as one byte, column c setting bit c."""
-    for row in range(states.shape[0]):
-        byte = 0
-        for column in range(states.shape[1]):
-            state = states[row, column]
-            if state == 1:
-                byte |= 1 << column
-            elif state != 0:
-                raise ValueError("traffic-light states must be 0 or 1")
-        out[row] = byte
+    if not bool(((states == 0) | (states == 1)).all()):
+        raise ValueError("traffic-light states must be 0 or 1")
+    weights = 2.0 ** torch.arange(
+        TRAFFIC_LIGHT_DIM, device=states.device, dtype=states.dtype
+    )
+    return (states @ weights).to(torch.uint8)
 
 
 def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
@@ -150,10 +138,50 @@ def pack_padded_slots(frames: Sequence[Mapping[str, torch.Tensor]]) -> dict[str,
         for key in keys:
             packed = np.concatenate([frame[key] for frame in arrays])
             if key in TRAFFIC_LIGHT_KEYS:
-                packed, index = _distinct_rows(traffic_light_bits(packed))
+                packed, index = _distinct_rows(
+                    traffic_light_bits(torch.from_numpy(packed)).numpy()
+                )
                 batch[key + DISTINCT_INDEX_SUFFIX] = torch.from_numpy(index)
             batch[key + PACKED_SUFFIX] = torch.from_numpy(packed)
     batch.update(_scene_rows(group_counts))
+    return batch
+
+
+def collate_rows(inputs: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Padded planner inputs `(B, ...)` collated into rows on their device, as `pack_padded_slots` collates frames trimmed to their last used slot: the batch `SceneEncoder.forward_rows` encodes."""
+    device = inputs["ego_agent_past"].device
+    grouped = {key for keys, _ in SLOT_GROUPS.values() for key in keys}
+    batch = {key: value for key, value in inputs.items() if key not in grouped}
+    kept: dict[str, torch.Tensor] = {}
+    counts: dict[str, torch.Tensor] = {}
+    for group, (keys, _) in SLOT_GROUPS.items():
+        used = torch.zeros(inputs[keys[0]].shape[:2], dtype=torch.bool, device=device)
+        for key in keys:
+            used |= inputs[key].flatten(2).ne(0).any(-1)
+        positions = torch.arange(1, used.shape[1] + 1, device=device)
+        counts[group] = (positions * used).amax(1)
+        kept[group] = positions[None] <= counts[group][:, None]
+        for key in keys:
+            packed = inputs[key][kept[group]]
+            if key in TRAFFIC_LIGHT_KEYS:
+                packed, index = torch.unique(
+                    traffic_light_bits(packed), dim=0, return_inverse=True
+                )
+                batch[key + DISTINCT_INDEX_SUFFIX] = index
+            batch[key + PACKED_SUFFIX] = packed
+    rows_per_frame = torch.stack(list(counts.values())).sum(0) + SCENE_FRAME_TOKENS
+    batch[SCENE_OFFSETS] = F.pad(rows_per_frame.cumsum(0), (1, 0)).to(torch.int32)
+    batch[SCENE_FRAME] = torch.repeat_interleave(
+        torch.arange(len(rows_per_frame), device=device), rows_per_frame
+    )
+    start = batch[SCENE_OFFSETS][:-1].long()
+    for group in SLOT_GROUPS:
+        frame, slot = kept[group].nonzero(as_tuple=True)
+        batch[group + SCENE_ROW_SUFFIX] = start[frame] + slot
+        start = start + counts[group]
+    batch[SCENE_FRAME_TOKEN_ROWS] = start[:, None] + torch.arange(
+        SCENE_FRAME_TOKENS, device=device
+    )
     return batch
 
 

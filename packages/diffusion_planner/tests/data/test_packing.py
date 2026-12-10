@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import unittest
 
-import numpy as np
 import torch
 
 from diffusion_planner.data import pack_padded_slots
@@ -27,6 +26,7 @@ from diffusion_planner.data.packing import (
     SLOT_GROUPS,
     TRAFFIC_LIGHT_KEYS,
     RowCapacity,
+    collate_rows,
     traffic_light_bits,
     traffic_light_from_bits,
 )
@@ -65,14 +65,12 @@ FRAMES = (frame(5, 7, 1.0), frame(0, 3, 2.0), frame(12, 0, 3.0))
 
 class PackPaddedSlotsTest(unittest.TestCase):
     def test_traffic_light_bits_round_trip_and_reject_other_values(self) -> None:
-        states = np.array(
+        states = torch.tensor(
             [[(code >> c) & 1 for c in range(TRAFFIC_LIGHT_DIM)] for code in range(64)],
-            dtype=np.float32,
+            dtype=torch.float32,
         )
-        decoded = traffic_light_from_bits(
-            torch.from_numpy(traffic_light_bits(states)), torch.float32
-        )
-        torch.testing.assert_close(decoded, torch.from_numpy(states), rtol=0, atol=0)
+        decoded = traffic_light_from_bits(traffic_light_bits(states), torch.float32)
+        torch.testing.assert_close(decoded, states, rtol=0, atol=0)
         states[3, 2] = 0.5
         with self.assertRaises(ValueError):
             traffic_light_bits(states)
@@ -96,10 +94,47 @@ class PackPaddedSlotsTest(unittest.TestCase):
             )
             table = batch[key + PACKED_SUFFIX]
             index = batch[key + DISTINCT_INDEX_SUFFIX]
-            expected = torch.from_numpy(traffic_light_bits(dense.numpy()))
+            expected = traffic_light_bits(dense)
             torch.testing.assert_close(table[index], expected, rtol=0, atol=0)
             self.assertEqual(len(torch.unique(table.flatten(1), dim=0)), len(table))
             self.assertLess(len(table), len(index))
+
+    def test_padded_inputs_collate_into_the_rows_of_the_training_collate(self) -> None:
+        frames = [dict(f) for f in FRAMES]
+        generator = torch.Generator().manual_seed(1)
+        for values in frames:
+            for key in set(TRAFFIC_LIGHT_KEYS) & set(SLOT_GROUPS["lanes"][0]):
+                values[key] = torch.randint(
+                    0, 2, values[key].shape, generator=generator
+                ).float()
+        padded = {
+            key: torch.stack(
+                [
+                    torch.cat((f[key], torch.zeros(shape[0] - len(f[key]), *shape[1:])))
+                    if f[key].shape != shape
+                    else f[key]
+                    for f in frames
+                ]
+            )
+            for key, shape in PLANNER_INPUT_SHAPES.items()
+        }
+        training = pack_padded_slots(frames)
+        rows = collate_rows(padded)
+
+        targets = frames[0].keys() - PLANNER_INPUT_SHAPES.keys()
+        self.assertEqual(rows.keys(), training.keys() - targets)
+        for key, value in training.items():
+            if key.endswith(DISTINCT_INDEX_SUFFIX) or key not in rows:
+                continue
+            if key[: -len(PACKED_SUFFIX)] in TRAFFIC_LIGHT_KEYS:
+                distinct = key[: -len(PACKED_SUFFIX)] + DISTINCT_INDEX_SUFFIX
+                torch.testing.assert_close(
+                    rows[key][rows[distinct]], value[training[distinct]], rtol=0, atol=0
+                )
+            else:
+                torch.testing.assert_close(
+                    rows[key].to(value.dtype), value, rtol=0, atol=0
+                )
 
     def test_packs_only_the_used_slots(self) -> None:
         batch = pack_padded_slots(FRAMES)
