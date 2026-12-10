@@ -26,14 +26,21 @@ Every H5 frame tensor uses `float32`. The first dimension, `N`, is the number of
 valid frames generated from the source rosbag. Tensor coordinates are expressed in
 the ego frame at `frame_time_ns`.
 
+Replacement exports preserve the same rosbag hierarchy under a generation
+directory in `<output_root>/.h5-generations/`. The Parquet `h5_path` continues to
+resolve relative to the index directory.
+
 ## H5 root attributes
 
 | Attribute | Description |
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
 | `format_version` | `7` |
+| `producer` | T4Scene producer revision, when using the T4Scene backend |
+| `generation_config_sha256` | T4Scene fingerprint for the exporter, native producer, sampling profile, and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
+| `source_sha256` | T4Scene fingerprint of source-relative bag/map file names, sizes, and modification times |
 | `project_id` | Vehicle/project identifier |
 | `area_map_id` | Map area identifier |
 | `area_map_version_id` | Map version identifier |
@@ -41,8 +48,8 @@ the ego frame at `frame_time_ns`.
 | `num_frames` | Number of stored frames, `N` |
 | `frame_interval_s` | Interval used when selecting frames |
 | `pose_frame_id` | Source Odometry pose frame name |
-| `traffic_light_timeout_s` | Maximum accepted traffic-light observation age |
-| `neighbor_observation_timeout_s` | Maximum accepted tracked-object observation age |
+| `traffic_light_timeout_s` | Effective maximum age of a sampled traffic-light observation |
+| `neighbor_observation_timeout_s` | Maximum age of the observation used to fill a track's future pose |
 | `agent_width_offsets` | JSON `{"car": m, "truck": m, "bus": m}` added to the tracked vehicle box widths |
 | `agent_front_extensions` | JSON `{"car": m, "truck": m, "bus": m}` added to the front of the tracked vehicle boxes (older files have neither attribute: nothing added) |
 | `packed_frame_layout` | JSON `{"keys": [...], "shapes": [...]}` of the packed frame row |
