@@ -219,7 +219,7 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
 
     monkeypatch.setattr(MapResourceStore, "export_map", unexpected_export)
     builder = SceneInputBuilder(scene.map, map_resource=resource)
-    # The legacy wire fallback also binds the supplied resource by its digest.
+    # The codec fallback also binds the supplied resource by its digest.
     scene.ego.tire_steering_angles = np.zeros(
         len(scene.timestamps_ns), dtype=np.float32
     )

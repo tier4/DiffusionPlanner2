@@ -248,11 +248,9 @@ private:
     return out;
   }
 
-  using PackedObjects = decltype(t4scene::T4Scene::annotations)::value_type;
-
-  PackedObjects annotations(const py::handle & value) const
+  t4scene::ObjectSequence annotations(const py::handle & value) const
   {
-    PackedObjects out;
+    t4scene::ObjectSequence out;
     out.available = required_column<bool>(value, "available", {}, false);
     out.timestamps_ns = column<int64_t>(value, "timestamps_ns");
     out.box_offsets = column<int64_t>(value, "box_offsets", {}, false);
