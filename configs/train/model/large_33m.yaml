@@ -5,7 +5,7 @@ scene_fusion_depth: 6
 element_encoder_depth: 1
 element_mixer_hidden_dim: 32
 trajectory_decoder_depth: 8
-turn_indicator_decoder_depth: 8
+turn_indicator_decoder_depth: 3
 trajectory_encoder_depth: 1
 trajectory_mixer_hidden_dim: 32
 feedforward_dim: 1536

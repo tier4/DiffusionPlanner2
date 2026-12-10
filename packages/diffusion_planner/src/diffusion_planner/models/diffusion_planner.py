@@ -25,7 +25,7 @@ class DiffusionPlanner(nn.Module):
         scene_fusion_depth: int = 4,
         element_encoder_depth: int = 2,
         trajectory_decoder_depth: int = 6,
-        turn_indicator_decoder_depth: int = 6,
+        turn_indicator_decoder_depth: int = 3,
         trajectory_encoder_depth: int = 2,
         trajectory_mixer_hidden_dim: int = 128,
         feedforward_dim: int = 1024,
