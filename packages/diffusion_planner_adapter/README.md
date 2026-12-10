@@ -26,7 +26,11 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library. The commands use the released T4Scene `v1.0.0` SDK.
+compiler and C++ development library. Source builds also need Python 3 with PyYAML to generate the SDK's label header.
+Install PyYAML in the interpreter CMake selects. When using Ubuntu's `python3-yaml`
+package, select the system interpreter with `-DPython3_EXECUTABLE=/usr/bin/python3`
+if an active virtual environment would otherwise be selected.
+The commands use the released T4Scene `v1.0.0` SDK.
 
 ```sh
 mkdir -p build
@@ -142,21 +146,25 @@ sampling profile from Python.
 
 ### Convert a saved window
 
-For maps with Autoware regulatory elements, register those types in native
-Lanelet2 once per reader process before creating its first `SceneInputBuilder`.
-In a ROS environment, import
-`autoware_lanelet2_extension_python.regulatory_elements`. When using the
-`simple-lanelet2` Python wheel, load the compatible native extension with
-`ctypes` in each worker that reads Autoware maps.
+For maps with Autoware regulatory elements, register those types once per reader
+process before decoding the map resource. With ROS Lanelet2 bindings, import
+`autoware_lanelet2_extension_python.regulatory_elements`.
+
+The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
+registries. Register the SDK's Python types before `MapResourceStore.register()`,
+and load the compatible native extension before creating `SceneInputBuilder`:
 
 ```python
 import ctypes
 
+from t4scene.autoware import register_regulatory_elements
+
+register_regulatory_elements()
 autoware_map_extension = ctypes.CDLL("libautoware_lanelet2_extension_lib.so")
 ```
 
-Keep the library loaded for the worker's lifetime. Maps that use only standard
-Lanelet2 elements can use the binding directly.
+Keep the native library loaded for the worker's lifetime. Maps that use only
+standard Lanelet2 elements need neither registration step.
 
 To convert a saved window, run the following Python script with the window's
 Scene Protobuf as its first argument and its MapResource Protobuf as its second.
