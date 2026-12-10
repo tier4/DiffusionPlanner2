@@ -48,13 +48,14 @@ class SceneInput(TypedDict):
 
 def _lanelet_signature(lanelet_map) -> list[tuple[int, str, str, int, int]]:
     """Describe each lanelet cheaply: id, speed limit, subtype and bound point counts."""
+    # Lanelet2 AttributeMap supports membership and indexing, but has no dict.get().
     return sorted(
         (
             lanelet.id,
-            lanelet.attributes["speed_limit"]
+            lanelet.attributes["speed_limit"]  # noqa: SIM401
             if "speed_limit" in lanelet.attributes
             else "",
-            lanelet.attributes["subtype"] if "subtype" in lanelet.attributes else "",
+            lanelet.attributes["subtype"] if "subtype" in lanelet.attributes else "",  # noqa: SIM401
             len(lanelet.leftBound),
             len(lanelet.rightBound),
         )
