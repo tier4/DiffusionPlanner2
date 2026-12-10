@@ -1,0 +1,101 @@
+"""Convert a T4Scene window into NumPy inputs for the vehicle Diffusion Planner."""
+
+from dataclasses import replace
+from pathlib import Path
+from typing import TypedDict
+
+import numpy as np
+from t4scene import T4Scene
+from t4scene.data.map import MapData
+from t4scene.protobuf import MapResourceStore
+
+from . import _native
+from ._native import BUILD_REVISION, BuilderParam, RouteType, TrafficLightFuture
+
+__all__ = [
+    "BUILD_REVISION",
+    "BuilderParam",
+    "RouteType",
+    "SceneInput",
+    "SceneInputBuilder",
+    "TrafficLightFuture",
+    "denormalize_trajectory",
+    "window_profile",
+]
+
+
+def denormalize_trajectory(trajectory: np.ndarray) -> np.ndarray:
+    """Restore metric XY and unit heading vectors from the ONNX sampler output."""
+    result = np.array(trajectory, copy=True)
+    result[..., :2] *= _native.POSITION_SCALE
+    heading = result[..., 2:4]
+    norm = np.maximum(np.linalg.norm(heading, axis=-1, keepdims=True), 1e-6)
+    heading /= norm
+    return result
+
+
+def window_profile() -> Path:
+    """Return the installed offline sampling profile for training and evaluation."""
+    return Path(__file__).with_name("window.yaml")
+
+
+class SceneInput(TypedDict):
+    tensors: dict[str, np.ndarray]
+    selected_track_ids: list[str]
+    ego_to_map: np.ndarray
+
+
+class SceneInputBuilder:
+    """Reuse one native map context for windows that share the same immutable geometry."""
+
+    def __init__(self, map_data: MapData):
+        if not isinstance(map_data, MapData):
+            raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
+        self._geometry = map_data.lanelet_map
+        self._resources = MapResourceStore(max_maps=1)
+        resource = self._resources.export_map(map_data)
+        self._builder = _native.SceneInputBuilder(resource.SerializeToString())
+
+    def build(
+        self,
+        scene: T4Scene,
+        *,
+        param: BuilderParam | None = None,
+        validate: bool = True,
+        normalize: bool,
+    ) -> SceneInput:
+        """Build raw or normalized window features as requested by the caller."""
+        return self._builder.build(
+            self._payload(scene, validate),
+            param=param or BuilderParam(),
+            normalize=normalize,
+        )
+
+    def build_training(
+        self,
+        scene: T4Scene,
+        *,
+        param: BuilderParam | None = None,
+        validate: bool = True,
+    ) -> SceneInput:
+        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates.
+
+        Future traffic lights are always the recorded rows, whatever param says.
+        """
+        return self._builder.build(
+            self._payload(scene, validate),
+            param=param or BuilderParam(),
+            normalize=False,
+            training=True,
+        )
+
+    def _payload(self, scene: T4Scene, validate: bool) -> bytes:
+        if (
+            not isinstance(scene.map, MapData)
+            or scene.map.lanelet_map is not self._geometry
+        ):
+            raise ValueError("Scene must use the builder's Lanelet2 map geometry")
+        observations = replace(scene, cameras=None, lidar=None, model_data=None)
+        return observations.to_proto(
+            map_resources=self._resources, validate=validate
+        ).SerializeToString()

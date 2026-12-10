@@ -1,0 +1,72 @@
+name: adapter
+
+on:
+  pull_request:
+    paths:
+      - 'packages/diffusion_planner_adapter/**'
+      - '.github/workflows/adapter.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/diffusion_planner_adapter/**'
+      - '.github/workflows/adapter.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  adapter:
+    runs-on: ubuntu-24.04
+    container: ros:humble-ros-base-jammy
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tier4/T4Scene
+          ref: e3ce2472f9454bc8df68f374a8bae9d14bee141c # T4Scene 1.0.0 release candidate (tier4/T4Scene#51); switch to the v1.0.0 tag once published
+          path: sdk-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: TartanLlama/expected
+          ref: 292eff8bd8ee230a7df1d6a1c00c4ea0eb2f0362 # v1.1.0
+          path: expected-source
+          persist-credentials: false
+      - name: Install native build dependencies
+        run: |
+          sed -i -E 's#http://((archive|security)\.ubuntu\.com/ubuntu)#https://\1#g' /etc/apt/sources.list
+          apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
+          apt-get install -y build-essential cmake libboost-dev libeigen3-dev libgtest-dev libprotobuf-dev \
+            libssl-dev libxtensor-dev protobuf-compiler python3-dev python3-venv python3-yaml \
+            ros-humble-lanelet2-io ros-humble-lanelet2-python
+      - name: Build and test the installed C++ and Python adapters
+        run: |
+          source /opt/ros/humble/setup.bash
+          sdk="$RUNNER_TEMP/t4scene"
+          adapter="$RUNNER_TEMP/adapter"
+          expected="$RUNNER_TEMP/expected"
+          venv="$RUNNER_TEMP/venv"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install ./sdk-source 'pybind11>=2.12,<4' pytest pyyaml
+          cmake -S expected-source -B "$RUNNER_TEMP/expected-build" \
+            -DBUILD_TESTING=OFF -DEXPECTED_BUILD_PACKAGE=OFF -DCMAKE_INSTALL_PREFIX="$expected"
+          cmake --install "$RUNNER_TEMP/expected-build"
+          cmake -S sdk-source/t4scene -B "$RUNNER_TEMP/sdk-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$sdk" -DT4SCENE_WITH_MAPS=ON
+          cmake --build "$RUNNER_TEMP/sdk-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdk-build"
+          cmake -S packages/diffusion_planner_adapter -B "$RUNNER_TEMP/adapter-build" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$sdk;$expected" -DCMAKE_INSTALL_PREFIX="$adapter" \
+            -DBUILD_TESTING=ON -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
+            -DPython3_EXECUTABLE="$venv/bin/python" -Dpybind11_DIR="$("$venv/bin/python" -m pybind11 --cmakedir)"
+          cmake --build "$RUNNER_TEMP/adapter-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/adapter-build"
+          ctest --test-dir "$RUNNER_TEMP/adapter-build" --output-on-failure --no-tests=error
+          export LD_LIBRARY_PATH="$adapter/lib:$sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export PYTHONPATH="$adapter/lib/python3.10/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$venv/bin/python" -m pytest -q packages/diffusion_planner_adapter/tests
