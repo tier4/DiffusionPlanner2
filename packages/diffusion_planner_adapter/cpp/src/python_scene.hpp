@@ -223,7 +223,7 @@ private:
     out.accelerations = column<double>(value, "accelerations", {2});
     out.labels = column<int64_t>(value, "labels");
     out.orientations = column<double>(value, "orientations", {4});
-    if constexpr (std::is_same_v<Group, t4scene::PolygonAnnotations>) {
+    if constexpr (std::is_same_v<Group, t4scene::PolygonObjects>) {
       out.vertices = column<double>(value, "vertices", {2}, false);
       out.offsets = column<int64_t>(value, "offsets", {}, false);
       out.footprint_available = column<bool>(value, "footprint_available", {}, false);
@@ -261,11 +261,11 @@ private:
     const auto values = value.attr("values");
     out.values.timestamp_ns = values.attr("timestamp_ns").cast<std::optional<int64_t>>();
     out.values.boxes =
-      block(values, "boxes", &PythonSceneReader::object_group<t4scene::BoxAnnotations>);
+      block(values, "boxes", &PythonSceneReader::object_group<t4scene::BoxObjects>);
     out.values.cylinders =
-      block(values, "cylinders", &PythonSceneReader::object_group<t4scene::CylinderAnnotations>);
+      block(values, "cylinders", &PythonSceneReader::object_group<t4scene::CylinderObjects>);
     out.values.polygons =
-      block(values, "polygons", &PythonSceneReader::object_group<t4scene::PolygonAnnotations>);
+      block(values, "polygons", &PythonSceneReader::object_group<t4scene::PolygonObjects>);
     return out;
   }
 

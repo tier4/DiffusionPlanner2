@@ -33,7 +33,7 @@ candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When t
 ```sh
 mkdir -p build
 git clone https://github.com/tier4/T4Scene.git build/T4Scene
-git -C build/T4Scene checkout e3ce2472f9454bc8df68f374a8bae9d14bee141c
+git -C build/T4Scene checkout v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
 cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
@@ -94,7 +94,7 @@ For standalone evaluation, activate your Python environment and install
 T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@e3ce2472f9454bc8df68f374a8bae9d14bee141c' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
