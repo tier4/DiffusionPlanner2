@@ -49,4 +49,4 @@ repositories:
   deps/T4Scene:
     type: git
     url: https://github.com/tier4/T4Scene.git
-    version: e3ce2472f9454bc8df68f374a8bae9d14bee141c # T4Scene 1.0.0 release candidate (tier4/T4Scene#51); use the v1.0.0 tag once published
+    version: v1.0.0
