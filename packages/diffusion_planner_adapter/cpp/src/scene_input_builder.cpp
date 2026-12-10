@@ -76,6 +76,10 @@ Eigen::Matrix4d rigid_matrix(const double * values)
   return result;
 }
 
+// A pose may leave its height unknown, as planar ego poses do. Its other elements
+// must be known. An unknown height is zero here, and `pose_height_known` reports it.
+constexpr size_t kPoseHeightIndex = 11;
+
 std::optional<Eigen::Matrix4d> pose_at(
   const std::optional<t4scene::Array<double>> & column, const size_t row)
 {
@@ -84,12 +88,20 @@ std::optional<Eigen::Matrix4d> pose_at(
   }
   const auto pose = column->row(row);
   require(pose.shape() == std::vector<uint64_t>{4, 4}, "T4Scene pose rows must have shape [4, 4]");
+  std::array<double, 16> values{};
   for (size_t i = 0; i < pose.size(); ++i) {
-    if (pose.masked(i)) {
+    if (!pose.masked(i)) {
+      values[i] = pose.data()[i];
+    } else if (i != kPoseHeightIndex) {
       return std::nullopt;
     }
   }
-  return rigid_matrix(pose.data());
+  return rigid_matrix(values.data());
+}
+
+bool pose_height_known(const std::optional<t4scene::Array<double>> & column, const size_t row)
+{
+  return column && !column->row(row).masked(kPoseHeightIndex);
 }
 
 Eigen::Matrix4d scene_to_map(const t4scene::T4Scene & scene)
@@ -243,6 +255,9 @@ void add_ego_tensors(
     const auto row = current - INPUT_T + i;
     const auto & ego_row = rows[row - first];
     require(ego_row.pose.has_value(), "T4Scene ego history is missing an interior pose");
+    require(
+      ego_row.velocity && ego_row.yaw_rate,
+      "T4Scene ego history is missing an interior velocity or yaw rate");
     write_ego_row(history, turn_indicators, ego_row, i, row == current);
   }
   tensors.emplace("ego_agent_past", std::move(history));
@@ -338,16 +353,23 @@ std::optional<Eigen::Matrix4d> object_pose(
   // T4Scene stores each column contiguously, including sliced views.
   const size_t position_offset = i * 3;
   const size_t orientation_offset = i * 4;
+  // The model needs x, y and the heading. A masked height takes the anchor ego's height.
+  bool height_known = true;
   if (positions.has_mask() || orientations.has_mask()) {
     for (size_t component = 0; component < 4; ++component) {
       if (
         orientations.masked(orientation_offset + component) ||
-        (component < 3 && positions.masked(position_offset + component))) {
+        (component < 2 && positions.masked(position_offset + component))) {
         return std::nullopt;
       }
     }
+    height_known = !positions.masked(position_offset + 2);
   }
-  Eigen::Map<const Eigen::Vector3d> translation(positions.data() + position_offset);
+  Eigen::Vector3d translation =
+    Eigen::Map<const Eigen::Vector3d>(positions.data() + position_offset);
+  if (!height_known) {
+    translation.z() = Eigen::Isometry3d(scene_to_ego).inverse().translation().z();
+  }
   Eigen::Quaterniond quaternion(
     Eigen::Map<const Eigen::Vector4d>(orientations.data() + orientation_offset));
   require(
@@ -441,7 +463,7 @@ std::optional<AgentCandidate> candidate_at(
   require(dimensions.shape() == std::vector<uint64_t>{3}, "invalid T4Scene object dimensions");
   const auto length = dimensions.get(1);
   auto width = dimensions.get(0);
-  if constexpr (std::is_same_v<Group, t4scene::CylinderAnnotations>) {
+  if constexpr (std::is_same_v<Group, t4scene::CylinderObjects>) {
     // Measured sides stay separate. A missing width uses the measured diameter.
     if (!width) {
       width = length;
@@ -632,19 +654,26 @@ SceneInputBuilderResult build_scene_input(
 
     require(
       scene.map.has_value() && scene.ego.has_value(), "T4Scene requires a map and ego history");
+    require(
+      scene.map->has_elevation.has_value(), "T4Scene map requires an explicit has_elevation flag");
+    const bool has_elevation = *scene.map->has_elevation;
     const auto ego_pose = pose_at(scene.ego->poses_3d, current);
     require(
       ego_pose && value_at(scene.ego->available, current).value_or(true),
       "T4Scene requires a known current ego pose");
     const auto goal_pose = pose_at(scene.goal_poses_3d, current);
     require(goal_pose.has_value(), "T4Scene requires a known current goal pose");
+    // A planar map ignores height. A map with elevation needs the ego height to select
+    // the lanes on its level.
+    require(
+      !has_elevation || pose_height_known(scene.ego->poses_3d, current),
+      "T4Scene ego height is unknown for a map with elevation");
 
     const Eigen::Matrix4d ego_to_map = scene_to_map(scene) * *ego_pose;
     const Eigen::Matrix4d scene_to_ego = Eigen::Isometry3d(*ego_pose).inverse().matrix();
     const double center_yaw = std::atan2(ego_to_map(1, 0), ego_to_map(0, 0));
     Eigen::Matrix4d map_to_ego = Eigen::Isometry3d(ego_to_map).inverse().matrix();
-    // An unspecified elevation flag uses the same 3D projection as an explicit true flag.
-    if (!scene.map->has_elevation.value_or(true)) {
+    if (!has_elevation) {
       // Project the planar map onto ego-relative XY. Setting output Z to zero keeps
       // every in-range map feature eligible for the same-level selection.
       map_to_ego.setIdentity();

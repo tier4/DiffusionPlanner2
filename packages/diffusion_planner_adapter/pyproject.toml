@@ -15,10 +15,10 @@ build-backend = "scikit_build_core.build"
 [tool.scikit-build]
 cmake.version = ">=3.17"
 cmake.build-type = "Release"
-# Keep the CMake build between `uv sync` runs so C++ changes rebuild incrementally.
-build-dir = "build/{wheel_tag}"
 # Write compile_commands.json for clangd; CMakeLists.txt links it to build/.
 cmake.define = { CMAKE_EXPORT_COMPILE_COMMANDS = "ON" }
+# Keep the CMake build between `uv sync` runs so C++ changes rebuild incrementally.
+build-dir = "build/{wheel_tag}"
 # CMake installs the Python files; the default component holds the C++ SDK files.
 wheel.packages = []
 install.components = ["python"]
@@ -36,4 +36,4 @@ cache-keys = [
 ]
 
 [tool.uv.sources]
-t4scene = { git = "https://github.com/tier4/T4Scene.git", rev = "v0.1.0" }
+t4scene = { git = "https://github.com/tier4/T4Scene.git", rev = "v1.0.0" }

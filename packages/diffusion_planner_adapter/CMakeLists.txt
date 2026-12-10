@@ -19,14 +19,14 @@ if(SKBUILD)
   # Reuse sources already fetched into the build directory instead of updating them.
   set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
-  find_package(t4scene 0.1.0 EXACT CONFIG QUIET)
+  find_package(t4scene 1.0 CONFIG QUIET)
   set(adapter_fetched_t4scene OFF)
   if(NOT t4scene_FOUND)
     # Fetched SDK libraries are bundled next to the extension.
     set(T4SCENE_WITH_MAPS ON)
     FetchContent_Declare(t4scene
       GIT_REPOSITORY https://github.com/tier4/T4Scene.git
-      GIT_TAG aef44beff1a356e96005caf63b20476999439096 # v0.1.0
+      GIT_TAG c1a4747dd9947bc0c5534586d87547ad5dc364f3 # v1.0.0
       SOURCE_SUBDIR t4scene)
     FetchContent_MakeAvailable(t4scene)
     set(adapter_fetched_t4scene ON)
@@ -49,7 +49,7 @@ if(SKBUILD)
   file(CREATE_LINK "${CMAKE_BINARY_DIR}/compile_commands.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/build/compile_commands.json" SYMBOLIC)
 else()
-  find_package(t4scene 0.1.0 EXACT CONFIG REQUIRED)
+  find_package(t4scene 1.0 CONFIG REQUIRED)
 endif()
 
 add_library(${PROJECT_NAME} SHARED

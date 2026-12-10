@@ -5,9 +5,9 @@ Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value 
 boundary points. Use a 0.1 s grid with the current ego pose and at least 30
 history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
-goal. Scene and map
-registrations are applied per window. Supply identity registrations when they
-already share a world frame.
+goal. The prepared map must contain usable geometry for at least one preferred
+route lane. Scene and map registrations are applied per window. Supply identity
+registrations when they already share a world frame.
 
 The converter takes a Scene and a resolved Lanelet2 map. It selects features,
 transforms coordinates, and returns raw tensors in C++. Python inference callers
@@ -18,22 +18,24 @@ Inference callers apply DP2's normalization before invoking the model.
 
 The adapter builds independently of the DP2 ROS workspace. It requires a C++17
 compiler, CMake, Lanelet2 Core, Boost, Eigen3, xtensor, tl-expected, and the
-T4Scene v0.1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
+T4Scene 1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
 environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 
 ### Install the T4Scene C++ SDK
 
-If the v0.1.0 SDK is already installed, set `t4scene_prefix` to its install
+If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library.
+compiler and C++ development library. The commands pin the T4Scene 1.0.0 release
+candidate ([tier4/T4Scene#51](https://github.com/tier4/T4Scene/pull/51)). When the
+`v1.0.0` tag exists, use it instead of the commit.
 
 ```sh
 mkdir -p build
-git clone --depth 1 --branch v0.1.0 \
-  https://github.com/tier4/T4Scene.git build/T4Scene-v0.1.0
+git clone https://github.com/tier4/T4Scene.git build/T4Scene
+git -C build/T4Scene checkout v1.0.0
 t4scene_prefix="$PWD/build/t4scene-install"
-cmake -S build/T4Scene-v0.1.0/t4scene -B build/t4scene \
+cmake -S build/T4Scene/t4scene -B build/t4scene \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$t4scene_prefix"
 cmake --build build/t4scene --parallel
 cmake --install build/t4scene
@@ -88,7 +90,7 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 In the DP2 workspace, `uv sync --extra adapter` builds and installs the binding.
 A plain `uv sync` leaves it out and uninstalls it. When CMake does not find the
-T4Scene v0.1.0 C++ SDK, the build fetches it and bundles its libraries, so no
+T4Scene v1.0.0 C++ SDK, the build fetches it and bundles its libraries, so no
 separate SDK install or `LD_LIBRARY_PATH` is needed. An installed SDK must be
 built with `-DT4SCENE_WITH_MAPS=ON` and stay loadable at run time. pybind11 2.12
 or later is likewise used when found and fetched otherwise. The other C++
@@ -114,10 +116,10 @@ above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
 
 For standalone evaluation, activate your Python environment and install
-T4Scene v0.1.0 with its Lanelet2 bindings:
+T4Scene 1.0 with its Lanelet2 bindings:
 
 ```sh
-python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v0.1.0' 'pybind11>=2.12'
+python -m pip install 't4scene[maps] @ git+https://github.com/tier4/T4Scene.git@v1.0.0' 'pybind11>=2.12'
 ```
 
 ### Install the Python binding
@@ -197,20 +199,29 @@ validation. It skips Python validation before encoding. The native Protobuf
 decoder still validates the decoded Scene, and the converter checks the model
 input requirements.
 
+A Python call encodes the Scene to Protobuf and the native side decodes it, so
+validation and encoding dominate its cost. For a synthetic window with 50
+tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
+encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
+tensor building about 1.4 ms. Callers that build many windows should validate
+once and pass `validate=False`. C++ callers that already hold a Scene skip the
+encoding.
+
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
 decision history. This produces 31 model rows from the same masked Scene in
-inference and training. A pose, steering, or indicator gap after an observation
-rejects the window. Reported Unknown indicators and hazards use the model's
+inference and training. A pose, velocity, yaw rate, steering, or indicator gap after an
+observation rejects the window. Reported Unknown indicators and hazards use the model's
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-Set `scene.map.has_elevation` when assembling a Scene in C++. Use `false` for
-planar maps, which use ego position and heading in XY. Use `true` for 3D maps,
-which use the full pose and same-level filtering for lane geometry, intersection
-areas, stop lines and road borders. Native C++ Scenes with an unspecified flag
-use the 3D policy. Protobuf evaluation
-loaders validate the flag on the stored Scene.
+The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+`false` for planar maps, which use ego position and heading in XY. Set it to
+`true` for 3D maps, which use the full pose and same-level filtering for lane
+geometry, intersection areas, stop lines and road borders. Planar maps accept a
+missing ego height at the decision row. 3D maps require a known height at that
+row. A tracked object with an unknown height takes the anchor ego's height.
+Unknown object x, y or heading still excludes that object.
 
 Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
 and `route_type` in a `BuilderParam`. Match the route mode and the sampling
@@ -230,11 +241,16 @@ at the ego's projection on the route (`RouteType.SEGMENT_START` and
 ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
 node defaults to `"ego_start"`.
 
-The Scene generator selects the groups available in each traffic-light row.
-The bundled online and offline profiles use `resampling.traffic_lights.max_age_ns`
-to retain observations for up to 200 ms. Set the desired age when generating the
-Scene. The adapter uses the supplied groups for each row and encodes missing
-groups as Unknown.
+Supply a T4Scene window whose observations have already been resampled onto the
+model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
+each row to model features and encodes missing groups as Unknown.
+
+The bundled online and offline ROS generation profiles use `previous_per_group`
+with `resampling.traffic_lights.max_age_ns: 200000000`. At each grid time, the
+generator selects each group's latest observation within 200 ms and preserves
+its source timestamp. For example, if group A was red 100 ms earlier and group
+B is updated to green now, the generated row contains both A red and B green.
+Prepare input Scenes with the sampling policy used to train the model.
 
 `neighbor_observation_timeout_s` limits how long a previously observed track
 can fill its own future trajectory in a training shard. The Scene generator
