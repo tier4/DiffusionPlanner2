@@ -17,6 +17,15 @@ def _states(speeds: list[float]) -> np.ndarray:
     return values
 
 
+def _frame(past: np.ndarray, future: np.ndarray) -> dict[str, np.ndarray]:
+    return {
+        "ego_agent_past": past,
+        "ego_agent_future": future,
+        "turn_indicators": np.ones(len(past), dtype=np.float32),
+        "turn_indicators_future": np.ones(len(future), dtype=np.float32),
+    }
+
+
 class PlannerStartDecisionAugmentationTest(unittest.TestCase):
     def setUp(self) -> None:
         self.augmentation = PlannerStartDecisionAugmentation(
@@ -28,7 +37,7 @@ class PlannerStartDecisionAugmentationTest(unittest.TestCase):
         past = _states([0.0, 0.0, 0.0, 0.2])
         future = _states([0.3, 1.0, 3.0, 4.0])
 
-        result = self.augmentation({"ego_agent_past": past, "ego_agent_future": future})
+        result = self.augmentation(_frame(past, future))
 
         np.testing.assert_array_equal(result["ego_agent_past"][:, 4], 0.0)
         np.testing.assert_allclose(
@@ -39,11 +48,23 @@ class PlannerStartDecisionAugmentationTest(unittest.TestCase):
         )
         self.assertEqual(result["ego_agent_future"][0, 0], 1.0)
 
+    def test_shifts_the_turn_indicator_with_the_ego(self) -> None:
+        past = _states([0.0, 0.0, 0.0, 0.2])
+        future = _states([0.3, 1.0, 3.0, 4.0])
+        frame = _frame(past, future)
+        frame["turn_indicators"] = np.asarray([1, 2, 2, 2], dtype=np.float32)
+        frame["turn_indicators_future"] = np.asarray([2, 1, 1, 1], dtype=np.float32)
+
+        result = self.augmentation(frame)
+
+        np.testing.assert_array_equal(result["turn_indicators"], [1, 1, 2, 2])
+        np.testing.assert_array_equal(result["turn_indicators_future"], [2, 2, 1, 1])
+
     def test_one_stopped_point_is_sufficient(self) -> None:
         past = _states([2.0, 0.5, 0.1, 0.2])
         future = _states([0.3, 1.0, 3.0, 4.0])
 
-        result = self.augmentation({"ego_agent_past": past, "ego_agent_future": future})
+        result = self.augmentation(_frame(past, future))
 
         self.assertAlmostEqual(float(result["ego_agent_past"][-1, 4]), 0.1)
         np.testing.assert_allclose(
@@ -57,11 +78,7 @@ class PlannerStartDecisionAugmentationTest(unittest.TestCase):
             [[10.0, 0.0, 1.0, 0.0], [11.0, 0.0, 1.0, 0.0]],
             dtype=np.float32,
         )
-        frame = {
-            "ego_agent_past": past,
-            "ego_agent_future": future,
-            "neighbor_agents_future": neighbors,
-        }
+        frame = {**_frame(past, future), "neighbor_agents_future": neighbors}
 
         result = self.augmentation(frame)
 
@@ -79,7 +96,7 @@ class PlannerStartDecisionAugmentationTest(unittest.TestCase):
         past = _states([0.0, 0.0, 0.0, 0.2])
         future = _states([0.0, 0.0, 0.0])
 
-        result = self.augmentation({"ego_agent_past": past, "ego_agent_future": future})
+        result = self.augmentation(_frame(past, future))
 
         self.assertEqual(result["ego_agent_past"][-1, 4], 0.0)
         np.testing.assert_allclose(result["ego_agent_future"][:, 4], [0.2, 0.0, 0.0])
@@ -88,7 +105,7 @@ class PlannerStartDecisionAugmentationTest(unittest.TestCase):
         past = _states([0.0, 0.0, 0.0, 0.0])
         future = _states([0.2, 0.3, 1.0, 3.0])
 
-        result = self.augmentation({"ego_agent_past": past, "ego_agent_future": future})
+        result = self.augmentation(_frame(past, future))
 
         self.assertIs(result["ego_agent_past"], past)
         self.assertIs(result["ego_agent_future"], future)
