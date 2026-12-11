@@ -1,0 +1,19 @@
+# Road-border guidance of the exported sampler, used with
+# scripts/export/export_onnx.py <checkpoint> --guidance configs/export/road_border_guidance.yaml
+_target_: diffusion_planner.models.guidance.RoadBorderGuidance
+step_m: 0.5
+max_gain: 2.0
+start_time: 0.6666666666666666  # the calls at flow time 4/6 and 5/6 of the 6-step sampler
+chunk_steps: 10
+margin_lengths_m: [5.2, 7.2, 10.9]
+margins_m: [0.28, 0.16, 0.0]
+slow_margins_m: [0.30, 0.30, 0.0]
+slow_speed_mps: 1.0
+fast_speed_mps: 2.0
+push_ramp_m: 0.5
+moving_distance_m: 1.0
+min_target_m: 0.05
+road_user_margins_m: [0.8, 1.7, 1.2]  # vehicle, pedestrian, bicycle
+guard_steps: 30
+fade_start_m: 1.0
+fade_end_m: 2.0

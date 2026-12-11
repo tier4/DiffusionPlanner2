@@ -10,7 +10,8 @@ from diffusion_planner.data.dimensions import TRAJECTORY_DIM
 
 from .decoder import TrajectoryDecoder
 from .encoder import SceneEncoder
-from .flow_matching import sample
+from .flow_matching import X0Model, sample
+from .guidance import RoadBorderGuidance, guided_x0_model
 from .normalization import PlannerNormalizer
 from .turn_indicator import TurnIndicatorDecoder
 
@@ -127,6 +128,7 @@ class DiffusionPlanner(nn.Module):
         initial_noise: torch.Tensor,
         num_steps: int = 20,
         time_epsilon: float = 1e-5,
+        guidance: RoadBorderGuidance | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Generate the ego trajectory and predict the next turn indicator.
 
@@ -135,13 +137,19 @@ class DiffusionPlanner(nn.Module):
         `(B, A, T, 4)`; only its ego slot 0 is used. The returned trajectories
         keep the `(B, A, T, 4)` layout of the ONNX output: slot 0 is the ego
         prediction and each neighbor slot repeats that neighbor's current pose
-        (neighbors are not predicted).
+        (neighbors are not predicted). With `guidance`, the late calls' clean
+        targets are pushed away from the road borders (see `models/guidance.py`).
         """
         scene, scene_mask = self.scene_encoder(input_data)
+
+        def decoder_x0(state: torch.Tensor, time: torch.Tensor) -> torch.Tensor:
+            return self.trajectory_decoder(state, scene, scene_mask, time)
+
+        x0_model: X0Model = decoder_x0
+        if guidance is not None:
+            x0_model = guided_x0_model(x0_model, self.normalizer, input_data, guidance)
         ego = sample(
-            x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, time
-            ),
+            x0_model=x0_model,
             initial_state=initial_noise[:, 0],
             num_steps=num_steps,
             epsilon=time_epsilon,
