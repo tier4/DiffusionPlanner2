@@ -3,15 +3,19 @@ project(diffusion_planner_adapter LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
-# `uv sync` (scikit-build) builds the Python wheel and falls back to pinned or bundled
-# sources for Lanelet2, T4Scene and pybind11; other builds need them installed.
-find_package(tl-expected CONFIG REQUIRED)
+# Defined before the dependencies: fetched projects that include CTest would turn it on.
+option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)
+
+# Dependencies. `uv sync` (scikit-build) builds the Python wheel and falls back to pinned
+# or bundled sources for each dependency it does not find; other builds need them installed.
 find_package(Boost REQUIRED)
-find_package(Eigen3 REQUIRED)
-find_package(xtensor REQUIRED)
 if(SKBUILD)
   include(cmake/uv_build.cmake)
 else()
+  find_package(tl-expected CONFIG REQUIRED)
+  find_package(Eigen3 REQUIRED)
+  # Load xtensor before the Lanelet2 package adds its legacy CMake find modules.
+  find_package(xtensor REQUIRED)
   find_package(lanelet2_core REQUIRED)
   find_package(t4scene 1.0 CONFIG REQUIRED)
 endif()
@@ -53,7 +57,6 @@ if(SKBUILD OR DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
   include(cmake/python.cmake)
 endif()
 
-option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)
 if(BUILD_TESTING)
   enable_testing()
   add_subdirectory(cpp/tests)

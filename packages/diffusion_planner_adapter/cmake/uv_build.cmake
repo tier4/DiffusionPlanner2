@@ -1,12 +1,15 @@
 # Settings and dependencies of the uv (scikit-build) build of the Python wheel.
 # Each dependency comes from an install when CMake finds one, for example from the system or
 # a sourced ROS environment, and is otherwise built from a pinned or bundled source and
-# shipped in the wheel.
+# shipped in the wheel. Only a compiler, CMake, Git, Python headers, Boost, Protobuf and
+# OpenSSL must be installed.
 
 # The extension and the libraries shipped next to it find each other through $ORIGIN.
 set(CMAKE_INSTALL_RPATH "$ORIGIN")
 # Keep the build-time paths of libraries that are not shipped, such as a ROS Lanelet2.
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+# Fetched static libraries are linked into the shared libraries of the wheel.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(FetchContent)
 # Reuse sources already fetched into the build directory instead of updating them.
@@ -63,13 +66,42 @@ endfunction()
 # the adapter and T4Scene link them, so they are installed with an export set.
 set(adapter_shipped_targets "")
 
+set(EXPECTED_BUILD_TESTS OFF CACHE BOOL "")
+set(EXPECTED_BUILD_PACKAGE OFF CACHE BOOL "")
+adapter_find_or_fetch(tl-expected FIND CONFIG
+  GIT_REPOSITORY https://github.com/TartanLlama/expected.git GIT_TAG v1.1.0)
+
+adapter_find_package(Eigen3)
+if(NOT TARGET Eigen3::Eigen)
+  # Only the headers are needed; Eigen's own CMake project configures tests and BLAS.
+  FetchContent_Declare(eigen
+    GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
+    GIT_TAG 3.4.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR no-cmake-project)
+  FetchContent_MakeAvailable(eigen)
+  add_library(adapter_eigen INTERFACE)
+  target_include_directories(adapter_eigen SYSTEM INTERFACE $<BUILD_INTERFACE:${eigen_SOURCE_DIR}>)
+  add_library(Eigen3::Eigen ALIAS adapter_eigen)
+  adapter_provide_package(Eigen3 3.4.0)
+  list(APPEND adapter_shipped_targets adapter_eigen)
+  list(APPEND adapter_built_from_source Eigen3)
+endif()
+
+# Load xtensor before the Lanelet2 package adds its legacy CMake find modules.
+adapter_find_or_fetch(xtl
+  GIT_REPOSITORY https://github.com/xtensor-stack/xtl.git GIT_TAG 0.7.2)
+adapter_find_or_fetch(xtensor
+  GIT_REPOSITORY https://github.com/xtensor-stack/xtensor.git GIT_TAG 0.23.10)
+
 # lanelet2_io finds lanelet2_core, so both come from the same install. Without an install,
 # build the bundled Lanelet2 and the Autoware regulatory element types.
 adapter_find_package(lanelet2_io)
 if(lanelet2_io_FOUND)
   find_package(lanelet2_core REQUIRED)
 else()
-  find_package(pugixml CONFIG REQUIRED)
+  adapter_find_or_fetch(pugixml FIND CONFIG
+    GIT_REPOSITORY https://github.com/zeux/pugixml.git GIT_TAG v1.14)
   add_subdirectory(third_party/lanelet2)
   add_subdirectory(third_party/autoware_lanelet2_extension)
   adapter_provide_package(lanelet2_core 1.2.3)
