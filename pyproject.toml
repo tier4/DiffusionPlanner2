@@ -10,6 +10,11 @@ dependencies = [
     "zarr>=2.18.3,<3",
 ]
 
+[project.optional-dependencies]
+adapter = [
+    "diffusion-planner-adapter",
+]
+
 [dependency-groups]
 dev = [
     "pre-commit>=4.6.1",
@@ -23,10 +28,13 @@ package = false
 
 [tool.uv.sources]
 diffusion-planner = { workspace = true }
+# Installed as a built wheel: the extension and window.yaml live beside __init__.py.
+diffusion-planner-adapter = { workspace = true, editable = false }
 
 [tool.uv.workspace]
 members = [
     "packages/diffusion_planner",
+    "packages/diffusion_planner_adapter",
 ]
 
 [tool.ruff]

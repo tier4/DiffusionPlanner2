@@ -3,12 +3,18 @@ project(diffusion_planner_adapter LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
+# `uv sync` (scikit-build) builds the Python wheel and falls back to pinned sources for
+# T4Scene and pybind11; other builds need them installed.
 find_package(tl-expected CONFIG REQUIRED)
 find_package(Boost REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(xtensor REQUIRED)
 find_package(lanelet2_core REQUIRED)
-find_package(t4scene 1.0 CONFIG REQUIRED)
+if(SKBUILD)
+  include(cmake/uv_build.cmake)
+else()
+  find_package(t4scene 1.0 CONFIG REQUIRED)
+endif()
 
 add_library(${PROJECT_NAME} SHARED
   cpp/src/map.cpp
@@ -43,39 +49,8 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/ament_index/resource_index/packages")
 
 option(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON "Install the NumPy interface" OFF)
-if(DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
-  if(NOT TARGET t4scene::protobuf_maps)
-    message(FATAL_ERROR "The Python interface needs t4scene built with -DT4SCENE_WITH_MAPS=ON")
-  endif()
-  find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
-  find_package(pybind11 CONFIG REQUIRED)
-  if(pybind11_VERSION VERSION_LESS "2.12")
-    message(FATAL_ERROR "The Python interface needs pybind11 >= 2.12 for NumPy 2 support")
-  endif()
-
-  pybind11_add_module(_native MODULE NO_EXTRAS cpp/src/python.cpp)
-  target_link_libraries(_native PRIVATE ${PROJECT_NAME} t4scene::protobuf_maps)
-  set(adapter_git_revision "unknown")
-  set(adapter_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-  find_package(Git QUIET)
-  if(Git_FOUND AND EXISTS "${adapter_source_root}/.git")
-    execute_process(
-      COMMAND "${GIT_EXECUTABLE}" rev-parse --verify HEAD
-      WORKING_DIRECTORY "${adapter_source_root}"
-      OUTPUT_VARIABLE adapter_head
-      RESULT_VARIABLE adapter_git_status
-      OUTPUT_STRIP_TRAILING_WHITESPACE
-      ERROR_QUIET)
-    if(adapter_git_status EQUAL 0)
-      set(adapter_git_revision "${adapter_head}")
-    endif()
-  endif()
-  target_compile_definitions(_native PRIVATE DP2_ADAPTER_BUILD_REVISION="${adapter_git_revision}")
-  set(python_package_dir
-    "lib/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/${PROJECT_NAME}")
-  install(FILES python/${PROJECT_NAME}/__init__.py DESTINATION "${python_package_dir}")
-  install(TARGETS _native LIBRARY DESTINATION "${python_package_dir}")
-  install(FILES config/window.yaml DESTINATION "${python_package_dir}")
+if(SKBUILD OR DIFFUSION_PLANNER_ADAPTER_WITH_PYTHON)
+  include(cmake/python.cmake)
 endif()
 
 option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)
