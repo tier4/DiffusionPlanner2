@@ -8,7 +8,7 @@ option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)
 
 # Dependencies. `uv sync` (scikit-build) builds the Python wheel and falls back to pinned
 # or bundled sources for each dependency it does not find; other builds need them installed.
-find_package(Boost REQUIRED)
+find_package(Boost REQUIRED CONFIG)
 if(SKBUILD)
   include(cmake/uv_build.cmake)
 else()

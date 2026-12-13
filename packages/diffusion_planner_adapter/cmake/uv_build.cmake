@@ -10,6 +10,9 @@ set(CMAKE_INSTALL_RPATH "$ORIGIN")
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 # Fetched static libraries are linked into the shared libraries of the wheel.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# CMake 4 rejects projects that declare compatibility with CMake older than 3.5, as the
+# pinned xtl and xtensor do. Older CMake versions ignore this variable.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 include(FetchContent)
 # Reuse sources already fetched into the build directory instead of updating them.

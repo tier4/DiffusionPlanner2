@@ -11,7 +11,7 @@ target_link_libraries(lanelet2_core PUBLIC Boost::boost Eigen3::Eigen)
 # Boost.Serialization is only needed for the binary `.bin` map format. BinHandler.cpp
 # registers its handler itself, so without it the IO library reads and writes OSM only.
 file(GLOB lanelet2_io_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lanelet2_io/src/*.cpp")
-find_package(Boost QUIET COMPONENTS serialization)
+find_package(Boost QUIET CONFIG COMPONENTS serialization)
 if(NOT TARGET Boost::serialization)
   list(REMOVE_ITEM lanelet2_io_sources "${CMAKE_CURRENT_SOURCE_DIR}/lanelet2_io/src/BinHandler.cpp")
   message(STATUS "Boost.Serialization not found: the bundled Lanelet2 reads and writes OSM "
