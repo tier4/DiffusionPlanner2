@@ -4,6 +4,9 @@ ci:
   autoupdate_schedule: quarterly
   autoupdate_commit_msg: "ci(pre-commit): quarterly autoupdate"
 
+# Vendored third-party sources stay byte-identical to upstream.
+exclude: ^packages/diffusion_planner_adapter/third_party/
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

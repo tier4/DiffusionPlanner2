@@ -96,21 +96,31 @@ A plain `uv sync` leaves it out and uninstalls it. When CMake does not find the
 T4Scene 1.0 C++ SDK, the build fetches it and bundles its libraries, so no
 separate SDK install or `LD_LIBRARY_PATH` is needed. An installed SDK must be
 built with `-DT4SCENE_WITH_MAPS=ON` and stay loadable at run time. pybind11 2.12
-or later is likewise used when found and fetched otherwise. The other C++
-dependencies listed above, the Protobuf compiler and C++ library, and OpenSSL
-must be installed on the system. Make Lanelet2 findable by CMake first, for
-example by sourcing a ROS environment; the extension remembers that Lanelet2
-location at run time.
+or later is likewise used when found and fetched otherwise.
+
+ROS is not required. When CMake finds an installed Lanelet2 (`lanelet2_io`), for
+example from a sourced ROS environment, the build links it and the extension
+remembers that location at run time. Otherwise the build compiles the Lanelet2 core
+and IO sources bundled in [`third_party/lanelet2`](third_party/lanelet2) and the
+Autoware regulatory element types bundled in
+[`third_party/autoware_lanelet2_extension`](third_party/autoware_lanelet2_extension),
+and ships them next to the extension. The other C++ dependencies listed above except Lanelet2,
+the Protobuf compiler and C++ library, OpenSSL, and for the bundled Lanelet2 the
+Boost filesystem and serialization libraries and pugixml must be installed on the
+system. On Ubuntu:
 
 ```sh
-source /opt/ros/humble/setup.bash
+sudo apt install build-essential cmake libboost-filesystem-dev libboost-serialization-dev \
+  libeigen3-dev libexpected-dev libpugixml-dev libxtensor-dev libprotobuf-dev protobuf-compiler \
+  libssl-dev
 uv sync --extra adapter
 ```
 
 `uv sync --extra adapter` rebuilds the binding when its C++ sources or the
 checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,
 where `compile_commands.json` is linked for clangd. Fetched sources stay in that
-build directory and are reused. Delete it to pick up a newly installed SDK.
+build directory and are reused. Delete it to pick up a newly installed SDK or to
+switch between a ROS and the bundled Lanelet2.
 
 ### Build with CMake
 
@@ -153,7 +163,9 @@ process before decoding the map resource. With ROS Lanelet2 bindings, import
 
 The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
 registries. Register the SDK's Python types before `MapResourceStore.register()`,
-and load the compatible native extension before creating `SceneInputBuilder`:
+and, with a ROS Lanelet2 build, load the compatible native extension before creating
+`SceneInputBuilder`. A build with the bundled Lanelet2 registers the Autoware types
+natively by itself, so skip the `ctypes` line there:
 
 ```python
 import ctypes

@@ -3,16 +3,16 @@ project(diffusion_planner_adapter LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
-# `uv sync` (scikit-build) builds the Python wheel and falls back to pinned sources for
-# T4Scene and pybind11; other builds need them installed.
+# `uv sync` (scikit-build) builds the Python wheel and falls back to pinned or bundled
+# sources for Lanelet2, T4Scene and pybind11; other builds need them installed.
 find_package(tl-expected CONFIG REQUIRED)
 find_package(Boost REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(xtensor REQUIRED)
-find_package(lanelet2_core REQUIRED)
 if(SKBUILD)
   include(cmake/uv_build.cmake)
 else()
+  find_package(lanelet2_core REQUIRED)
   find_package(t4scene 1.0 CONFIG REQUIRED)
 endif()
 

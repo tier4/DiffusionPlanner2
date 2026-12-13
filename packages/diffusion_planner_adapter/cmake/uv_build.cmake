@@ -1,10 +1,11 @@
 # Settings and dependencies of the uv (scikit-build) build of the Python wheel.
-# T4Scene and pybind11 come from an install when CMake finds one and are otherwise built
-# from a pinned source. A fetched T4Scene is shipped in the wheel.
+# Each dependency comes from an install when CMake finds one, for example from the system or
+# a sourced ROS environment, and is otherwise built from a pinned or bundled source and
+# shipped in the wheel.
 
 # The extension and the libraries shipped next to it find each other through $ORIGIN.
 set(CMAKE_INSTALL_RPATH "$ORIGIN")
-# Keep the build-time paths of libraries that are not shipped, such as Lanelet2 from ROS.
+# Keep the build-time paths of libraries that are not shipped, such as a ROS Lanelet2.
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 
 include(FetchContent)
@@ -16,14 +17,25 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build")
 file(CREATE_LINK "${CMAKE_BINARY_DIR}/compile_commands.json"
   "${CMAKE_CURRENT_SOURCE_DIR}/build/compile_commands.json" SYMBOLIC)
 
+set(adapter_provided_dir "${CMAKE_BINARY_DIR}/provided")
 set(adapter_built_from_source "")
+
+# find_package(<name> ...) that ignores the configs written by adapter_provide_package in a
+# previous configure run, so a dependency that was built here is built again.
+macro(adapter_find_package name)
+  string(FIND "${${name}_DIR}" "${adapter_provided_dir}/" adapter_provided_pos)
+  if(adapter_provided_pos EQUAL 0)
+    unset(${name}_DIR CACHE)
+  endif()
+  find_package(${name} ${ARGN} QUIET)
+endmacro()
 
 # adapter_find_or_fetch(<name> [FIND <find_package args>...] GIT_REPOSITORY <url>
 #                       GIT_TAG <tag> [SOURCE_SUBDIR <dir>])
 # Find <name>, and otherwise fetch the tag and add its CMake project to this build.
 macro(adapter_find_or_fetch name)
   cmake_parse_arguments(adapter_fetch "" "GIT_REPOSITORY;GIT_TAG;SOURCE_SUBDIR" "FIND" ${ARGN})
-  find_package(${name} ${adapter_fetch_FIND} QUIET)
+  adapter_find_package(${name} ${adapter_fetch_FIND})
   if(NOT ${name}_FOUND)
     set(adapter_fetch_args GIT_REPOSITORY ${adapter_fetch_GIT_REPOSITORY}
       GIT_TAG ${adapter_fetch_GIT_TAG} GIT_SHALLOW TRUE)
@@ -36,6 +48,37 @@ macro(adapter_find_or_fetch name)
   endif()
 endmacro()
 
+# Make later find_package(<name>) calls, including those in fetched projects such as
+# T4Scene, resolve to targets that this build defines.
+function(adapter_provide_package name version)
+  set(dir "${adapter_provided_dir}/${name}")
+  file(WRITE "${dir}/${name}Config.cmake"
+    "# The targets are defined by the diffusion_planner_adapter build.\n")
+  file(WRITE "${dir}/${name}ConfigVersion.cmake"
+    "set(PACKAGE_VERSION ${version})\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
+  set(${name}_DIR "${dir}" CACHE PATH "Provided by the diffusion_planner_adapter build" FORCE)
+endfunction()
+
+# Libraries built here that the wheel ships next to the extension. The exported targets of
+# the adapter and T4Scene link them, so they are installed with an export set.
+set(adapter_shipped_targets "")
+
+# lanelet2_io finds lanelet2_core, so both come from the same install. Without an install,
+# build the bundled Lanelet2 and the Autoware regulatory element types.
+adapter_find_package(lanelet2_io)
+if(lanelet2_io_FOUND)
+  find_package(lanelet2_core REQUIRED)
+else()
+  find_package(pugixml CONFIG REQUIRED)
+  add_subdirectory(third_party/lanelet2)
+  add_subdirectory(third_party/autoware_lanelet2_extension)
+  adapter_provide_package(lanelet2_core 1.2.3)
+  adapter_provide_package(lanelet2_io 1.2.3)
+  list(APPEND adapter_shipped_targets
+    lanelet2_core lanelet2_io autoware_lanelet2_regulatory_elements)
+  list(APPEND adapter_built_from_source "Lanelet2 (bundled)")
+endif()
+
 set(T4SCENE_WITH_MAPS ON)
 adapter_find_or_fetch(t4scene FIND 1.0 CONFIG
   GIT_REPOSITORY https://github.com/tier4/T4Scene.git GIT_TAG v1.0.0 SOURCE_SUBDIR t4scene)
@@ -46,9 +89,16 @@ adapter_find_or_fetch(t4scene FIND 1.0 CONFIG
 adapter_find_or_fetch(pybind11 FIND 2.12 CONFIG
   GIT_REPOSITORY https://github.com/pybind/pybind11.git GIT_TAG v3.0.1)
 
-# Ship a fetched T4Scene next to the extension. Only the `python` component goes into the
-# wheel; T4Scene exports these targets itself.
+# Ship the libraries built here next to the extension. Only the `python` component goes into
+# the wheel.
+if(adapter_shipped_targets)
+  install(TARGETS ${adapter_shipped_targets} EXPORT adapter_shipped_targets
+    LIBRARY DESTINATION "${PROJECT_NAME}" COMPONENT python)
+  install(EXPORT adapter_shipped_targets
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/adapter_shipped_targets")
+endif()
 if(TARGET t4scene_protobuf)
+  # A fetched T4Scene exports these targets itself.
   install(TARGETS t4scene_protobuf t4scene_protobuf_maps
     LIBRARY DESTINATION "${PROJECT_NAME}" COMPONENT python NAMELINK_SKIP)
 endif()
