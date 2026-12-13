@@ -238,21 +238,6 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
         SceneInputBuilder(scene.map, map_resource=resource)
 
 
-def test_reject_a_map_resource_exported_from_different_geometry(scene):
-    resource = MapResourceStore().export_map(scene.map)
-    lanelet = next(iter(scene.map.lanelet_map.laneletLayer))
-    other_geometry = LaneletMap()
-    other_lanelet = Lanelet(lanelet.id, lanelet.leftBound, lanelet.rightBound)
-    other_lanelet.attributes["subtype"] = "road"
-    other_lanelet.attributes["speed_limit"] = "72"
-    other_geometry.add(other_lanelet)
-    other_map = replace(scene.map, lanelet_map=other_geometry)
-    with pytest.raises(ValueError, match="does not describe"):
-        SceneInputBuilder(other_map, map_resource=resource)
-    # The matching pair still builds.
-    SceneInputBuilder(scene.map, map_resource=resource)
-
-
 def test_reject_a_malformed_window(scene):
     builder = SceneInputBuilder(scene.map)
     goals = scene.goal_poses_3d.copy()

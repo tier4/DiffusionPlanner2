@@ -176,10 +176,8 @@ normalizes the heading vectors.
 When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
 to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
 The builder verifies the resource digest and uses its bytes to create the native
-context. It also compares each lanelet's id, speed limit, subtype and bound point
-counts with the supplied geometry and raises `ValueError` on a mismatch. The caller
-still supplies geometry and resource from the same map entry, because that check
-does not compare every coordinate.
+context. It does not compare the resource with the geometry, so the caller supplies
+both from the same map entry.
 
 Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
 map. It returns one result per window in input order. The native converter

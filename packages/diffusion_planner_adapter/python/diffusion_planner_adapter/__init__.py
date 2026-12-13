@@ -45,45 +45,19 @@ class SceneInput(TypedDict):
     ego_to_map: np.ndarray
 
 
-def _lanelet_signature(lanelet_map) -> list[tuple[int, str, str, int, int]]:
-    """Describe each lanelet cheaply: id, speed limit, subtype and bound point counts."""
-    # Lanelet2 AttributeMap supports membership and indexing, but has no dict.get().
-    return sorted(
-        (
-            lanelet.id,
-            lanelet.attributes["speed_limit"]  # noqa: SIM401
-            if "speed_limit" in lanelet.attributes
-            else "",
-            lanelet.attributes["subtype"] if "subtype" in lanelet.attributes else "",  # noqa: SIM401
-            len(lanelet.leftBound),
-            len(lanelet.rightBound),
-        )
-        for lanelet in lanelet_map.laneletLayer
-    )
-
-
 class SceneInputBuilder:
     """Reuse one native map context for windows that share the same immutable geometry."""
 
     def __init__(
         self, map_data: MapData, *, map_resource: t4_scene_pb2.MapResource | None = None
     ):
-        """Use a supplied OSM resource only when it represents this exact geometry."""
-        if not isinstance(map_data, MapData):
-            raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
+        """Use the saved OSM resource of this geometry, or export one when none is given."""
         self._geometry = map_data.lanelet_map
-        resource = map_resource
-        if resource is None:
-            resource = MapResourceStore().export_map(map_data)
-        # The native decoder verifies the resource digest.
-        self._builder = _native.SceneInputBuilder(resource.SerializeToString())
-        # The digest only proves that the resource bytes are intact. Compare the lanelets it
-        # decodes to with the supplied geometry so a stale resource fails here, not silently.
-        if (
-            map_resource is not None
-            and _lanelet_signature(self._geometry) != self._builder.lanelet_signature()
-        ):
-            raise ValueError("map_resource does not describe the supplied map geometry")
+        if map_resource is None:
+            map_resource = MapResourceStore().export_map(map_data)
+        # The native decoder verifies the resource digest. The caller supplies the resource
+        # that belongs to map_data.
+        self._builder = _native.SceneInputBuilder(map_resource.SerializeToString())
 
     def build(
         self,
