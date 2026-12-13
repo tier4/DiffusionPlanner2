@@ -1,11 +1,11 @@
 #include "lanelet2_io/Io.h"
 
-#include <boost/filesystem.hpp>
+#include <filesystem>
 
 #include "lanelet2_io/Exceptions.h"
 #include "lanelet2_io/io_handlers/Factory.h"
 
-namespace fs = boost::filesystem;
+namespace fs = std::filesystem;
 
 namespace lanelet {
 namespace {

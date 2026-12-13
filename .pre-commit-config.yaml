@@ -4,7 +4,7 @@ ci:
   autoupdate_schedule: quarterly
   autoupdate_commit_msg: "ci(pre-commit): quarterly autoupdate"
 
-# Vendored third-party sources stay byte-identical to upstream.
+# Keep vendored third-party sources as upstream wrote them; their READMEs list local changes.
 exclude: ^packages/diffusion_planner_adapter/third_party/
 
 repos:

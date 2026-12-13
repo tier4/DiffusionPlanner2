@@ -109,12 +109,12 @@ and ships them next to the extension.
 tl-expected, Eigen3, xtensor, xtl and pugixml are likewise used when found and built
 from pinned sources otherwise ([`cmake/uv_build.cmake`](cmake/uv_build.cmake)).
 The configure step prints which dependencies it built from source. Only a C++17
-compiler, CMake, Git, Python development headers, Boost (with the filesystem and
-serialization libraries), the Protobuf compiler and C++ library, and OpenSSL must be
-installed on the system. On Ubuntu:
+compiler, CMake, Git, Python development headers, Boost (with the serialization
+library), the Protobuf compiler and C++ library, and OpenSSL must be installed on the
+system. On Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake git python3-dev libboost-dev libboost-filesystem-dev \
+sudo apt install build-essential cmake git python3-dev libboost-dev \
   libboost-serialization-dev libprotobuf-dev protobuf-compiler libssl-dev
 uv sync --extra adapter
 ```
