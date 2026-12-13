@@ -193,16 +193,9 @@ masked arrays, CPU Torch tensors or anything else NumPy accepts. As in the SDK
 encoder, a column of another dtype is cast only when the cast is exact, and masked
 elements are stored as zero. Other values raise `ValueError`.
 
-`validate=True` runs the SDK's Python validation before the window is read.
-`validate=False` skips only that step, so use it for windows that have already
-passed SDK validation. The native side always validates the window it receives,
-and the converter checks the model input requirements. A malformed window still
-raises with `validate=False`.
-
-For a synthetic window with 50 tracked boxes on 31 rows (one CPU core), a call
-takes about 6.4 ms with validation and 0.66 ms without. SDK validation is the
-largest part of the cost, so callers that build many windows should validate once
-and pass `validate=False`. C++ callers that already hold a Scene skip both steps.
+The native side validates every window it reads with the SDK's C++ validation,
+and the converter checks the model input requirements. A malformed window raises
+`ValueError`.
 
 `build_batch` holds a native copy of every window and all of their tensors until
 it returns, so its memory use grows with the batch size. Bound the number of

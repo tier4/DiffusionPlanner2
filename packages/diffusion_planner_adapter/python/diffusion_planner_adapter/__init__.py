@@ -1,7 +1,6 @@
 """Convert a T4Scene window into NumPy inputs for the vehicle Diffusion Planner."""
 
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict
 
@@ -75,7 +74,7 @@ class SceneInputBuilder:
         self._geometry = map_data.lanelet_map
         resource = map_resource
         if resource is None:
-            resource = MapResourceStore(max_maps=1).export_map(map_data)
+            resource = MapResourceStore().export_map(map_data)
         # The native decoder verifies the resource digest.
         self._builder = _native.SceneInputBuilder(resource.SerializeToString())
         # The digest only proves that the resource bytes are intact. Compare the lanelets it
@@ -91,43 +90,31 @@ class SceneInputBuilder:
         scene: T4Scene,
         *,
         param: BuilderParam | None = None,
-        validate: bool = True,
         normalize: bool,
     ) -> SceneInput:
         """Build raw or normalized window features as requested by the caller."""
-        return self.build_batch(
-            (scene,),
-            param=param,
-            validate=validate,
-            normalize=normalize,
-        )[0]
+        return self.build_batch([scene], param=param, normalize=normalize)[0]
 
     def build_batch(
         self,
         scenes: Sequence[T4Scene],
         *,
         param: BuilderParam | None = None,
-        validate: bool = True,
         normalize: bool,
     ) -> list[SceneInput]:
         """Build features in input order using the shared map geometry."""
-        return self._build(scenes, param, validate, normalize=normalize)
+        return self._build(scenes, param, normalize=normalize)
 
     def build_training(
-        self,
-        scene: T4Scene,
-        *,
-        param: BuilderParam | None = None,
-        validate: bool = True,
+        self, scene: T4Scene, *, param: BuilderParam | None = None
     ) -> SceneInput:
         """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
-        return self._build([scene], param, validate, normalize=False, training=True)[0]
+        return self._build([scene], param, normalize=False, training=True)[0]
 
     def _build(
         self,
         scenes: Sequence[T4Scene],
         param: BuilderParam | None,
-        validate: bool,
         *,
         normalize: bool,
         training: bool = False,
@@ -139,8 +126,7 @@ class SceneInputBuilder:
                 or scene.map.lanelet_map is not self._geometry
             ):
                 raise ValueError("Scene must use the builder's Lanelet2 map geometry")
-            if validate:
-                replace(scene, cameras=None, lidar=None, model_data=None).validate()
+        # The native side validates each window it reads.
         return self._builder.build_batch(
             scenes,
             param=param or BuilderParam(),

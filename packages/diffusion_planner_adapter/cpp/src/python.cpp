@@ -39,7 +39,8 @@ namespace py = pybind11;
 namespace pb = t4scene::protobuf;
 namespace
 {
-/// Copy a Python T4Scene window into the native SDK representation.
+/// Copy the fields of a Python T4Scene window that the feature builder or the SDK
+/// validation reads into the native SDK representation. Other fields are left unset.
 ///
 /// Columns may be NumPy arrays, masked arrays, CPU Torch tensors or anything else NumPy
 /// accepts. Like the SDK encoder, values are cast to the field dtype only when the cast is
@@ -70,13 +71,8 @@ private:
     t4scene::T4Scene result;
     const auto metadata = scene.attr("scene_metadata");
     result.scene_metadata.scene_id = metadata.attr("scene_id").cast<std::string>();
-    result.scene_metadata.recording_id =
-      metadata.attr("recording_id").cast<std::optional<std::string>>();
-    result.scene_metadata.tags = metadata.attr("tags").cast<std::vector<std::string>>();
     result.current_index = scene.attr("current_index").cast<uint64_t>();
     result.timestamps_ns = required_column<int64_t>(scene, "timestamps_ns", {}, false);
-    result.frame_indices = column<int64_t>(scene, "frame_indices", {}, false);
-    result.start_poses_3d = column<double>(scene, "start_poses_3d", {4, 4});
     result.goal_poses_3d = column<double>(scene, "goal_poses_3d", {4, 4});
     result.global_origin_3d = fixed<t4scene::Transform3D>(scene, "global_origin_3d", {4, 4});
     result.ego = block(scene, "ego", &PythonSceneReader::ego);
@@ -196,21 +192,12 @@ private:
       geometry.width = shape.attr("width").cast<std::optional<double>>();
       geometry.wheel_base = shape.attr("wheel_base").cast<std::optional<double>>();
       geometry.base_link_to_front = shape.attr("base_link_to_front").cast<std::optional<double>>();
-      geometry.base_link_to_rear_axle =
-        shape.attr("base_link_to_rear_axle").cast<std::optional<double>>();
     }
     out.available = column<bool>(value, "available", {}, false);
     out.tire_steering_angles = column<double>(value, "tire_steering_angles");
-    out.steering_wheel_angles = column<double>(value, "steering_wheel_angles");
     out.turn_indicators = column<int64_t>(value, "turn_indicators");
     out.poses_3d = column<double>(value, "poses_3d", {4, 4});
     out.odometry_timestamps_ns = column<int64_t>(value, "odometry_timestamps_ns");
-    out.acceleration_timestamps_ns = column<int64_t>(value, "acceleration_timestamps_ns");
-    out.tire_steering_timestamps_ns = column<int64_t>(value, "tire_steering_timestamps_ns");
-    out.steering_wheel_timestamps_ns = column<int64_t>(value, "steering_wheel_timestamps_ns");
-    out.turn_indicator_timestamps_ns = column<int64_t>(value, "turn_indicator_timestamps_ns");
-    out.accelerations_3d = column<double>(value, "accelerations_3d", {3});
-    out.position_covariances_3d = column<double>(value, "position_covariances_3d", {3, 3});
     out.velocities_3d = column<double>(value, "velocities_3d", {3});
     out.angular_velocities_3d = column<double>(value, "angular_velocities_3d", {3});
     return out;
@@ -221,17 +208,9 @@ private:
   {
     Group out;
     out.positions = column<double>(value, "positions", {3});
-    out.headings = column<double>(value, "headings");
-    out.velocities = column<double>(value, "velocities", {2});
-    out.accelerations = column<double>(value, "accelerations", {2});
     out.labels = column<int64_t>(value, "labels");
     out.orientations = column<double>(value, "orientations", {4});
-    if constexpr (std::is_same_v<Group, t4scene::PolygonObjects>) {
-      out.vertices = column<double>(value, "vertices", {2}, false);
-      out.offsets = column<int64_t>(value, "offsets", {}, false);
-      out.footprint_available = column<bool>(value, "footprint_available", {}, false);
-      out.heights = column<double>(value, "heights");
-    } else {
+    if constexpr (!std::is_same_v<Group, t4scene::PolygonObjects>) {
       out.dimensions = column<double>(value, "dimensions", {3});
     }
     auto ids = value.attr("track_ids");
@@ -276,9 +255,7 @@ private:
     out.values.element_offsets = column<int64_t>(data, "element_offsets", {}, false);
     out.values.element_colors = column<int64_t>(data, "element_colors");
     out.values.element_shapes = column<int64_t>(data, "element_shapes");
-    out.values.element_statuses = column<int64_t>(data, "element_statuses");
     out.values.element_confidences = column<double>(data, "element_confidences");
-    out.values.element_timestamps_ns = column<int64_t>(data, "element_timestamps_ns");
     return out;
   }
 
@@ -302,7 +279,6 @@ private:
   t4scene::MapData map(const py::handle & value) const
   {
     t4scene::MapData out;
-    out.map_id = value.attr("map_id").cast<std::optional<std::string>>();
     const auto scope = value.attr("scope").cast<std::string>();
     if (scope == "full") {
       out.scope = t4scene::MapScope::Full;
