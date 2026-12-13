@@ -73,21 +73,15 @@ class SceneInputBuilder:
         if not isinstance(map_data, MapData):
             raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
         self._geometry = map_data.lanelet_map
-        self._resources = MapResourceStore(max_maps=1)
-        supplied_resource = map_resource
-        if map_resource is None:
-            map_resource = self._resources.export_map(map_data)
-        else:
-            if not isinstance(map_resource, t4_scene_pb2.MapResource):
-                raise TypeError("map_resource must be a T4Scene MapResource")
-            if map_resource.encoding != t4_scene_pb2.MapResource.LANELET2_OSM:
-                raise ValueError("map_resource must use LANELET2_OSM encoding")
-            self._resources.adopt(map_data, map_resource)
-        self._builder = _native.SceneInputBuilder(map_resource.SerializeToString())
+        resource = map_resource
+        if resource is None:
+            resource = MapResourceStore(max_maps=1).export_map(map_data)
+        # The native decoder verifies the resource digest.
+        self._builder = _native.SceneInputBuilder(resource.SerializeToString())
         # The digest only proves that the resource bytes are intact. Compare the lanelets it
         # decodes to with the supplied geometry so a stale resource fails here, not silently.
         if (
-            supplied_resource is not None
+            map_resource is not None
             and _lanelet_signature(self._geometry) != self._builder.lanelet_signature()
         ):
             raise ValueError("map_resource does not describe the supplied map geometry")
@@ -117,12 +111,7 @@ class SceneInputBuilder:
         normalize: bool,
     ) -> list[SceneInput]:
         """Build features in input order using the shared map geometry."""
-        return self._builder.build_batch(
-            [self._observations(scene, validate) for scene in scenes],
-            self._encode,
-            param=param or BuilderParam(),
-            normalize=normalize,
-        )
+        return self._build(scenes, param, validate, normalize=normalize)
 
     def build_training(
         self,
@@ -132,29 +121,29 @@ class SceneInputBuilder:
         validate: bool = True,
     ) -> SceneInput:
         """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
+        return self._build([scene], param, validate, normalize=False, training=True)[0]
+
+    def _build(
+        self,
+        scenes: Sequence[T4Scene],
+        param: BuilderParam | None,
+        validate: bool,
+        *,
+        normalize: bool,
+        training: bool = False,
+    ) -> list[SceneInput]:
+        scenes = list(scenes)
+        for scene in scenes:
+            if (
+                not isinstance(scene.map, MapData)
+                or scene.map.lanelet_map is not self._geometry
+            ):
+                raise ValueError("Scene must use the builder's Lanelet2 map geometry")
+            if validate:
+                replace(scene, cameras=None, lidar=None, model_data=None).validate()
         return self._builder.build_batch(
-            [self._observations(scene, validate)],
-            self._encode,
+            scenes,
             param=param or BuilderParam(),
-            normalize=False,
-            training=True,
-        )[0]
-
-    def _observations(self, scene: T4Scene, validate: bool) -> T4Scene:
-        if (
-            not isinstance(scene.map, MapData)
-            or scene.map.lanelet_map is not self._geometry
-        ):
-            raise ValueError("Scene must use the builder's Lanelet2 map geometry")
-        if not validate:
-            return scene
-        observations = replace(scene, cameras=None, lidar=None, model_data=None)
-        observations.validate()
-        return observations
-
-    def _encode(self, scene: T4Scene) -> bytes:
-        return (
-            replace(scene, cameras=None, lidar=None, model_data=None)
-            .to_proto(map_resources=self._resources, validate=False)
-            .SerializeToString()
+            normalize=normalize,
+            training=training,
         )

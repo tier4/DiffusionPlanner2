@@ -219,7 +219,7 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
 
     monkeypatch.setattr(MapResourceStore, "export_map", unexpected_export)
     builder = SceneInputBuilder(scene.map, map_resource=resource)
-    # The codec fallback also binds the supplied resource by its digest.
+    # A float32 column is cast exactly to the native float64 column.
     scene.ego.tire_steering_angles = np.zeros(
         len(scene.timestamps_ns), dtype=np.float32
     )
@@ -230,7 +230,7 @@ def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
         np.testing.assert_array_equal(actual["tensors"][name], tensor)
 
     resource.data += b"corruption"
-    with pytest.raises(ValueError, match="SHA-256"):
+    with pytest.raises(ValueError, match="hash mismatch"):
         SceneInputBuilder(scene.map, map_resource=resource)
 
     resource.encoding = t4_scene_pb2.MapResource.SIMPLE_LANELET2_SNAPSHOT
@@ -265,7 +265,7 @@ def test_skip_sdk_validation_for_prevalidated_scene(scene):
         builder.build(malformed, validate=False, normalize=False)
 
 
-def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch):
+def test_batch_casts_columns_exactly_and_keeps_input_order(scene, monkeypatch):
     scene.ego.tire_steering_angles = np.linspace(0.0, 0.1, len(scene.timestamps_ns))
     scene.ego.odometry_timestamps_ns = np.ma.array(
         scene.timestamps_ns,
@@ -276,13 +276,12 @@ def test_decoded_batch_matches_wire_conversion_in_input_order(scene, monkeypatch
     moved_goal = replace(scene, goal_poses_3d=goal)
     windows = [moved_goal, scene, moved_goal]
     builder = SceneInputBuilder(scene.map)
-    # A float32 goal takes the SDK wire path. The fixture's integral goal
-    # coordinates are exactly representable in both precisions.
-    wire_windows = [
+    # The fixture's integral goal coordinates are exactly representable in float32.
+    float32_windows = [
         replace(window, goal_poses_3d=window.goal_poses_3d.astype(np.float32))
         for window in windows
     ]
-    expected = builder.build_batch(wire_windows, normalize=False)
+    expected = builder.build_batch(float32_windows, normalize=False)
 
     def unexpected_serialization(*args, **kwargs):
         raise AssertionError("decoded windows should not be serialized")
@@ -311,3 +310,10 @@ def test_decoded_batch_checks_packed_offsets_even_without_python_validation(scen
     builder = SceneInputBuilder(scene.map)
     with pytest.raises(ValueError, match="offsets"):
         builder.build_batch([scene], validate=False, normalize=False)
+
+
+def test_reject_a_lossy_cast_without_python_validation(scene):
+    builder = SceneInputBuilder(scene.map)
+    scene.timestamps_ns = scene.timestamps_ns + 0.5
+    with pytest.raises(ValueError, match="timestamps_ns"):
+        builder.build(scene, validate=False, normalize=False)
