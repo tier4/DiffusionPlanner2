@@ -1,8 +1,8 @@
 # Settings and dependencies of the uv (scikit-build) build of the Python wheel.
 # Each dependency comes from an install when CMake finds one, for example from the system or
 # a sourced ROS environment, and is otherwise built from a pinned or bundled source and
-# shipped in the wheel. Only a compiler, CMake, Git, Python headers, Boost, Protobuf and
-# OpenSSL must be installed.
+# shipped in the wheel. Only a compiler, CMake, Git, Python headers, Boost headers, Protobuf
+# and OpenSSL must be installed.
 
 # The extension and the libraries shipped next to it find each other through $ORIGIN.
 set(CMAKE_INSTALL_RPATH "$ORIGIN")

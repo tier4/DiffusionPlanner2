@@ -109,15 +109,19 @@ and ships them next to the extension.
 tl-expected, Eigen3, xtensor, xtl and pugixml are likewise used when found and built
 from pinned sources otherwise ([`cmake/uv_build.cmake`](cmake/uv_build.cmake)).
 The configure step prints which dependencies it built from source. Only a C++17
-compiler, CMake, Git, Python development headers, Boost (with the serialization
-library), the Protobuf compiler and C++ library, and OpenSSL must be installed on the
-system. On Ubuntu:
+compiler, CMake, Git, Python development headers, the Boost headers, the Protobuf
+compiler and C++ library, and OpenSSL must be installed on the system. On Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake git python3-dev libboost-dev \
-  libboost-serialization-dev libprotobuf-dev protobuf-compiler libssl-dev
+sudo apt install build-essential cmake git python3-dev libboost-dev libprotobuf-dev \
+  protobuf-compiler libssl-dev
 uv sync --extra adapter
 ```
+
+The bundled Lanelet2 also supports the binary `.bin` map format, which T4Scene's C++
+API can select as the `LANELET2_BIN` map encoding, when CMake finds Boost.Serialization
+(`libboost-serialization-dev`). Without it the build only supports OSM maps, the
+default encoding and the only one the Python binding uses, and configure prints a note.
 
 `uv sync --extra adapter` rebuilds the binding when its C++ sources or the
 checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,

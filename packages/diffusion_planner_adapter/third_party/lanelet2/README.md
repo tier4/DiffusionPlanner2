@@ -10,6 +10,8 @@ instead of Boost.Filesystem, so the build needs no Boost.Filesystem library.
 uses it only in the uv (scikit-build) build and only when CMake does not find an
 installed `lanelet2_io`, for example from a sourced ROS environment. The two shared
 libraries are then installed next to the Python extension.
+`lanelet2_io/src/BinHandler.cpp`, the binary `.bin` format, is built only when CMake
+finds Boost.Serialization.
 
 To update, copy the same directories from a newer Lanelet2 checkout, reapply the change
 above and update the commit.
