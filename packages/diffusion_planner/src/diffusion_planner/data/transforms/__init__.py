@@ -14,6 +14,7 @@ from .traffic_light import (
     FillUnknownTrafficLightFutures,
     fill_unknown_traffic_light_futures,
 )
+from .traffic_light_augmentation import PlannerTrafficLightAugmentation
 from .turn_indicator_augmentation import PlannerTurnIndicatorAugmentation
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "PlannerILQRRefinement",
     "PoseAugmentationCase",
     "PlannerStartDecisionAugmentation",
+    "PlannerTrafficLightAugmentation",
     "PlannerTurnIndicatorAugmentation",
     "Transform",
     "apply_pose_augmentation",

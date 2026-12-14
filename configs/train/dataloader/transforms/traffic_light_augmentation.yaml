@@ -1,0 +1,9 @@
+# Opt in with train/dataloader/transforms@transform_configs.traffic_light=traffic_light_augmentation
+_target_: diffusion_planner.data.transforms.PlannerTrafficLightAugmentation
+# Independent draws per frame. Set a probability to zero to disable that operation.
+delay_probability: 0.10
+history_dropout_probability: 0.05
+current_dropout_probability: 0.02
+# Relative weights of 1, 2 and 3 consecutive samples at 10 Hz, from sampled H5 gaps.
+history_gap_weights: [238, 100, 55]
+current_gap_weights: [10, 31, 16]
