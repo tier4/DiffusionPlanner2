@@ -326,3 +326,17 @@ def test_reject_a_non_integer_scalar(scene, change, message):
     change(scene)
     with pytest.raises(ValueError, match=message):
         builder.build(scene, normalize=False)
+
+
+def test_read_nonzero_mask_bytes_as_missing(scene):
+    builder = SceneInputBuilder(scene.map)
+    expected = builder.build(scene, normalize=False)
+    velocities = scene.ego.velocities_3d
+    flags = np.zeros(velocities.shape, np.uint8)
+    flags[0] = 0xFF  # NumPy treats any nonzero bool byte as true.
+    masked = np.ma.MaskedArray(np.asarray(velocities), mask=flags.view(bool))
+    object.__setattr__(scene.ego, "velocities_3d", masked)
+    output = builder.build(scene, normalize=False)
+    # The oldest row is a missing startup prefix filled from the first valid row.
+    for name, tensor in expected["tensors"].items():
+        np.testing.assert_array_equal(output["tensors"][name], tensor)

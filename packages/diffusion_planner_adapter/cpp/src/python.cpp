@@ -128,15 +128,18 @@ private:
       throw std::invalid_argument(name + " has an unexpected shape");
     }
     t4scene::Array<T> result(shape);
+    // NumPy treats any nonzero byte of a bool array as true, so read bools as bytes.
+    const auto nonzero = [](uint8_t byte) { return byte != 0; };
     if constexpr (std::is_same_v<T, bool>) {
-      std::transform(
-        array.data(), array.data() + result.size(), result.mutable_data(),
-        [](bool value) { return value; });
+      const auto * bytes = reinterpret_cast<const uint8_t *>(array.data());
+      std::transform(bytes, bytes + result.size(), result.mutable_data(), nonzero);
     } else {
       std::copy_n(array.data(), result.size(), result.mutable_data());
     }
     if (mask) {
-      std::vector<uint8_t> missing(mask->data(), mask->data() + mask->size());
+      const auto * bytes = reinterpret_cast<const uint8_t *>(mask->data());
+      std::vector<uint8_t> missing(mask->size());
+      std::transform(bytes, bytes + missing.size(), missing.begin(), nonzero);
       if (!allow_mask && std::find(missing.begin(), missing.end(), 1) != missing.end()) {
         throw std::invalid_argument(name + " cannot contain missing elements");
       }
