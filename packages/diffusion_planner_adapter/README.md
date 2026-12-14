@@ -187,9 +187,11 @@ The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
 Each column is copied into the native converter. Columns may be NumPy arrays,
-masked arrays, CPU Torch tensors or anything else NumPy accepts. As in the SDK
-encoder, a column of another dtype is cast only when the cast is exact, and masked
-elements are stored as zero. Other values raise `ValueError`.
+masked arrays, or anything else `numpy.asarray` accepts. This includes CPU Torch
+tensors of a NumPy dtype, but not tensors that require grad or use `bfloat16`:
+call `detach()` or convert the dtype first. As in the SDK encoder, a column of
+another dtype is cast only when the cast is exact, and masked elements are stored
+as zero. Other values raise `ValueError`.
 
 The native side validates every window it reads with the SDK's C++ validation,
 and the converter checks the model input requirements. A malformed window raises

@@ -41,9 +41,10 @@ namespace
 /// Copy the fields of a Python T4Scene window that the feature builder or the SDK
 /// validation reads into the native SDK representation. Other fields are left unset.
 ///
-/// Columns may be NumPy arrays, masked arrays, CPU Torch tensors or anything else NumPy
-/// accepts. Like the SDK encoder, values are cast to the field dtype only when the cast is
-/// exact and masked elements are stored as zero. Malformed values raise ValueError.
+/// Columns may be NumPy arrays, masked arrays or anything else numpy.asarray accepts,
+/// such as CPU Torch tensors of a NumPy dtype that do not require grad. Like the SDK
+/// encoder, values are cast to the field dtype only when the cast is exact and masked
+/// elements are stored as zero. Malformed values raise ValueError.
 class PythonSceneReader
 {
 public:
