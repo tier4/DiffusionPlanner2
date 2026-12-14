@@ -193,9 +193,12 @@ call `detach()` or convert the dtype first. As in the SDK encoder, a column of
 another dtype is cast only when the cast is exact, and masked elements are stored
 as zero. Other values raise `ValueError`.
 
-The native side validates every window it reads with the SDK's C++ validation,
-and the converter checks the model input requirements. A malformed window raises
-`ValueError`.
+The native side reads only the fields that the converter or the SDK's C++
+validation uses: the timestamps, current index, goal and registration, ego,
+annotations, traffic lights, routes and map metadata. It validates every window
+it reads with the SDK's C++ validation, and the converter checks the model input
+requirements. A malformed window raises `ValueError`. Fields that it does not
+read, such as `start_poses_3d`, are neither copied nor checked.
 
 `build_batch` holds a native copy of every window and all of their tensors until
 it returns, so its memory use grows with the batch size. Bound the number of
