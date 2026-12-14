@@ -112,6 +112,12 @@ else()
   list(APPEND adapter_shipped_targets
     lanelet2_core lanelet2_io autoware_lanelet2_regulatory_elements)
   list(APPEND adapter_built_from_source "Lanelet2 (bundled)")
+  # The wheel ships these libraries, so it also carries their license texts.
+  install(FILES third_party/lanelet2/LICENSE
+    DESTINATION "${PROJECT_NAME}/licenses" RENAME LICENSE.lanelet2 COMPONENT python)
+  install(FILES third_party/autoware_lanelet2_extension/LICENSE
+    DESTINATION "${PROJECT_NAME}/licenses" RENAME LICENSE.autoware_lanelet2_extension
+    COMPONENT python)
 endif()
 
 set(T4SCENE_WITH_MAPS ON)
