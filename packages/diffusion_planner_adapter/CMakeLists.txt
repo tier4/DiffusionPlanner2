@@ -8,10 +8,13 @@ option(BUILD_TESTING "Build the Diffusion Planner adapter tests" OFF)
 
 # Dependencies. `uv sync` (scikit-build) builds the Python wheel and falls back to pinned
 # or bundled sources for each dependency it does not find; other builds need them installed.
-find_package(Boost REQUIRED CONFIG)
 if(SKBUILD)
+  # CMake 3.30 deprecates the FindBoost module (CMP0167), and the uv build may run CMake 4.
+  find_package(Boost REQUIRED CONFIG)
   include(cmake/uv_build.cmake)
 else()
+  # Keep the FindBoost fallback for installs without BoostConfig.cmake.
+  find_package(Boost REQUIRED)
   find_package(tl-expected CONFIG REQUIRED)
   find_package(Eigen3 REQUIRED)
   # Load xtensor before the Lanelet2 package adds its legacy CMake find modules.
