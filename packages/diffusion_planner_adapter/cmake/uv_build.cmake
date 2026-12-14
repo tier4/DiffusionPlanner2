@@ -132,26 +132,19 @@ adapter_find_or_fetch(xtensor
   GIT_REPOSITORY https://github.com/xtensor-stack/xtensor.git GIT_TAG 0.23.10)
 
 # lanelet2_io finds lanelet2_core, so both come from the same install. Without an install,
-# build the bundled Lanelet2 and the Autoware regulatory element types.
+# fetch and build Lanelet2 and the Autoware regulatory element types (cmake/lanelet2.cmake).
 adapter_find_package(lanelet2_io)
 if(lanelet2_io_FOUND)
   find_package(lanelet2_core REQUIRED)
 else()
   adapter_find_or_fetch(pugixml FIND CONFIG
     GIT_REPOSITORY https://github.com/zeux/pugixml.git GIT_TAG v1.14)
-  add_subdirectory(third_party/lanelet2)
-  add_subdirectory(third_party/autoware_lanelet2_extension)
+  include(cmake/lanelet2.cmake)
   adapter_provide_package(lanelet2_core 1.2.3)
   adapter_provide_package(lanelet2_io 1.2.3)
   list(APPEND adapter_shipped_targets
     lanelet2_core lanelet2_io autoware_lanelet2_regulatory_elements)
-  list(APPEND adapter_built_from_source "Lanelet2 (bundled)")
-  # The wheel ships these libraries, so it also carries their license texts.
-  install(FILES third_party/lanelet2/LICENSE
-    DESTINATION "${PROJECT_NAME}/licenses" RENAME LICENSE.lanelet2 COMPONENT python)
-  install(FILES third_party/autoware_lanelet2_extension/LICENSE
-    DESTINATION "${PROJECT_NAME}/licenses" RENAME LICENSE.autoware_lanelet2_extension
-    COMPONENT python)
+  list(APPEND adapter_built_from_source Lanelet2)
 endif()
 
 # Protobuf: the compiler and the C++ library come from the same source, so the code that

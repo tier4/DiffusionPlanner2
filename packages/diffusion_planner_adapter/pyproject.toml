@@ -28,12 +28,11 @@ install.components = ["python"]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "CMakeLists.txt" },
-    { file = "cmake/*.cmake" },
+    { file = "cmake/*" },
     { file = "cpp/include/**/*.hpp" },
     { file = "cpp/src/**/*" },
     { file = "python/**/*.py" },
     { file = "config/*.yaml" },
-    { file = "third_party/**/*" },
     { git = { commit = true } },
 ]
 

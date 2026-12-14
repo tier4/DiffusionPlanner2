@@ -14,7 +14,7 @@ pybind11_add_module(_native MODULE NO_EXTRAS cpp/src/python.cpp)
 target_link_libraries(_native PRIVATE ${PROJECT_NAME} t4scene::protobuf_maps)
 if(TARGET autoware_lanelet2_regulatory_elements)
   # No symbol comes from this library; loading it registers the Autoware regulatory element
-  # types with the bundled Lanelet2, so maps that use them can be decoded.
+  # types with the fetched Lanelet2, so maps that use them can be decoded.
   target_link_libraries(_native PRIVATE
     -Wl,--no-as-needed autoware_lanelet2_regulatory_elements -Wl,--as-needed)
 endif()

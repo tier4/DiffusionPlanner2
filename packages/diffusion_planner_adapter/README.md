@@ -100,11 +100,13 @@ or later is likewise used when found and fetched otherwise.
 
 ROS is not required. When CMake finds an installed Lanelet2 (`lanelet2_io`), for
 example from a sourced ROS environment, the build links it and the extension
-remembers that location at run time. Otherwise the build compiles the Lanelet2 core
-and IO sources bundled in [`third_party/lanelet2`](third_party/lanelet2) and the
-Autoware regulatory element types bundled in
-[`third_party/autoware_lanelet2_extension`](third_party/autoware_lanelet2_extension),
-and ships them next to the extension.
+remembers that location at run time. Otherwise the build fetches pinned sources of
+Lanelet2 1.2.3 and autoware_lanelet2_extension 1.2.0, compiles the Lanelet2 core and IO
+and the Autoware regulatory element types without ROS
+([`cmake/lanelet2.cmake`](cmake/lanelet2.cmake)), and ships them next to the extension
+with their licenses. A two-line patch
+([`cmake/lanelet2_io_std_filesystem.patch`](cmake/lanelet2_io_std_filesystem.patch))
+makes the Lanelet2 IO use `std::filesystem` instead of Boost.Filesystem.
 
 Boost headers, Protobuf, tl-expected, Eigen3, xtensor, xtl and pugixml are likewise used
 when found and built from pinned sources otherwise
@@ -118,7 +120,7 @@ sudo apt install build-essential cmake git libssl-dev
 uv sync --extra adapter
 ```
 
-The bundled Lanelet2 also supports the binary `.bin` map format, which T4Scene's C++
+The fetched Lanelet2 also supports the binary `.bin` map format, which T4Scene's C++
 API can select as the `LANELET2_BIN` map encoding, when CMake finds Boost.Serialization
 (`libboost-serialization-dev`). Without it the build only supports OSM maps, the
 default encoding and the only one the Python binding uses, and configure prints a note.
@@ -127,7 +129,7 @@ default encoding and the only one the Python binding uses, and configure prints 
 checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,
 where `compile_commands.json` is linked for clangd. Fetched sources stay in that
 build directory and are reused. Delete it to pick up a newly installed SDK or to
-switch between a ROS and the bundled Lanelet2.
+switch between a ROS and the fetched Lanelet2.
 
 ### Build with CMake
 
@@ -171,7 +173,7 @@ process before decoding the map resource. With ROS Lanelet2 bindings, import
 The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
 registries. Register the SDK's Python types before `MapResourceStore.register()`,
 and, with a ROS Lanelet2 build, load the compatible native extension before creating
-`SceneInputBuilder`. A build with the bundled Lanelet2 registers the Autoware types
+`SceneInputBuilder`. A build with the fetched Lanelet2 registers the Autoware types
 natively by itself, so skip the `ctypes` line there:
 
 ```python
