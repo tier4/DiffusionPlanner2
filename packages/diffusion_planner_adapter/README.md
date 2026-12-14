@@ -207,7 +207,7 @@ observation rejects the window. Reported Unknown indicators and hazards use the 
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+The adapter requires an explicit `scene.map.has_elevation` flag and rejects `None`. Set it to
 `false` for planar maps, which use ego position and heading in XY. Set it to
 `true` for 3D maps, which use the full pose and same-level filtering for lane
 geometry, intersection areas, stop lines and road borders. Planar maps accept a

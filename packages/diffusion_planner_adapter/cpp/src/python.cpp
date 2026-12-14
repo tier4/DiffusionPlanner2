@@ -160,6 +160,17 @@ private:
     return copy_column<T>(parent.attr(field), field, trailing, allow_mask);
   }
 
+  /// Cast a field without pybind11's implicit conversions, which turn None into false.
+  template <typename T>
+  static T strict_cast(const py::handle & parent, const char * field)
+  {
+    py::detail::make_caster<T> caster;
+    if (!caster.load(parent.attr(field), /*convert=*/false)) {
+      throw std::invalid_argument(std::string(field) + " has an unsupported type or value");
+    }
+    return py::detail::cast_op<T>(std::move(caster));
+  }
+
   /// A fixed-size value such as a registration. The native validation checks its contents.
   template <typename Fixed>
   std::optional<Fixed> fixed(
@@ -284,7 +295,8 @@ private:
     } else if (scope == "local") {
       out.scope = t4scene::MapScope::Local;
     }
-    out.has_elevation = value.attr("has_elevation").cast<bool>();
+    // As in the SDK, the flag must be set: None would silently select a planar map.
+    out.has_elevation = strict_cast<bool>(value, "has_elevation");
     out.global_origin_3d = fixed<t4scene::Transform3D>(value, "global_origin_3d", {4, 4});
     out.global_origin = fixed<t4scene::Pose2D>(value, "global_origin", {3});
     return out;

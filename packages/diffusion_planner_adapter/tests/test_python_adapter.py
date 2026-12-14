@@ -296,3 +296,10 @@ def test_reject_a_lossy_cast(scene):
     scene.timestamps_ns = scene.timestamps_ns + 0.5
     with pytest.raises(ValueError, match="timestamps_ns"):
         builder.build(scene, normalize=False)
+
+
+def test_reject_a_missing_elevation_flag(scene):
+    builder = SceneInputBuilder(scene.map)
+    object.__setattr__(scene.map, "has_elevation", None)
+    with pytest.raises(ValueError, match="has_elevation"):
+        builder.build(scene, normalize=False)
