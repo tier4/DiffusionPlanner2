@@ -70,7 +70,12 @@ private:
     t4scene::T4Scene result;
     const auto metadata = scene.attr("scene_metadata");
     result.scene_metadata.scene_id = metadata.attr("scene_id").cast<std::string>();
-    result.current_index = scene.attr("current_index").cast<uint64_t>();
+    // pybind11 reads NumPy integers into unsigned types only with conversion enabled.
+    const auto current_index = strict_cast<int64_t>(scene, "current_index");
+    if (current_index < 0) {
+      throw std::invalid_argument("current_index must not be negative");
+    }
+    result.current_index = static_cast<uint64_t>(current_index);
     result.timestamps_ns = required_column<int64_t>(scene, "timestamps_ns", {}, false);
     result.goal_poses_3d = column<double>(scene, "goal_poses_3d", {4, 4});
     result.global_origin_3d = fixed<t4scene::Transform3D>(scene, "global_origin_3d", {4, 4});
@@ -160,7 +165,8 @@ private:
     return copy_column<T>(parent.attr(field), field, trailing, allow_mask);
   }
 
-  /// Cast a field without pybind11's implicit conversions, which turn None into false.
+  /// Cast a field without pybind11's implicit conversions, which truncate NumPy floats
+  /// such as numpy.float32 to integers and turn None into false.
   template <typename T>
   static T strict_cast(const py::handle & parent, const char * field)
   {
@@ -243,7 +249,7 @@ private:
     out.cylinder_offsets = column<int64_t>(value, "cylinder_offsets", {}, false);
     out.polygon_offsets = column<int64_t>(value, "polygon_offsets", {}, false);
     const auto values = value.attr("values");
-    out.values.timestamp_ns = values.attr("timestamp_ns").cast<std::optional<int64_t>>();
+    out.values.timestamp_ns = strict_cast<std::optional<int64_t>>(values, "timestamp_ns");
     out.values.boxes =
       block(values, "boxes", &PythonSceneReader::object_group<t4scene::BoxObjects>);
     out.values.cylinders =
@@ -260,7 +266,7 @@ private:
     out.group_offsets = required_column<int64_t>(value, "group_offsets", {}, false);
     out.timestamps_ns = column<int64_t>(value, "timestamps_ns");
     const auto data = value.attr("values");
-    out.values.timestamp_ns = data.attr("timestamp_ns").cast<std::optional<int64_t>>();
+    out.values.timestamp_ns = strict_cast<std::optional<int64_t>>(data, "timestamp_ns");
     out.values.group_ids = column<int64_t>(data, "group_ids", {}, false);
     out.values.element_offsets = column<int64_t>(data, "element_offsets", {}, false);
     out.values.element_colors = column<int64_t>(data, "element_colors");
@@ -275,12 +281,12 @@ private:
     out.indices = required_column<int64_t>(value, "indices", {}, false);
     for (const auto row : value.attr("rows")) {
       auto & route = out.rows.emplace_back();
-      route.timestamp_ns = row.attr("timestamp_ns").cast<std::optional<int64_t>>();
+      route.timestamp_ns = strict_cast<std::optional<int64_t>>(row, "timestamp_ns");
       for (const auto segment : row.attr("segments")) {
         auto & converted = route.segments.emplace_back();
-        converted.lane_ids = segment.attr("lane_ids").cast<std::vector<int64_t>>();
+        converted.lane_ids = strict_cast<std::vector<int64_t>>(segment, "lane_ids");
         converted.preferred_lane_id =
-          segment.attr("preferred_lane_id").cast<std::optional<int64_t>>();
+          strict_cast<std::optional<int64_t>>(segment, "preferred_lane_id");
       }
     }
     return out;

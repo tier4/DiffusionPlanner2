@@ -303,3 +303,26 @@ def test_reject_a_missing_elevation_flag(scene):
     object.__setattr__(scene.map, "has_elevation", None)
     with pytest.raises(ValueError, match="has_elevation"):
         builder.build(scene, normalize=False)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda s: object.__setattr__(s, "current_index", np.float32(30.9)),
+            "current_index",
+        ),
+        (
+            lambda s: object.__setattr__(
+                s.routes.rows[0].segments[0], "preferred_lane_id", np.float32(100.9)
+            ),
+            "preferred_lane_id",
+        ),
+        (lambda s: object.__setattr__(s, "current_index", -1), "current_index"),
+    ],
+)
+def test_reject_a_non_integer_scalar(scene, change, message):
+    builder = SceneInputBuilder(scene.map)
+    change(scene)
+    with pytest.raises(ValueError, match=message):
+        builder.build(scene, normalize=False)
