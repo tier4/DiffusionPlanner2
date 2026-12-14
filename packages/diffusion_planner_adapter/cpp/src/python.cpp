@@ -61,6 +61,13 @@ public:
     } catch (const py::cast_error & error) {
       throw std::invalid_argument(
         std::string("Scene has a field of an unsupported type: ") + error.what());
+    } catch (const py::error_already_set & error) {
+      // A value of the wrong kind, such as a lane id in place of a route segment, lacks
+      // the attributes the reader expects.
+      if (!error.matches(PyExc_AttributeError)) {
+        throw;
+      }
+      throw std::invalid_argument(std::string("Scene has a malformed field: ") + error.what());
     }
   }
 

@@ -340,3 +340,10 @@ def test_read_nonzero_mask_bytes_as_missing(scene):
     # The oldest row is a missing startup prefix filled from the first valid row.
     for name, tensor in expected["tensors"].items():
         np.testing.assert_array_equal(output["tensors"][name], tensor)
+
+
+def test_reject_a_value_of_the_wrong_kind(scene):
+    builder = SceneInputBuilder(scene.map)
+    object.__setattr__(scene.routes.rows[0], "segments", [100])
+    with pytest.raises(ValueError, match="malformed field"):
+        builder.build(scene, normalize=False)
