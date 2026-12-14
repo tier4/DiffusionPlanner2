@@ -1,8 +1,8 @@
 # Settings and dependencies of the uv (scikit-build) build of the Python wheel.
 # Each dependency comes from an install when CMake finds one, for example from the system or
 # a sourced ROS environment, and is otherwise built from a pinned or bundled source and
-# shipped in the wheel. Only a compiler, CMake, Git, Python headers, Boost headers, Protobuf
-# and OpenSSL must be installed.
+# shipped in the wheel. Only a compiler, CMake, Git, Python headers and OpenSSL must be
+# installed.
 
 # The extension and the libraries shipped next to it find each other through $ORIGIN.
 set(CMAKE_INSTALL_RPATH "$ORIGIN")
@@ -69,6 +69,40 @@ endfunction()
 # the adapter and T4Scene link them, so they are installed with an export set.
 set(adapter_shipped_targets "")
 
+# Boost: config mode, because CMake 3.30 deprecates the FindBoost module (CMP0167) and the uv
+# build may run CMake 4. Only the headers are needed; the official archive holds them all.
+adapter_find_package(Boost CONFIG)
+if(NOT Boost_FOUND)
+  FetchContent_Declare(boost_headers
+    URL https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.bz2
+    URL_HASH SHA256=6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e
+    SOURCE_SUBDIR no-cmake-project)
+  FetchContent_MakeAvailable(boost_headers)
+  add_library(adapter_boost INTERFACE)
+  target_include_directories(adapter_boost SYSTEM INTERFACE
+    $<BUILD_INTERFACE:${boost_headers_SOURCE_DIR}>)
+  add_library(Boost::boost ALIAS adapter_boost)
+  adapter_provide_package(Boost 1.83.0)
+  list(APPEND adapter_shipped_targets adapter_boost)
+  list(APPEND adapter_built_from_source Boost)
+endif()
+
+# GTest for the adapter's C++ tests.
+if(BUILD_TESTING)
+  adapter_find_package(GTest CONFIG)
+  if(NOT GTest_FOUND)
+    set(INSTALL_GTEST OFF CACHE BOOL "")
+    set(BUILD_GMOCK OFF CACHE BOOL "")
+    FetchContent_Declare(googletest
+      GIT_REPOSITORY https://github.com/google/googletest.git
+      GIT_TAG v1.14.0
+      GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(googletest)
+    adapter_provide_package(GTest 1.14.0)
+    list(APPEND adapter_built_from_source GTest)
+  endif()
+endif()
+
 set(EXPECTED_BUILD_TESTS OFF CACHE BOOL "")
 set(EXPECTED_BUILD_PACKAGE OFF CACHE BOOL "")
 adapter_find_or_fetch(tl-expected FIND CONFIG
@@ -120,9 +154,37 @@ else()
     COMPONENT python)
 endif()
 
+# Protobuf: the compiler and the C++ library come from the same source, so the code that
+# T4Scene generates always matches the library. v21.12 is the last release without Abseil.
+adapter_find_package(Protobuf)
+if(NOT Protobuf_FOUND)
+  set(protobuf_BUILD_TESTS OFF CACHE BOOL "")
+  # T4Scene registers its schema once per process, so all of it shares one shared runtime.
+  set(protobuf_BUILD_SHARED_LIBS ON CACHE BOOL "")
+  set(protobuf_WITH_ZLIB OFF CACHE BOOL "")
+  set(protobuf_INSTALL OFF CACHE BOOL "")
+  FetchContent_Declare(protobuf
+    GIT_REPOSITORY https://github.com/protocolbuffers/protobuf.git
+    GIT_TAG v21.12
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES "")
+  FetchContent_MakeAvailable(protobuf)
+  # The shipped targets are exported, which rejects a plain source-tree include path.
+  set_target_properties(libprotobuf PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${protobuf_SOURCE_DIR}/src>")
+  adapter_provide_package(Protobuf 3.21.12)
+  # Resolve T4Scene's find_package(Protobuf) to these targets instead of the FindProtobuf module.
+  set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
+  list(APPEND adapter_shipped_targets libprotobuf)
+  list(APPEND adapter_built_from_source Protobuf)
+  install(FILES "${protobuf_SOURCE_DIR}/LICENSE"
+    DESTINATION "${PROJECT_NAME}/licenses" RENAME LICENSE.protobuf COMPONENT python)
+endif()
+
 set(T4SCENE_WITH_MAPS ON)
 adapter_find_or_fetch(t4scene FIND 1.0 CONFIG
   GIT_REPOSITORY https://github.com/tier4/T4Scene.git GIT_TAG v1.0.0 SOURCE_SUBDIR t4scene)
+set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
 
 # Headers from uv's temporary build environment would leave dangling include paths in
 # compile_commands.json, so pybind11 is not a Python build requirement.
