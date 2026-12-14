@@ -25,3 +25,8 @@ target_link_libraries(lanelet2_io PUBLIC lanelet2_core PRIVATE pugixml::pugixml)
 if(TARGET Boost::serialization)
   target_link_libraries(lanelet2_io PUBLIC Boost::serialization)
 endif()
+
+# Distinct file names keep a Lanelet2 found through LD_LIBRARY_PATH, such as ROS's, from
+# replacing the bundled libraries next to the extension at run time.
+set_target_properties(lanelet2_core PROPERTIES OUTPUT_NAME dp2_lanelet2_core)
+set_target_properties(lanelet2_io PROPERTIES OUTPUT_NAME dp2_lanelet2_io)
