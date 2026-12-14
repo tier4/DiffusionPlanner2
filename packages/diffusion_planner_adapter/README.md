@@ -176,36 +176,29 @@ normalizes the heading vectors.
 When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
 to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
 The builder verifies the resource digest and uses its bytes to create the native
-context. It also compares each lanelet's id, speed limit, subtype and bound point
-counts with the supplied geometry and raises `ValueError` on a mismatch. The caller
-still supplies geometry and resource from the same map entry, because that check
-does not compare every coordinate.
+context. It does not compare the resource with the geometry, so the caller supplies
+both from the same map entry.
 
 Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
-map. It returns one result per window in input order. Decoded NumPy columns
-are copied directly into the native converter, which assembles the batch
-with the Python GIL released.
+map. It returns one result per window in input order. The native converter
+assembles the batch with the Python GIL released.
 
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
-A window whose columns are float64, native-endian NumPy arrays is copied straight
-into the native converter. Windows with other column types (float32, torch,
-object dtype) or mismatched array shapes take a fallback: the binding encodes the
-Scene to Protobuf and the native side decodes it. Both paths produce the same
-tensors.
+Each column is copied into the native converter. Columns may be NumPy arrays,
+masked arrays, or anything else `numpy.asarray` accepts. This includes CPU Torch
+tensors of a NumPy dtype, but not tensors that require grad or use `bfloat16`:
+call `detach()` or convert the dtype first. As in the SDK encoder, a column of
+another dtype is cast only when the cast is exact, and masked elements are stored
+as zero. Other values raise `ValueError`.
 
-`validate=True` runs the SDK's Python validation before the window is read.
-`validate=False` skips only that step, so use it for windows that have already
-passed SDK validation. The native side always validates the window it receives (on
-the fallback path, the Protobuf decoder does), and the converter checks the model
-input requirements. A malformed window still raises with `validate=False`.
-
-For a synthetic window with 50 tracked boxes on 31 rows (one CPU core), a call
-takes about 6.4 ms with validation and 0.66 ms without on the direct path. The
-fallback takes about 13.6 ms and 3.4 ms. SDK validation is the largest part of the
-cost, so callers that build many windows should validate once and pass
-`validate=False`. C++ callers that already hold a Scene skip both steps.
+The native side reads only the fields that the converter or the SDK's C++
+validation uses: the timestamps, current index, goal and registration, ego,
+annotations, traffic lights, routes and map metadata. It validates every window
+it reads with the SDK's C++ validation, and the converter checks the model input
+requirements. A malformed window raises `ValueError`. Fields that it does not
+read, such as `start_poses_3d`, are neither copied nor checked.
 
 `build_batch` holds a native copy of every window and all of their tensors until
 it returns, so its memory use grows with the batch size. Bound the number of
@@ -219,7 +212,7 @@ observation rejects the window. Reported Unknown indicators and hazards use the 
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+The adapter requires an explicit `scene.map.has_elevation` flag and rejects `None`. Set it to
 `false` for planar maps, which use ego position and heading in XY. Set it to
 `true` for 3D maps, which use the full pose and same-level filtering for lane
 geometry, intersection areas, stop lines and road borders. Planar maps accept a

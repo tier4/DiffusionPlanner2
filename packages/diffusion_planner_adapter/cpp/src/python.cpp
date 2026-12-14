@@ -14,29 +14,316 @@
 
 #include "diffusion_planner_adapter/dimensions.hpp"
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
-#include "python_scene.hpp"
 
 #include <t4_scene/protobuf/maps.hpp>
 #include <t4_scene/protobuf/messages.hpp>
+#include <t4_scene/scene.hpp>
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace diffusion_planner::adapter
 {
+namespace py = pybind11;
 namespace pb = t4scene::protobuf;
 namespace
 {
+/// Copy the fields of a Python T4Scene window that the feature builder or the SDK
+/// validation reads into the native SDK representation. Other fields are left unset.
+///
+/// Columns may be NumPy arrays, masked arrays or anything else numpy.asarray accepts,
+/// such as CPU Torch tensors of a NumPy dtype that do not require grad. Like the SDK
+/// encoder, values are cast to the field dtype only when the cast is exact and masked
+/// elements are stored as zero. Malformed values raise ValueError.
+class PythonSceneReader
+{
+public:
+  PythonSceneReader()
+  : numpy_(py::module_::import("numpy")),
+    masked_array_(py::module_::import("numpy.ma").attr("MaskedArray")),
+    cast_numeric_(py::module_::import("t4scene.protobuf.fixed").attr("cast_numeric"))
+  {
+  }
+
+  t4scene::T4Scene read(const py::handle & scene, const std::string & map_sha256) const
+  {
+    try {
+      return read_scene(scene, map_sha256);
+    } catch (const py::cast_error & error) {
+      throw std::invalid_argument(
+        std::string("Scene has a field of an unsupported type: ") + error.what());
+    } catch (const py::error_already_set & error) {
+      // A value of the wrong kind, such as a lane id in place of a route segment, lacks
+      // the attributes the reader expects.
+      if (!error.matches(PyExc_AttributeError)) {
+        throw;
+      }
+      throw std::invalid_argument(std::string("Scene has a malformed field: ") + error.what());
+    }
+  }
+
+private:
+  t4scene::T4Scene read_scene(const py::handle & scene, const std::string & map_sha256) const
+  {
+    t4scene::T4Scene result;
+    const auto metadata = scene.attr("scene_metadata");
+    result.scene_metadata.scene_id = metadata.attr("scene_id").cast<std::string>();
+    // pybind11 reads NumPy integers into unsigned types only with conversion enabled.
+    const auto current_index = strict_cast<int64_t>(scene, "current_index");
+    if (current_index < 0) {
+      throw std::invalid_argument("current_index must not be negative");
+    }
+    result.current_index = static_cast<uint64_t>(current_index);
+    result.timestamps_ns = required_column<int64_t>(scene, "timestamps_ns", {}, false);
+    result.goal_poses_3d = column<double>(scene, "goal_poses_3d", {4, 4});
+    result.global_origin_3d = fixed<t4scene::Transform3D>(scene, "global_origin_3d", {4, 4});
+    result.ego = block(scene, "ego", &PythonSceneReader::ego);
+    result.annotations = block(scene, "annotations", &PythonSceneReader::annotations);
+    result.traffic_lights = block(scene, "traffic_lights", &PythonSceneReader::traffic_lights);
+    result.routes = block(scene, "routes", &PythonSceneReader::routes);
+    result.map = block(scene, "map", &PythonSceneReader::map);
+    if (result.map) {
+      result.map->sha256 = map_sha256;
+    }
+    return result;
+  }
+
+  template <typename T>
+  std::optional<T> block(
+    const py::handle & parent, const char * field,
+    T (PythonSceneReader::*convert)(const py::handle &) const) const
+  {
+    const auto value = parent.attr(field);
+    return value.is_none() ? std::nullopt : std::optional<T>((this->*convert)(value));
+  }
+
+  /// A C-contiguous array of dtype T, and the mask when the value is a masked array.
+  template <typename T>
+  std::pair<py::array_t<T>, std::optional<py::array_t<bool>>> numeric(
+    const py::handle & value, const std::string & name) const
+  {
+    auto data = py::reinterpret_borrow<py::object>(value);
+    std::optional<py::array_t<bool>> mask;
+    if (py::isinstance(value, masked_array_)) {
+      mask = py::array_t<bool, py::array::c_style>::ensure(
+        numpy_.attr("ma").attr("getmaskarray")(value));
+      data = value.attr("filled")(0);
+    }
+    const auto cast = cast_numeric_(numpy_.attr("asarray")(data), py::dtype::of<T>(), name);
+    return {py::array_t<T, py::array::c_style>::ensure(cast), std::move(mask)};
+  }
+
+  template <typename T>
+  t4scene::Array<T> copy_column(
+    const py::handle & value, const std::string & name, std::initializer_list<uint64_t> trailing,
+    bool allow_mask) const
+  {
+    const auto [array, mask] = numeric<T>(value, name);
+    const std::vector<uint64_t> shape(array.shape(), array.shape() + array.ndim());
+    if (
+      shape.size() != trailing.size() + 1 ||
+      !std::equal(trailing.begin(), trailing.end(), shape.begin() + 1)) {
+      throw std::invalid_argument(name + " has an unexpected shape");
+    }
+    t4scene::Array<T> result(shape);
+    // NumPy treats any nonzero byte of a bool array as true, so read bools as bytes.
+    const auto nonzero = [](uint8_t byte) { return byte != 0; };
+    if constexpr (std::is_same_v<T, bool>) {
+      const auto * bytes = reinterpret_cast<const uint8_t *>(array.data());
+      std::transform(bytes, bytes + result.size(), result.mutable_data(), nonzero);
+    } else {
+      std::copy_n(array.data(), result.size(), result.mutable_data());
+    }
+    if (mask) {
+      const auto * bytes = reinterpret_cast<const uint8_t *>(mask->data());
+      std::vector<uint8_t> missing(mask->size());
+      std::transform(bytes, bytes + missing.size(), missing.begin(), nonzero);
+      if (!allow_mask && std::find(missing.begin(), missing.end(), 1) != missing.end()) {
+        throw std::invalid_argument(name + " cannot contain missing elements");
+      }
+      result.set_mask(std::move(missing));
+    }
+    return result;
+  }
+
+  template <typename T>
+  std::optional<t4scene::Array<T>> column(
+    const py::handle & parent, const char * field, std::initializer_list<uint64_t> trailing = {},
+    bool allow_mask = true) const
+  {
+    const auto value = parent.attr(field);
+    if (value.is_none()) {
+      return std::nullopt;
+    }
+    return copy_column<T>(value, field, trailing, allow_mask);
+  }
+
+  template <typename T>
+  t4scene::Array<T> required_column(
+    const py::handle & parent, const char * field, std::initializer_list<uint64_t> trailing,
+    bool allow_mask) const
+  {
+    return copy_column<T>(parent.attr(field), field, trailing, allow_mask);
+  }
+
+  /// Cast a field without pybind11's implicit conversions, which truncate NumPy floats
+  /// such as numpy.float32 to integers and turn None into false.
+  template <typename T>
+  static T strict_cast(const py::handle & parent, const char * field)
+  {
+    py::detail::make_caster<T> caster;
+    if (!caster.load(parent.attr(field), /*convert=*/false)) {
+      throw std::invalid_argument(std::string(field) + " has an unsupported type or value");
+    }
+    return py::detail::cast_op<T>(std::move(caster));
+  }
+
+  /// A fixed-size value such as a registration. The native validation checks its contents.
+  template <typename Fixed>
+  std::optional<Fixed> fixed(
+    const py::handle & parent, const char * field, std::vector<py::ssize_t> shape) const
+  {
+    const auto value = parent.attr(field);
+    if (value.is_none()) {
+      return std::nullopt;
+    }
+    const auto [array, mask] = numeric<double>(value, field);
+    if (
+      !std::equal(shape.begin(), shape.end(), array.shape(), array.shape() + array.ndim()) ||
+      (mask && numpy_.attr("any")(*mask).cast<bool>())) {
+      throw std::invalid_argument(
+        std::string(field) + " has an unexpected shape or missing values");
+    }
+    Fixed result;
+    std::copy_n(array.data(), result.size(), result.data());
+    return result;
+  }
+
+  t4scene::EgoSequence ego(const py::handle & value) const
+  {
+    t4scene::EgoSequence out;
+    const auto shape = value.attr("shape");
+    if (!shape.is_none()) {
+      auto & geometry = out.shape.emplace();
+      geometry.length = shape.attr("length").cast<std::optional<double>>();
+      geometry.width = shape.attr("width").cast<std::optional<double>>();
+      geometry.wheel_base = shape.attr("wheel_base").cast<std::optional<double>>();
+      geometry.base_link_to_front = shape.attr("base_link_to_front").cast<std::optional<double>>();
+    }
+    out.available = column<bool>(value, "available", {}, false);
+    out.tire_steering_angles = column<double>(value, "tire_steering_angles");
+    out.turn_indicators = column<int64_t>(value, "turn_indicators");
+    out.poses_3d = column<double>(value, "poses_3d", {4, 4});
+    out.odometry_timestamps_ns = column<int64_t>(value, "odometry_timestamps_ns");
+    out.velocities_3d = column<double>(value, "velocities_3d", {3});
+    out.angular_velocities_3d = column<double>(value, "angular_velocities_3d", {3});
+    return out;
+  }
+
+  template <typename Group>
+  Group object_group(const py::handle & value) const
+  {
+    Group out;
+    out.positions = column<double>(value, "positions", {3});
+    out.labels = column<int64_t>(value, "labels");
+    out.orientations = column<double>(value, "orientations", {4});
+    if constexpr (!std::is_same_v<Group, t4scene::PolygonObjects>) {
+      out.dimensions = column<double>(value, "dimensions", {3});
+    }
+    auto ids = value.attr("track_ids");
+    if (!ids.is_none()) {
+      // NumPy and masked arrays become lists of Python strings, with None for masked ids.
+      if (py::hasattr(ids, "tolist")) {
+        ids = ids.attr("tolist")();
+      }
+      out.track_ids = ids.cast<std::vector<std::optional<std::string>>>();
+    }
+    return out;
+  }
+
+  t4scene::ObjectSequence annotations(const py::handle & value) const
+  {
+    t4scene::ObjectSequence out;
+    out.available = required_column<bool>(value, "available", {}, false);
+    out.timestamps_ns = column<int64_t>(value, "timestamps_ns");
+    out.box_offsets = column<int64_t>(value, "box_offsets", {}, false);
+    out.cylinder_offsets = column<int64_t>(value, "cylinder_offsets", {}, false);
+    out.polygon_offsets = column<int64_t>(value, "polygon_offsets", {}, false);
+    const auto values = value.attr("values");
+    out.values.timestamp_ns = strict_cast<std::optional<int64_t>>(values, "timestamp_ns");
+    out.values.boxes =
+      block(values, "boxes", &PythonSceneReader::object_group<t4scene::BoxObjects>);
+    out.values.cylinders =
+      block(values, "cylinders", &PythonSceneReader::object_group<t4scene::CylinderObjects>);
+    out.values.polygons =
+      block(values, "polygons", &PythonSceneReader::object_group<t4scene::PolygonObjects>);
+    return out;
+  }
+
+  t4scene::TrafficLightSequence traffic_lights(const py::handle & value) const
+  {
+    t4scene::TrafficLightSequence out;
+    out.available = required_column<bool>(value, "available", {}, false);
+    out.group_offsets = required_column<int64_t>(value, "group_offsets", {}, false);
+    out.timestamps_ns = column<int64_t>(value, "timestamps_ns");
+    const auto data = value.attr("values");
+    out.values.timestamp_ns = strict_cast<std::optional<int64_t>>(data, "timestamp_ns");
+    out.values.group_ids = column<int64_t>(data, "group_ids", {}, false);
+    out.values.element_offsets = column<int64_t>(data, "element_offsets", {}, false);
+    out.values.element_colors = column<int64_t>(data, "element_colors");
+    out.values.element_shapes = column<int64_t>(data, "element_shapes");
+    out.values.element_confidences = column<double>(data, "element_confidences");
+    return out;
+  }
+
+  t4scene::RouteSequence routes(const py::handle & value) const
+  {
+    t4scene::RouteSequence out;
+    out.indices = required_column<int64_t>(value, "indices", {}, false);
+    for (const auto row : value.attr("rows")) {
+      auto & route = out.rows.emplace_back();
+      route.timestamp_ns = strict_cast<std::optional<int64_t>>(row, "timestamp_ns");
+      for (const auto segment : row.attr("segments")) {
+        auto & converted = route.segments.emplace_back();
+        converted.lane_ids = strict_cast<std::vector<int64_t>>(segment, "lane_ids");
+        converted.preferred_lane_id =
+          strict_cast<std::optional<int64_t>>(segment, "preferred_lane_id");
+      }
+    }
+    return out;
+  }
+
+  t4scene::MapData map(const py::handle & value) const
+  {
+    t4scene::MapData out;
+    const auto scope = value.attr("scope").cast<std::string>();
+    if (scope == "full") {
+      out.scope = t4scene::MapScope::Full;
+    } else if (scope == "local") {
+      out.scope = t4scene::MapScope::Local;
+    }
+    // As in the SDK, the flag must be set: None would silently select a planar map.
+    out.has_elevation = strict_cast<bool>(value, "has_elevation");
+    out.global_origin_3d = fixed<t4scene::Transform3D>(value, "global_origin_3d", {4, 4});
+    out.global_origin = fixed<t4scene::Pose2D>(value, "global_origin", {3});
+    return out;
+  }
+
+  py::module_ numpy_;
+  py::object masked_array_;
+  py::object cast_numeric_;
+};
+
 py::dict input_to_python(const SceneInputBuilderOutput & output)
 {
   py::dict tensors;
@@ -69,47 +356,26 @@ public:
     const auto bytes = std::string(map_resource);
     const py::gil_scoped_release release;
     const auto resource = pb::parse<pb::MapResource>(bytes);
-    const auto map = pb::decode_map(resource);
-    for (const auto & lanelet : map->laneletLayer) {
-      signature_.emplace_back(
-        lanelet.id(), lanelet.attributeOr("speed_limit", ""), lanelet.attributeOr("subtype", ""),
-        lanelet.leftBound().size(), lanelet.rightBound().size());
-    }
-    std::sort(signature_.begin(), signature_.end());
-    map_context_ = build_map_context(map);
+    map_context_ = build_map_context(pb::decode_map(resource));
     map_sha256_ = resource.sha256();
   }
 
-  /// Per lanelet: id, speed limit, subtype and the number of left and right bound points.
-  using LaneletSignature = std::tuple<int64_t, std::string, std::string, size_t, size_t>;
-  const std::vector<LaneletSignature> & lanelet_signature() const { return signature_; }
-
   py::list build_batch(
-    const py::sequence & scenes, const py::function & encode, const BuilderParam param,
-    bool normalize, bool training) const
+    const py::sequence & scenes, const BuilderParam param, bool normalize, bool training) const
   {
-    // Complete all Python access first. Feature assembly can then keep the GIL
-    // released for the entire batch, including the training path.
-    std::vector<std::pair<t4scene::T4Scene, bool>> windows;
+    // Complete all Python access first. Validation and feature assembly can then keep the
+    // GIL released for the entire batch.
+    std::vector<t4scene::T4Scene> windows;
     windows.reserve(py::len(scenes));
     for (const auto scene : scenes) {
-      try {
-        windows.emplace_back(reader_.read(scene, map_sha256_), true);
-      } catch (const UseSceneCodec &) {
-        const auto bytes = encode(scene).cast<std::string>();
-        const py::gil_scoped_release release;
-        // The SDK decoder already validates the wire representation.
-        windows.emplace_back(decode_scene(bytes), false);
-      }
+      windows.push_back(reader_.read(scene, map_sha256_));
     }
     std::vector<SceneInputBuilderOutput> outputs;
     outputs.reserve(windows.size());
     {
       const py::gil_scoped_release release;
-      for (const auto & [window, needs_validation] : windows) {
-        if (needs_validation) {
-          window.validate();
-        }
+      for (const auto & window : windows) {
+        window.validate();
         auto output = build_input(window, param, training);
         if (normalize) {
           normalize_input_data(output.tensors);
@@ -125,15 +391,6 @@ public:
   }
 
 private:
-  t4scene::T4Scene decode_scene(const std::string & bytes) const
-  {
-    const auto message = pb::parse<pb::T4Scene>(bytes);
-    if (!message.has_map() || message.map().sha256() != map_sha256_) {
-      throw std::invalid_argument("Scene does not reference the builder's map resource");
-    }
-    return pb::from_proto(message);
-  }
-
   SceneInputBuilderOutput build_input(
     const t4scene::T4Scene & window, const BuilderParam & param, bool training) const
   {
@@ -147,7 +404,6 @@ private:
 
   PythonSceneReader reader_;
   std::string map_sha256_;
-  std::vector<LaneletSignature> signature_;
   std::unique_ptr<LaneSegmentContext> map_context_;
 };
 }  // namespace
@@ -185,10 +441,8 @@ PYBIND11_MODULE(_native, module)
     });
   py::class_<SceneInputBuilder>(module, "SceneInputBuilder")
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
-    .def("lanelet_signature", &SceneInputBuilder::lanelet_signature)
     .def(
-      "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::arg("encode"),
-      py::kw_only(), py::arg("param") = defaults, py::arg("normalize"),
-      py::arg("training") = false);
+      "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::kw_only(),
+      py::arg("param") = defaults, py::arg("normalize"), py::arg("training") = false);
 }
 }  // namespace diffusion_planner::adapter
