@@ -25,6 +25,9 @@ dev = [
 
 [tool.uv]
 package = false
+# uv's own Python builds carry the headers that the adapter extension compiles against,
+# so building it does not need the distribution's python3-dev.
+python-preference = "only-managed"
 
 [tool.uv.sources]
 diffusion-planner = { workspace = true }

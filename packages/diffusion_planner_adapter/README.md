@@ -110,11 +110,11 @@ Boost headers, Protobuf, tl-expected, Eigen3, xtensor, xtl and pugixml are likew
 when found and built from pinned sources otherwise
 ([`cmake/uv_build.cmake`](cmake/uv_build.cmake)), as is GTest for the C++ tests. The
 configure step prints which dependencies it built from source. Only a C++17 compiler,
-CMake, Git, Python development headers and OpenSSL must be installed on the system. On
-Ubuntu:
+CMake, Git and OpenSSL must be installed on the system; uv provides Python with its
+development headers. On Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake git python3-dev libssl-dev
+sudo apt install build-essential cmake git libssl-dev
 uv sync --extra adapter
 ```
 
