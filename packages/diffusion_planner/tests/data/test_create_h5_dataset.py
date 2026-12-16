@@ -254,7 +254,8 @@ def test_resume_regenerates_a_shard_whose_input_changed(export, changed):
     # The finished shard is generated again instead of stopping the export.
     assert str(export.bags[0]) in export.generated
     assert export.rows()[1] == [101, 102]
-    log = next(export.indexes.glob("*.log"))
+    # The interrupted run may have left its own empty log in the previous second.
+    log = max(export.indexes.glob("*.log"))
     assert re.fullmatch(r"\d{4}(-\d{2}){5}-\d+\.log", log.name)
     assert "input files changed" in log.read_text()
 
