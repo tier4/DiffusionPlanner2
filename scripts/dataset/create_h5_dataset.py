@@ -40,7 +40,10 @@ from diffusion_planner.data.scene_h5 import (
     BagInputError,
     RosbagFrameReader,
     VehicleParameters,
+    WindowProfile,
+    resolve_window_profile,
     validate_neighbor_timeout,
+    validate_route_type,
     vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
@@ -117,6 +120,7 @@ class WorkerConfig:
     frame_interval_s: float
     min_travel_distance: float
     topic_drop_thresholds: dict[str, float]
+    window_profile: WindowProfile
     neighbor_observation_timeout_s: float
     route_type: str
     agent_width_offsets: dict[str, float]
@@ -171,6 +175,7 @@ def build_t4scene_generator(
         entry.map_path,
         vehicle,
         frame_interval_s=config.frame_interval_s,
+        window_profile=config.window_profile,
         route_type=config.route_type,
         neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
         agent_width_offsets=config.agent_width_offsets,
@@ -306,6 +311,10 @@ def producer_fingerprint() -> bytes:
 def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
     """Identify settings that affect the shard, independent of where it is written."""
     settings = asdict(config)
+    profile = config.window_profile
+    if hashlib.sha256(profile.path.read_bytes()).hexdigest() != profile.sha256:
+        raise RuntimeError("T4Scene window profile changed during export")
+    settings["window_profile"] = profile.sha256
     for key in ("output_root", "index_root", "resume"):
         settings.pop(key)
     if any(config.agent_width_offsets.values()) or any(
@@ -316,9 +325,7 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     payload = json.dumps(
         {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
     ).encode()
-    profile = import_module("diffusion_planner_adapter").window_profile().read_bytes()
-    digest = hashlib.sha256(profile)
-    digest.update(payload)
+    digest = hashlib.sha256(payload)
     digest.update(producer_fingerprint())
     return digest.hexdigest()
 
@@ -640,9 +647,7 @@ def process_bag(
 )
 def main(config: DictConfig) -> None:
     """Build H5 shards and one Parquet index per split."""
-    route_type = str(config.route_type)
-    if route_type not in ("ego_start", "segment_start"):
-        raise ValueError(f"invalid route_type: {route_type!r}")
+    validate_route_type(str(config.route_type))
     validate_neighbor_timeout(float(config.neighbor_observation_timeout_s))
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
@@ -730,6 +735,8 @@ def export_h5(config, root, output_root, index_root, requested_splits):
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
+    profile = resolve_window_profile(config.t4scene.window_profile)
+    settings["t4scene"]["window_profile"] = profile.sha256
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)
     plan_id = hashlib.sha256(
@@ -779,6 +786,7 @@ def export_h5(config, root, output_root, index_root, requested_splits):
                 str(topic): float(limit)
                 for topic, limit in config.topic_drop_thresholds.items()
             },
+            window_profile=profile,
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
             route_type=str(config.route_type),
             agent_width_offsets=width_offsets,

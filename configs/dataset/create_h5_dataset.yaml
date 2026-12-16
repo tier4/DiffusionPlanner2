@@ -36,6 +36,10 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
+t4scene:
+  # Use the adapter's installed window.yaml unless a complete profile is provided.
+  window_profile: null
+# Maximum observation age for future neighbor labels. History uses the last known pose.
 neighbor_observation_timeout_s: 0.3
 # Match the route start used by the model's inference configuration.
 route_type: segment_start
@@ -45,6 +49,7 @@ route_type: segment_start
 # recorded.
 big_bounding_box: false
 
+# Reject entire training windows that overlap a publication gap (seconds).
 topic_drop_thresholds:
   kinematic_state: 0.1
   tracked_objects: 0.2

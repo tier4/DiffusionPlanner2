@@ -29,13 +29,14 @@ def test_recorded_window_sampling(
     repo = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(repo))
     generator = import_module("scripts.dataset.create_h5_dataset")
+    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
     if profile_age_ms != 300:
         adapter = import_module("diffusion_planner_adapter")
         profile = OmegaConf.load(adapter.window_profile())
         profile.resampling.traffic_lights.max_age_ns = profile_age_ms * 1_000_000
         profile_path = tmp_path / "window.yaml"
         OmegaConf.save(profile, profile_path)
-        monkeypatch.setattr(adapter, "window_profile", lambda: profile_path)
+        config.t4scene.window_profile = str(profile_path)
     root = tmp_path / "recordings"
     area = root / "area"
     bag = area / "train/2026-12-06/00-00-00"
@@ -198,7 +199,6 @@ def test_recorded_window_sampling(
         '"ego_length": 4.5, "ego_width": 2.0}}'
     )
     output = tmp_path / "h5"
-    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
     config.merge_with(
         {
             "route_type": route_type,
@@ -246,3 +246,24 @@ def test_recorded_window_sampling(
     for row, age_ms in enumerate((100, 200, 300, 400, 500, 600)):
         channel = 2 if age_ms <= profile_age_ms else 3  # Red or Unknown.
         assert future_lights[0, row, channel] == 1.0
+
+    if profile_age_ms == 50:
+        # Reusing a filename with different sampling must not reuse a completed shard.
+        (output / "indexes/train.parquet").unlink()
+        profile.resampling.traffic_lights.max_age_ns = 200_000_000
+        OmegaConf.save(profile, profile_path)
+        with pytest.raises(ValueError, match="different generator or configuration"):
+            generator.main.__wrapped__(config)
+
+
+def test_incompatible_window_profile_rejected_before_export(tmp_path):
+    adapter = pytest.importorskip("diffusion_planner_adapter")
+    pytest.importorskip("t4scene_generation")
+    from diffusion_planner.data.scene_h5 import resolve_window_profile
+
+    profile = OmegaConf.load(adapter.window_profile())
+    profile.grid.future_steps = 79
+    path = tmp_path / "short-window.yaml"
+    OmegaConf.save(profile, path)
+    with pytest.raises(ValueError, match="preserve DP2 grid"):
+        resolve_window_profile(path)

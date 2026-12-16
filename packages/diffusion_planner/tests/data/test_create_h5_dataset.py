@@ -145,6 +145,11 @@ def export(tmp_path, monkeypatch):
         generator.next_chunk = next_chunk
         return generator
 
+    monkeypatch.setattr(
+        script,
+        "resolve_window_profile",
+        lambda _: SimpleNamespace(sha256="test profile"),
+    )
     monkeypatch.setattr(script, "generation_fingerprint", lambda *_: "test producer")
     monkeypatch.setattr(script, "vehicle_box_offsets", lambda _: ({}, {}))
     monkeypatch.setattr(script, "ProcessPoolExecutor", InlinePool)
