@@ -12,11 +12,11 @@ from diffusion_planner.data.h5_layout import read_frame
 
 
 @pytest.mark.parametrize(
-    "route_type,first_waypoint,light_timeout",
-    [("ego_start", 0.0, None), ("segment_start", -10.0, 0.05)],
+    "route_type,first_waypoint,profile_age_ms",
+    [("ego_start", 0.0, 300), ("segment_start", -10.0, 50), ("ego_start", 0.0, 500)],
 )
 def test_recorded_window_sampling(
-    tmp_path, monkeypatch, route_type, first_waypoint, light_timeout
+    tmp_path, monkeypatch, route_type, first_waypoint, profile_age_ms
 ):
     pytest.importorskip("diffusion_planner_h5")
     rosbag = pytest.importorskip("rosbag2_py")
@@ -29,6 +29,15 @@ def test_recorded_window_sampling(
     repo = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(repo))
     generator = import_module("scripts.dataset.create_h5_dataset")
+    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
+    config.backend = "t4scene"
+    if profile_age_ms != 300:
+        adapter = import_module("diffusion_planner_adapter")
+        profile = OmegaConf.load(adapter.window_profile())
+        profile.resampling.traffic_lights.max_age_ns = profile_age_ms * 1_000_000
+        profile_path = tmp_path / "window.yaml"
+        OmegaConf.save(profile, profile_path)
+        config.t4scene.window_profile = str(profile_path)
     root = tmp_path / "recordings"
     area = root / "area"
     bag = area / "train/2026-12-06/00-00-00"
@@ -191,12 +200,9 @@ def test_recorded_window_sampling(
         '"ego_length": 4.5, "ego_width": 2.0}}'
     )
     output = tmp_path / "h5"
-    config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
     config.merge_with(
         {
-            "backend": "t4scene",
             "route_type": route_type,
-            "traffic_light_timeout_s": light_timeout,
             "root": str(root),
             "output_root": str(output),
             "vehicles_json": str(vehicles),
@@ -222,9 +228,7 @@ def test_recorded_window_sampling(
         assert shard["metadata/ego_speed_mps"][:].tolist() == [0.0]
         assert shard["metadata/ego_yaw_rate_rps"][:].tolist() == [0.0]
         assert shard.attrs["route_type"] == route_type
-        assert shard.attrs["traffic_light_timeout_s"] == (
-            0.3 if light_timeout is None else light_timeout
-        )
+        assert shard.attrs["traffic_light_timeout_s"] == profile_age_ms / 1000
         tensors = read_frame(shard, 0)
     assert tensors["route_waypoints"][0, 0] == pytest.approx(first_waypoint)
     history = tensors["neighbor_agents_past"]
@@ -239,7 +243,28 @@ def test_recorded_window_sampling(
     assert tensors["neighbor_agents_future"][0, 0, 0] == pytest.approx(9.0)
     assert tensors["lane_traffic_light_past"][0, -1, 2] == 1.0  # Red at the decision.
     future_lights = tensors["lane_traffic_light_future"]
-    first_channel = 2 if light_timeout is None else 3  # Red or Unknown.
-    assert future_lights[0, 0, first_channel] == 1.0
-    assert future_lights[0, 2, first_channel] == 1.0  # The default includes 300 ms.
-    assert future_lights[0, 3, 3] == 1.0  # Unknown at 400 ms.
+    # A longer profile must also reach the model without a second 300 ms cutoff.
+    for row, age_ms in enumerate((100, 200, 300, 400, 500, 600)):
+        channel = 2 if age_ms <= profile_age_ms else 3  # Red or Unknown.
+        assert future_lights[0, row, channel] == 1.0
+
+    if profile_age_ms == 50:
+        # Reusing a filename with different sampling must not reuse a completed shard.
+        (output / "indexes/train.parquet").unlink()
+        profile.resampling.traffic_lights.max_age_ns = 200_000_000
+        OmegaConf.save(profile, profile_path)
+        with pytest.raises(ValueError, match="different generator or configuration"):
+            generator.main.__wrapped__(config)
+
+
+def test_incompatible_window_profile_rejected_before_export(tmp_path):
+    adapter = pytest.importorskip("diffusion_planner_adapter")
+    pytest.importorskip("t4scene_generation")
+    from diffusion_planner.data.scene_h5 import resolve_window_profile
+
+    profile = OmegaConf.load(adapter.window_profile())
+    profile.grid.future_steps = 79
+    path = tmp_path / "short-window.yaml"
+    OmegaConf.save(profile, path)
+    with pytest.raises(ValueError, match="preserve DP2 grid"):
+        resolve_window_profile(path)

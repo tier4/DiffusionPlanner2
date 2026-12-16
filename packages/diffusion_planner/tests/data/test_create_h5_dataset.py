@@ -109,7 +109,7 @@ def export(tmp_path, monkeypatch):
         generator = SimpleNamespace(
             num_candidates=1,
             pose_frame_id="map",
-            traffic_light_timeout_s=0.2,
+            traffic_light_max_age_s=0.3,
             done=False,
             all_frames=1,
             usable_frames=1,
@@ -149,6 +149,11 @@ def export(tmp_path, monkeypatch):
         generator.next_chunk = next_chunk
         return generator
 
+    monkeypatch.setattr(
+        script,
+        "resolve_window_profile",
+        lambda _: SimpleNamespace(sha256="test profile"),
+    )
     monkeypatch.setattr(script, "generation_fingerprint", lambda *_: "test producer")
     monkeypatch.setattr(script, "vehicle_box_offsets", lambda _: ({}, {}))
     monkeypatch.setattr(script, "ProcessPoolExecutor", InlinePool)
@@ -375,4 +380,14 @@ def test_split_without_frames_closes_the_export(export):
 def test_compression_must_be_readable_by_the_dataloader(export):
     export.config.compression = "gzip"
     with pytest.raises(ValueError, match="compression must be zstd or null"):
+        export.run()
+
+
+def test_reject_mixed_backend_options(export):
+    export.config.traffic_light_timeout_s = 0.2
+    with pytest.raises(ValueError, match="legacy-only"):
+        export.run()
+    export.config.backend = "legacy"
+    export.config.t4scene.window_profile = "window.yaml"
+    with pytest.raises(ValueError, match="requires backend=t4scene"):
         export.run()

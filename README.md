@@ -139,9 +139,20 @@ history gaps for tracks selected at the anchor. The recorded-window SDK keeps
 its existing anchor selection, receipt cutoff for inputs, and future-label
 sampling.
 
-The T4Scene window profile sets the traffic-light observation age to 300 ms.
-Set `traffic_light_timeout_s` to a shorter value to tighten that limit in the
-Scene generator. The H5 metadata records the effective limit.
+The dataset config selects a T4Scene window profile. By default,
+`t4scene.window_profile=null` uses the adapter's installed
+[`window.yaml`](packages/diffusion_planner_adapter/config/window.yaml).
+To change a sampling limit, copy that file and pass
+`t4scene.window_profile=/path/to/window.yaml`. Keep the DP2 grid, coordinate
+frames, observation policy and route sampling unchanged. Resume checks the
+file contents, so use a separate output directory for a different profile.
+
+T4Scene applies the traffic-light age limit once (300 ms by default).
+The H5 attribute `traffic_light_timeout_s` records that limit in seconds.
+The CLI option `traffic_light_timeout_s` applies only to `backend=legacy`.
+`neighbor_observation_timeout_s` limits how long a future label may reuse
+a neighbor's pose. It does not constrain neighbor history. Independently,
+`topic_drop_thresholds` rejects entire training windows with publication gaps.
 
 T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
 It skips recordings that cannot be read (missing required inputs, an incompatible

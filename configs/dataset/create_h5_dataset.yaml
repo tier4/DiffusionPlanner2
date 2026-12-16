@@ -38,9 +38,12 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-# The legacy exporter defaults to 0.3 s. For T4Scene, a shorter value tightens the
-# sampling profile's traffic-light age limit in the Scene generator.
+# Legacy exporter only. Defaults to 0.3 s.
 traffic_light_timeout_s: null
+t4scene:
+  # Use the adapter's installed window.yaml unless a complete profile is provided.
+  window_profile: null
+# Maximum observation age for future neighbor labels. History uses the last known pose.
 neighbor_observation_timeout_s: 0.3
 # Where the route waypoints start: "segment_start" (start of the route segment ego is on) or
 # "ego_start" (ego position). Match the ml_planner node's route_type parameter.
@@ -51,6 +54,7 @@ route_type: segment_start
 # recorded.
 big_bounding_box: false
 
+# Reject entire training windows that overlap a publication gap (seconds).
 topic_drop_thresholds:
   kinematic_state: 0.1
   tracked_objects: 0.2

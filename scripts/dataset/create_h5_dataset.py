@@ -41,7 +41,10 @@ from diffusion_planner.data.scene_h5 import (
     BagInputError,
     RosbagFrameReader,
     VehicleParameters,
-    validate_timeouts,
+    WindowProfile,
+    resolve_window_profile,
+    validate_neighbor_timeout,
+    validate_route_type,
     vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
@@ -119,6 +122,7 @@ class WorkerConfig:
     frame_interval_s: float
     min_travel_distance: float
     topic_drop_thresholds: dict[str, float]
+    window_profile: WindowProfile | None
     traffic_light_timeout_s: float | None
     neighbor_observation_timeout_s: float
     route_type: str
@@ -220,8 +224,8 @@ def build_t4scene_generator(
         entry.map_path,
         vehicle,
         frame_interval_s=config.frame_interval_s,
+        window_profile=config.window_profile,
         route_type=config.route_type,
-        traffic_light_timeout_s=config.traffic_light_timeout_s,
         neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
         agent_width_offsets=config.agent_width_offsets,
         agent_front_extensions=config.agent_front_extensions,
@@ -360,6 +364,13 @@ def producer_fingerprint() -> bytes:
 def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> str:
     """Identify settings that affect the shard, independent of where it is written."""
     settings = asdict(config)
+    profile = config.window_profile
+    if (
+        profile is None
+        or hashlib.sha256(profile.path.read_bytes()).hexdigest() != profile.sha256
+    ):
+        raise RuntimeError("T4Scene window profile changed during export")
+    settings["window_profile"] = profile.sha256
     for key in ("output_root", "index_root", "resume"):
         settings.pop(key)
     if any(config.agent_width_offsets.values()) or any(
@@ -370,9 +381,7 @@ def generation_fingerprint(config: WorkerConfig, vehicle: VehicleParameters) -> 
     payload = json.dumps(
         {"settings": settings, "vehicle": asdict(vehicle)}, sort_keys=True
     ).encode()
-    profile = import_module("diffusion_planner_adapter").window_profile().read_bytes()
-    digest = hashlib.sha256(profile)
-    digest.update(payload)
+    digest = hashlib.sha256(payload)
     digest.update(producer_fingerprint())
     return digest.hexdigest()
 
@@ -399,7 +408,7 @@ def _open_h5(
     file.attrs["pose_frame_id"] = generator.pose_frame_id
     file.attrs["frame_interval_s"] = config.frame_interval_s
     file.attrs["traffic_light_timeout_s"] = (
-        generator.traffic_light_timeout_s
+        generator.traffic_light_max_age_s
         if config.backend == "t4scene"
         else config.traffic_light_timeout_s
     )
@@ -707,21 +716,22 @@ def process_bag(
 def main(config: DictConfig) -> None:
     """Build H5 shards and one Parquet index per split."""
     backend = str(config.backend)
-    route_type = str(config.route_type)
     if backend not in ("legacy", "t4scene"):
         raise ValueError(f"backend must be legacy or t4scene: {backend!r}")
-    if route_type not in ("ego_start", "segment_start"):
-        raise ValueError(f"invalid route_type: {route_type!r}")
+    validate_route_type(str(config.route_type))
     traffic_light_timeout_s = config.traffic_light_timeout_s
-    if traffic_light_timeout_s is not None:
-        traffic_light_timeout_s = float(traffic_light_timeout_s)
     if backend == "t4scene":
-        validate_timeouts(
-            traffic_light_timeout_s,
-            float(config.neighbor_observation_timeout_s),
+        if traffic_light_timeout_s is not None:
+            raise ValueError(
+                "traffic_light_timeout_s is legacy-only. Use t4scene.window_profile"
+            )
+        validate_neighbor_timeout(float(config.neighbor_observation_timeout_s))
+    else:
+        if config.t4scene.window_profile is not None:
+            raise ValueError("t4scene.window_profile requires backend=t4scene")
+        traffic_light_timeout_s = (
+            0.3 if traffic_light_timeout_s is None else float(traffic_light_timeout_s)
         )
-    elif traffic_light_timeout_s is None:
-        traffic_light_timeout_s = 0.3
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
@@ -829,6 +839,10 @@ def export_h5(
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
+    profile = None
+    if backend == "t4scene":
+        profile = resolve_window_profile(config.t4scene.window_profile)
+        settings["t4scene"]["window_profile"] = profile.sha256
     settings["traffic_light_timeout_s"] = traffic_light_timeout_s
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)
@@ -880,6 +894,7 @@ def export_h5(
                 for topic, limit in config.topic_drop_thresholds.items()
             },
             traffic_light_timeout_s=traffic_light_timeout_s,
+            window_profile=profile,
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
             route_type=str(config.route_type),
             backend=backend,

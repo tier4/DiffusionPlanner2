@@ -6,14 +6,13 @@ shards for training does not import either of them.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Mapping
-from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -83,15 +82,58 @@ def _offsets(values: Mapping[str, float] | None) -> dict[str, float]:
     return values
 
 
-def validate_timeouts(
-    traffic_light_timeout_s: float | None, neighbor_observation_timeout_s: float
-) -> None:
-    for name, value in (
-        ("traffic_light_timeout_s", traffic_light_timeout_s),
-        ("neighbor_observation_timeout_s", neighbor_observation_timeout_s),
-    ):
-        if value is not None and (not math.isfinite(value) or value < 0):
-            raise ValueError(f"{name} must be finite and nonnegative: {value}")
+@dataclass(frozen=True)
+class WindowProfile:
+    """Settings the H5 writer needs from the same YAML used by T4Scene."""
+
+    path: Path
+    sha256: str
+    history_ns: int
+    future_ns: int
+    pose_frame_id: str
+    traffic_light_max_age_s: float
+
+
+def resolve_window_profile(path: str | Path | None = None) -> WindowProfile:
+    """Validate the export profile before any recording failures can be counted."""
+    import yaml
+
+    default = import_module("diffusion_planner_adapter").window_profile()
+    profile = default if path is None else Path(path).expanduser().resolve(strict=True)
+    contents = profile.read_bytes()
+    config = yaml.safe_load(contents)
+    if path is not None:
+        # Let the SDK validate the YAML, then check the DP2 window contract.
+        import_module("t4scene_generation").SceneBuilder(profile)
+        reference = yaml.safe_load(default.read_text())
+        for key in ("mode", "grid", "frames", "observations"):
+            if config.get(key) != reference[key]:
+                raise ValueError(f"t4scene.window_profile must preserve DP2 {key}")
+        if config["resampling"].get("route") != reference["resampling"]["route"]:
+            raise ValueError("t4scene.window_profile must preserve DP2 route sampling")
+    grid = config["grid"]
+    return WindowProfile(
+        path=profile,
+        sha256=hashlib.sha256(contents).hexdigest(),
+        history_ns=grid["history_steps"] * grid["interval_ns"],
+        future_ns=grid["future_steps"] * grid["interval_ns"],
+        pose_frame_id=config["frames"]["scene"],
+        traffic_light_max_age_s=config["resampling"]["traffic_lights"]["max_age_ns"]
+        / SECOND_NS,
+    )
+
+
+def validate_route_type(route_type: str) -> str:
+    if route_type not in ("ego_start", "segment_start"):
+        raise ValueError(f"invalid route_type: {route_type!r}")
+    return route_type
+
+
+def validate_neighbor_timeout(value: float) -> None:
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(
+            f"neighbor_observation_timeout_s must be finite and nonnegative: {value}"
+        )
 
 
 class _NoActiveRoute(ValueError):
@@ -112,14 +154,12 @@ class RosbagFrameReader:
         vehicle_spec: VehicleParameters,
         *,
         frame_interval_s: float = 0.1,
+        window_profile: WindowProfile | None = None,
         route_type: str = "segment_start",
-        traffic_light_timeout_s: float | None = None,
         neighbor_observation_timeout_s: float = 0.3,
         agent_width_offsets: Mapping[str, float] | None = None,
         agent_front_extensions: Mapping[str, float] | None = None,
     ):
-        import yaml
-
         native = import_module("diffusion_planner_h5")
         adapter = import_module("diffusion_planner_adapter")
 
@@ -127,29 +167,22 @@ class RosbagFrameReader:
             raise ValueError(
                 "frame_interval_s must be finite and at least one nanosecond"
             )
-        validate_timeouts(traffic_light_timeout_s, neighbor_observation_timeout_s)
+        validate_neighbor_timeout(neighbor_observation_timeout_s)
         self.interval_ns = round(frame_interval_s * SECOND_NS)
-        route_modes = {
-            "ego_start": adapter.RouteType.EGO_START,
-            "segment_start": adapter.RouteType.SEGMENT_START,
-        }
-        if route_type not in route_modes:
-            raise ValueError(f"invalid route_type: {route_type!r}")
         self._builder_param = adapter.BuilderParam(
             neighbor_observation_timeout_s=neighbor_observation_timeout_s,
-            route_type=route_modes[route_type],
+            route_type=getattr(
+                adapter.RouteType, validate_route_type(route_type).upper()
+            ),
         )
         self.bag_path = Path(bag_path)
         self.map_path = Path(map_path)
         self._map = None
-        profile = adapter.window_profile()
-        configuration = yaml.safe_load(profile.read_text())
-        grid = configuration["grid"]
-        self.history_ns = grid["history_steps"] * grid["interval_ns"]
-        self.future_ns = grid["future_steps"] * grid["interval_ns"]
-        self.pose_frame_id = configuration["frames"]["scene"]
-        lights = configuration["resampling"]["traffic_lights"]
-        self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
+        profile = window_profile or resolve_window_profile()
+        self.history_ns = profile.history_ns
+        self.future_ns = profile.future_ns
+        self.pose_frame_id = profile.pose_frame_id
+        self.traffic_light_max_age_s = profile.traffic_light_max_age_s
         width = _offsets(agent_width_offsets)
         front = _offsets(agent_front_extensions)
         expansion = {
@@ -157,42 +190,32 @@ class RosbagFrameReader:
             for name, label in _vehicle_classes().items()
             if width[name] or front[name]
         }
-        with ExitStack() as stack:
-            if (
-                traffic_light_timeout_s is not None
-                and traffic_light_timeout_s < self.traffic_light_timeout_s
-            ):
-                lights["max_age_ns"] = int(traffic_light_timeout_s * SECOND_NS)
-                self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
-                directory = stack.enter_context(TemporaryDirectory())
-                profile = Path(directory) / "window.yaml"
-                profile.write_text(yaml.safe_dump(configuration))
-            try:
-                self.source = native.RecordedBag(
-                    self.bag_path,
-                    profile,
-                    expansion,
-                    (
-                        vehicle_spec.vehicle_length,
-                        vehicle_spec.vehicle_width,
-                        vehicle_spec.wheel_base,
-                        vehicle_spec.base_link_to_front,
-                    ),
+        try:
+            self.source = native.RecordedBag(
+                self.bag_path,
+                profile.path,
+                expansion,
+                (
+                    vehicle_spec.vehicle_length,
+                    vehicle_spec.vehicle_width,
+                    vehicle_spec.wheel_base,
+                    vehicle_spec.base_link_to_front,
+                ),
+            )
+        except (ValueError, RuntimeError, OSError) as error:
+            # The native reader failed on this recording (for example a truncated
+            # mcap or a damaged database). Skip the bag instead of the export.
+            known = str(error).startswith(
+                (
+                    "odometry topic missing from bag: ",
+                    "unexpected type or serialization format on ",
                 )
-            except (ValueError, RuntimeError, OSError) as error:
-                # The native reader failed on this recording (for example a truncated
-                # mcap or a damaged database). Skip the bag instead of the export.
-                known = str(error).startswith(
-                    (
-                        "odometry topic missing from bag: ",
-                        "unexpected type or serialization format on ",
-                    )
-                )
-                raise BagInputError(
-                    str(error)
-                    if known
-                    else f"cannot read rosbag: {type(error).__name__}: {error}"
-                ) from error
+            )
+            raise BagInputError(
+                str(error)
+                if known
+                else f"cannot read rosbag: {type(error).__name__}: {error}"
+            ) from error
         self.odometry_ns = self.timestamps("odometry")
 
     def timestamps(self, component: str) -> np.ndarray:
@@ -216,8 +239,6 @@ class RosbagFrameReader:
 
     def create_frame_record(self, frame_time_ns: int):
         """Use the preceding odometry stamp, rejecting a stale request or incomplete future."""
-        from scipy.spatial.transform import Rotation
-
         index = np.searchsorted(self.odometry_ns, frame_time_ns, side="right") - 1
         if index < 0 or frame_time_ns - int(self.odometry_ns[index]) > self.interval_ns:
             raise ValueError(f"No recent ego odometry at or before {frame_time_ns}")
@@ -227,6 +248,12 @@ class RosbagFrameReader:
                 f"Ego odometry does not cover the future horizon at {anchor}"
             )
         self._prepare_map()
+        return self._frame_at_anchor(anchor)
+
+    def _frame_at_anchor(self, anchor: int):
+        """Build one record for an already selected odometry stamp."""
+        from scipy.spatial.transform import Rotation
+
         sample = self.source.frame(anchor, self._map, self._builder_param)
         if sample is None:
             raise _NoActiveRoute(
@@ -267,7 +294,7 @@ class BagFrameGenerator:
         self.all_frames = self.usable_frames = 0
         self.warnings: list[str] = []
         self.pose_frame_id = reader.pose_frame_id
-        self.traffic_light_timeout_s = reader.traffic_light_timeout_s
+        self.traffic_light_max_age_s = reader.traffic_light_max_age_s
         self._candidates = np.empty(0, dtype=np.int64)
         if not math.isfinite(min_travel_distance) or min_travel_distance < 0.0:
             raise ValueError("min_travel_distance must be finite and non-negative")
@@ -361,12 +388,12 @@ class BagFrameGenerator:
     def next_chunk(self, max_candidates: int):
         results = []
         until = min(self._index + max_candidates, self.num_candidates)
-        if until > self._index:
+        if self._index == 0 and until > 0:
             self._reader._prepare_map()
         for value in self._candidates[self._index : until]:
             anchor = int(value)
             try:
-                results.append(self._reader.create_frame_record(anchor))
+                results.append(self._reader._frame_at_anchor(anchor))
             except _NoActiveRoute:
                 continue
             except ValueError as error:
