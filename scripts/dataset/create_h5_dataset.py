@@ -40,7 +40,7 @@ from diffusion_planner.data.scene_h5 import (
     BagInputError,
     RosbagFrameReader,
     VehicleParameters,
-    validate_timeouts,
+    validate_neighbor_timeout,
     vehicle_box_offsets,
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
@@ -117,7 +117,6 @@ class WorkerConfig:
     frame_interval_s: float
     min_travel_distance: float
     topic_drop_thresholds: dict[str, float]
-    traffic_light_timeout_s: float | None
     neighbor_observation_timeout_s: float
     route_type: str
     agent_width_offsets: dict[str, float]
@@ -173,7 +172,6 @@ def build_t4scene_generator(
         vehicle,
         frame_interval_s=config.frame_interval_s,
         route_type=config.route_type,
-        traffic_light_timeout_s=config.traffic_light_timeout_s,
         neighbor_observation_timeout_s=config.neighbor_observation_timeout_s,
         agent_width_offsets=config.agent_width_offsets,
         agent_front_extensions=config.agent_front_extensions,
@@ -345,7 +343,7 @@ def _open_h5(
     file.attrs["source_map_path"] = entry.map_path
     file.attrs["pose_frame_id"] = generator.pose_frame_id
     file.attrs["frame_interval_s"] = config.frame_interval_s
-    file.attrs["traffic_light_timeout_s"] = generator.traffic_light_timeout_s
+    file.attrs["traffic_light_timeout_s"] = generator.traffic_light_max_age_s
     file.attrs["neighbor_observation_timeout_s"] = config.neighbor_observation_timeout_s
     file.attrs["route_type"] = config.route_type
     file.attrs["agent_width_offsets"] = json.dumps(config.agent_width_offsets)
@@ -645,13 +643,7 @@ def main(config: DictConfig) -> None:
     route_type = str(config.route_type)
     if route_type not in ("ego_start", "segment_start"):
         raise ValueError(f"invalid route_type: {route_type!r}")
-    traffic_light_timeout_s = config.traffic_light_timeout_s
-    if traffic_light_timeout_s is not None:
-        traffic_light_timeout_s = float(traffic_light_timeout_s)
-    validate_timeouts(
-        traffic_light_timeout_s,
-        float(config.neighbor_observation_timeout_s),
-    )
+    validate_neighbor_timeout(float(config.neighbor_observation_timeout_s))
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
@@ -688,14 +680,7 @@ def main(config: DictConfig) -> None:
                     raise RuntimeError(
                         f"an H5 export is already using {directory} for {split}"
                     ) from error
-        export_h5(
-            config,
-            root,
-            output_root,
-            index_root,
-            requested_splits,
-            traffic_light_timeout_s,
-        )
+        export_h5(config, root, output_root, index_root, requested_splits)
 
 
 def shutdown_now(executor: Any) -> None:
@@ -708,9 +693,7 @@ def shutdown_now(executor: Any) -> None:
         process.join()
 
 
-def export_h5(
-    config, root, output_root, index_root, requested_splits, traffic_light_timeout_s
-):
+def export_h5(config, root, output_root, index_root, requested_splits):
     """Generate one export while holding the output and index directory locks."""
     entries = discover_bags(root, requested_splits)
     if config.limit is not None:
@@ -747,7 +730,6 @@ def export_h5(
         index_root / f".h5-export-{'-'.join(requested_splits)}.in-progress.json"
     )
     settings = OmegaConf.to_container(config, resolve=True)
-    settings["traffic_light_timeout_s"] = traffic_light_timeout_s
     for key in ("root", "output_root", "index_root", "overwrite", "resume", "jobs"):
         settings.pop(key)
     plan_id = hashlib.sha256(
@@ -797,7 +779,6 @@ def export_h5(
                 str(topic): float(limit)
                 for topic, limit in config.topic_drop_thresholds.items()
             },
-            traffic_light_timeout_s=traffic_light_timeout_s,
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
             route_type=str(config.route_type),
             agent_width_offsets=width_offsets,

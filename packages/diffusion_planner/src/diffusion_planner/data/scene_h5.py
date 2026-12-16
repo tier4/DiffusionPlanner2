@@ -8,12 +8,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -83,15 +81,11 @@ def _offsets(values: Mapping[str, float] | None) -> dict[str, float]:
     return values
 
 
-def validate_timeouts(
-    traffic_light_timeout_s: float | None, neighbor_observation_timeout_s: float
-) -> None:
-    for name, value in (
-        ("traffic_light_timeout_s", traffic_light_timeout_s),
-        ("neighbor_observation_timeout_s", neighbor_observation_timeout_s),
-    ):
-        if value is not None and (not math.isfinite(value) or value < 0):
-            raise ValueError(f"{name} must be finite and nonnegative: {value}")
+def validate_neighbor_timeout(value: float) -> None:
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(
+            f"neighbor_observation_timeout_s must be finite and nonnegative: {value}"
+        )
 
 
 class _NoActiveRoute(ValueError):
@@ -113,7 +107,6 @@ class RosbagFrameReader:
         *,
         frame_interval_s: float = 0.1,
         route_type: str = "segment_start",
-        traffic_light_timeout_s: float | None = None,
         neighbor_observation_timeout_s: float = 0.3,
         agent_width_offsets: Mapping[str, float] | None = None,
         agent_front_extensions: Mapping[str, float] | None = None,
@@ -127,7 +120,7 @@ class RosbagFrameReader:
             raise ValueError(
                 "frame_interval_s must be finite and at least one nanosecond"
             )
-        validate_timeouts(traffic_light_timeout_s, neighbor_observation_timeout_s)
+        validate_neighbor_timeout(neighbor_observation_timeout_s)
         self.interval_ns = round(frame_interval_s * SECOND_NS)
         route_modes = {
             "ego_start": adapter.RouteType.EGO_START,
@@ -149,7 +142,7 @@ class RosbagFrameReader:
         self.future_ns = grid["future_steps"] * grid["interval_ns"]
         self.pose_frame_id = configuration["frames"]["scene"]
         lights = configuration["resampling"]["traffic_lights"]
-        self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
+        self.traffic_light_max_age_s = lights["max_age_ns"] / SECOND_NS
         width = _offsets(agent_width_offsets)
         front = _offsets(agent_front_extensions)
         expansion = {
@@ -157,42 +150,32 @@ class RosbagFrameReader:
             for name, label in _vehicle_classes().items()
             if width[name] or front[name]
         }
-        with ExitStack() as stack:
-            if (
-                traffic_light_timeout_s is not None
-                and traffic_light_timeout_s < self.traffic_light_timeout_s
-            ):
-                lights["max_age_ns"] = int(traffic_light_timeout_s * SECOND_NS)
-                self.traffic_light_timeout_s = lights["max_age_ns"] / SECOND_NS
-                directory = stack.enter_context(TemporaryDirectory())
-                profile = Path(directory) / "window.yaml"
-                profile.write_text(yaml.safe_dump(configuration))
-            try:
-                self.source = native.RecordedBag(
-                    self.bag_path,
-                    profile,
-                    expansion,
-                    (
-                        vehicle_spec.vehicle_length,
-                        vehicle_spec.vehicle_width,
-                        vehicle_spec.wheel_base,
-                        vehicle_spec.base_link_to_front,
-                    ),
+        try:
+            self.source = native.RecordedBag(
+                self.bag_path,
+                profile,
+                expansion,
+                (
+                    vehicle_spec.vehicle_length,
+                    vehicle_spec.vehicle_width,
+                    vehicle_spec.wheel_base,
+                    vehicle_spec.base_link_to_front,
+                ),
+            )
+        except (ValueError, RuntimeError, OSError) as error:
+            # The native reader failed on this recording (for example a truncated
+            # mcap or a damaged database). Skip the bag instead of the export.
+            known = str(error).startswith(
+                (
+                    "odometry topic missing from bag: ",
+                    "unexpected type or serialization format on ",
                 )
-            except (ValueError, RuntimeError, OSError) as error:
-                # The native reader failed on this recording (for example a truncated
-                # mcap or a damaged database). Skip the bag instead of the export.
-                known = str(error).startswith(
-                    (
-                        "odometry topic missing from bag: ",
-                        "unexpected type or serialization format on ",
-                    )
-                )
-                raise BagInputError(
-                    str(error)
-                    if known
-                    else f"cannot read rosbag: {type(error).__name__}: {error}"
-                ) from error
+            )
+            raise BagInputError(
+                str(error)
+                if known
+                else f"cannot read rosbag: {type(error).__name__}: {error}"
+            ) from error
         self.odometry_ns = self.timestamps("odometry")
 
     def timestamps(self, component: str) -> np.ndarray:
@@ -267,7 +250,7 @@ class BagFrameGenerator:
         self.all_frames = self.usable_frames = 0
         self.warnings: list[str] = []
         self.pose_frame_id = reader.pose_frame_id
-        self.traffic_light_timeout_s = reader.traffic_light_timeout_s
+        self.traffic_light_max_age_s = reader.traffic_light_max_age_s
         self._candidates = np.empty(0, dtype=np.int64)
         if not math.isfinite(min_travel_distance) or min_travel_distance < 0.0:
             raise ValueError("min_travel_distance must be finite and non-negative")

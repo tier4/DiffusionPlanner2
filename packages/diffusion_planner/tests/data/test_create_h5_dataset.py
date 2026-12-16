@@ -105,7 +105,7 @@ def export(tmp_path, monkeypatch):
         generator = SimpleNamespace(
             num_candidates=1,
             pose_frame_id="map",
-            traffic_light_timeout_s=0.2,
+            traffic_light_max_age_s=0.3,
             done=False,
             all_frames=1,
             usable_frames=1,
