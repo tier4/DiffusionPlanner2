@@ -34,7 +34,7 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-traffic_light_timeout_s: 0.2
+traffic_light_timeout_s: 0.3
 neighbor_observation_timeout_s: 0.3
 # Where the route waypoints start: "segment_start" (start of the route segment ego is on) or
 # "ego_start" (ego position). Match the ml_planner node's route_type parameter.
