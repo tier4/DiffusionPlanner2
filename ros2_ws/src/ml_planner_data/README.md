@@ -23,7 +23,7 @@ spec = mpd.VehicleSpec(
 param = mpd.DatasetBuilderParam()
 param.frame_interval_s = 0.5
 param.min_travel_distance = 1000.0
-param.traffic_light_timeout_s = 0.2
+param.traffic_light_timeout_s = 0.3
 param.neighbor_observation_timeout_s = 0.3
 
 generator = mpd.BagFrameGenerator(

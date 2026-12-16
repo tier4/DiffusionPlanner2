@@ -223,7 +223,7 @@ def test_recorded_window_sampling(
         assert shard["metadata/ego_yaw_rate_rps"][:].tolist() == [0.0]
         assert shard.attrs["route_type"] == route_type
         assert shard.attrs["traffic_light_timeout_s"] == (
-            0.2 if light_timeout is None else light_timeout
+            0.3 if light_timeout is None else light_timeout
         )
         tensors = read_frame(shard, 0)
     assert tensors["route_waypoints"][0, 0] == pytest.approx(first_waypoint)
@@ -241,4 +241,5 @@ def test_recorded_window_sampling(
     future_lights = tensors["lane_traffic_light_future"]
     first_channel = 2 if light_timeout is None else 3  # Red or Unknown.
     assert future_lights[0, 0, first_channel] == 1.0
-    assert future_lights[0, 2, 3] == 1.0  # Unknown after the profile's 200 ms limit.
+    assert future_lights[0, 2, first_channel] == 1.0  # The default includes 300 ms.
+    assert future_lights[0, 3, 3] == 1.0  # Unknown at 400 ms.

@@ -15,5 +15,5 @@ resampling:
   steering: { method: interpolate_or_hold_previous, max_delta_ns: 200000000 }
   indicator: { method: previous, max_age_ns: 200000000 }
   annotations: { method: previous, max_age_ns: 1000000000, timestamp_tolerance_ns: 1000 }
-  traffic_lights: { method: previous_per_group, max_age_ns: 200000000 }
+  traffic_lights: { method: previous_per_group, max_age_ns: 300000000 }
   route: { method: latest_received }

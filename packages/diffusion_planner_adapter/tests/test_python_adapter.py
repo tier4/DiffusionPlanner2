@@ -16,6 +16,8 @@ from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
 from t4scene.data.objects import BoxObjects, ObjectCategory, Objects
 from t4scene.data.route import RouteData, RouteSegment
+from t4scene.data.traffic_light import TrafficLights, TrafficLightSequence
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 SHAPES = {
     "ego_agent_past": (31, 7),
@@ -107,11 +109,12 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(result["ego_to_map"][:3, 3], [13, 0, 0])
     np.testing.assert_allclose(tensors["ego_agent_past"][[0, -1], 0], [-3, 0])
     np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10, 0, 1, 0])
-    # The default route_type is SEGMENT_START: the waypoints start 13 m behind the ego.
-    np.testing.assert_allclose(tensors["route_waypoints"][1], [-8, 0, 1, 0], atol=1e-6)
+    np.testing.assert_allclose(tensors["route_waypoints"][0], [-13, 0, 1, 0], atol=1e-6)
     ego_start = BuilderParam(route_type=RouteType.EGO_START)
-    ego_route = builder.build(scene, param=ego_start, normalize=False)["tensors"]
-    np.testing.assert_allclose(ego_route["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6)
+    projected = builder.build_batch([scene], param=ego_start, normalize=False)[0]
+    np.testing.assert_allclose(
+        projected["tensors"]["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6
+    )
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
     normalized = builder.build(scene, normalize=True)["tensors"]
@@ -207,13 +210,140 @@ def test_reuse_map_with_new_registration(scene):
         builder.build(replace(scene, map=other_map), normalize=False)
 
 
-def test_skip_sdk_validation_for_prevalidated_scene(scene):
-    builder = SceneInputBuilder(scene.map)
-    starts = np.broadcast_to(np.eye(4), (len(scene.timestamps_ns), 4, 4)).copy()
-    starts[0, 3, 3] = 0.0
-    malformed = replace(scene, start_poses_3d=starts)
+def test_reuse_published_osm_without_exporting_geometry(scene, monkeypatch):
+    resource = MapResourceStore().export_map(scene.map)
+    expected = SceneInputBuilder(scene.map).build(scene, normalize=False)
 
-    with pytest.raises(ValueError, match="start_poses_3d"):
-        builder.build(malformed, normalize=False)
+    def unexpected_export(*args, **kwargs):
+        raise AssertionError("the stored map resource should be reused")
+
+    monkeypatch.setattr(MapResourceStore, "export_map", unexpected_export)
+    builder = SceneInputBuilder(scene.map, map_resource=resource)
+    # A float32 column is cast exactly to the native float64 column.
+    scene.ego.tire_steering_angles = np.zeros(
+        len(scene.timestamps_ns), dtype=np.float32
+    )
+    actual = builder.build(scene, normalize=False)
+    np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
+    assert actual["selected_track_ids"] == expected["selected_track_ids"]
+    for name, tensor in expected["tensors"].items():
+        np.testing.assert_array_equal(actual["tensors"][name], tensor)
+
+    resource.data += b"corruption"
+    with pytest.raises(ValueError, match="hash mismatch"):
+        SceneInputBuilder(scene.map, map_resource=resource)
+
+    resource.encoding = t4_scene_pb2.MapResource.SIMPLE_LANELET2_SNAPSHOT
+    with pytest.raises(ValueError, match="LANELET2_OSM"):
+        SceneInputBuilder(scene.map, map_resource=resource)
+
+
+def test_reject_a_malformed_window(scene):
+    builder = SceneInputBuilder(scene.map)
+    goals = scene.goal_poses_3d.copy()
+    goals[0, 3, 3] = 0.0
+    malformed = replace(scene, goal_poses_3d=goals)
+
     with pytest.raises(ValueError, match="invalid homogeneous row"):
-        builder.build(malformed, validate=False, normalize=False)
+        builder.build(malformed, normalize=False)
+
+
+def test_batch_casts_columns_exactly_and_keeps_input_order(scene):
+    scene.ego.tire_steering_angles = np.linspace(0.0, 0.1, len(scene.timestamps_ns))
+    scene.ego.odometry_timestamps_ns = np.ma.array(
+        scene.timestamps_ns,
+        mask=np.arange(len(scene.timestamps_ns)) % 2 == 0,
+    )
+    goal = scene.goal_poses_3d.copy()
+    goal[:, 0, 3] += 5.0
+    moved_goal = replace(scene, goal_poses_3d=goal)
+    windows = [moved_goal, scene, moved_goal]
+    builder = SceneInputBuilder(scene.map)
+    # The fixture's integral goal coordinates are exactly representable in float32.
+    float32_windows = [
+        replace(window, goal_poses_3d=window.goal_poses_3d.astype(np.float32))
+        for window in windows
+    ]
+    expected = builder.build_batch(float32_windows, normalize=False)
+
+    actual = builder.build_batch(windows, normalize=False)
+    assert builder.build_batch([], normalize=False) == []
+    for first, second in zip(actual, expected, strict=True):
+        assert first["selected_track_ids"] == second["selected_track_ids"]
+        np.testing.assert_array_equal(first["ego_to_map"], second["ego_to_map"])
+        for name, value in second["tensors"].items():
+            np.testing.assert_array_equal(first["tensors"][name], value)
+
+
+def test_batch_checks_packed_offsets(scene):
+    count = len(scene.timestamps_ns)
+    scene.traffic_lights = TrafficLightSequence(
+        TrafficLights(
+            group_ids=np.array([42], dtype=np.int64),
+            element_offsets=np.array([0, 1 << 60], dtype=np.int64),
+            element_colors=np.array([1], dtype=np.int64),
+        ),
+        group_offsets=np.r_[np.zeros(count, dtype=np.int64), 1],
+        available=np.ones(count, dtype=np.bool_),
+    )
+    builder = SceneInputBuilder(scene.map)
+    with pytest.raises(ValueError, match="offsets"):
+        builder.build_batch([scene], normalize=False)
+
+
+def test_reject_a_lossy_cast(scene):
+    builder = SceneInputBuilder(scene.map)
+    scene.timestamps_ns = scene.timestamps_ns + 0.5
+    with pytest.raises(ValueError, match="timestamps_ns"):
+        builder.build(scene, normalize=False)
+
+
+def test_reject_a_missing_elevation_flag(scene):
+    builder = SceneInputBuilder(scene.map)
+    object.__setattr__(scene.map, "has_elevation", None)
+    with pytest.raises(ValueError, match="has_elevation"):
+        builder.build(scene, normalize=False)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda s: object.__setattr__(s, "current_index", np.float32(30.9)),
+            "current_index",
+        ),
+        (
+            lambda s: object.__setattr__(
+                s.routes.rows[0].segments[0], "preferred_lane_id", np.float32(100.9)
+            ),
+            "preferred_lane_id",
+        ),
+        (lambda s: object.__setattr__(s, "current_index", -1), "current_index"),
+    ],
+)
+def test_reject_a_non_integer_scalar(scene, change, message):
+    builder = SceneInputBuilder(scene.map)
+    change(scene)
+    with pytest.raises(ValueError, match=message):
+        builder.build(scene, normalize=False)
+
+
+def test_read_nonzero_mask_bytes_as_missing(scene):
+    builder = SceneInputBuilder(scene.map)
+    expected = builder.build(scene, normalize=False)
+    velocities = scene.ego.velocities_3d
+    flags = np.zeros(velocities.shape, np.uint8)
+    flags[0] = 0xFF  # NumPy treats any nonzero bool byte as true.
+    masked = np.ma.MaskedArray(np.asarray(velocities), mask=flags.view(bool))
+    object.__setattr__(scene.ego, "velocities_3d", masked)
+    output = builder.build(scene, normalize=False)
+    # The oldest row is a missing startup prefix filled from the first valid row.
+    for name, tensor in expected["tensors"].items():
+        np.testing.assert_array_equal(output["tensors"][name], tensor)
+
+
+def test_reject_a_value_of_the_wrong_kind(scene):
+    builder = SceneInputBuilder(scene.map)
+    object.__setattr__(scene.routes.rows[0], "segments", [100])
+    with pytest.raises(ValueError, match="malformed field"):
+        builder.build(scene, normalize=False)

@@ -721,7 +721,7 @@ def main(config: DictConfig) -> None:
             float(config.neighbor_observation_timeout_s),
         )
     elif traffic_light_timeout_s is None:
-        traffic_light_timeout_s = 0.2
+        traffic_light_timeout_s = 0.3
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:
