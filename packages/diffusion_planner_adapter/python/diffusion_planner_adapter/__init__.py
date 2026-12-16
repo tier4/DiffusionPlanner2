@@ -1,13 +1,13 @@
 """Convert a T4Scene window into NumPy inputs for the vehicle Diffusion Planner."""
 
-from dataclasses import replace
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
 from t4scene import T4Scene
 from t4scene.data.map import MapData
-from t4scene.protobuf import MapResourceStore
+from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 from . import _native
 from ._native import BUILD_REVISION, BuilderParam, RouteType, TrafficLightFuture
@@ -48,54 +48,62 @@ class SceneInput(TypedDict):
 class SceneInputBuilder:
     """Reuse one native map context for windows that share the same immutable geometry."""
 
-    def __init__(self, map_data: MapData):
-        if not isinstance(map_data, MapData):
-            raise ValueError("SceneInputBuilder requires loaded Lanelet2 geometry")
+    def __init__(
+        self, map_data: MapData, *, map_resource: t4_scene_pb2.MapResource | None = None
+    ):
+        """Use the saved OSM resource of this geometry, or export one when none is given."""
         self._geometry = map_data.lanelet_map
-        self._resources = MapResourceStore(max_maps=1)
-        resource = self._resources.export_map(map_data)
-        self._builder = _native.SceneInputBuilder(resource.SerializeToString())
+        if map_resource is None:
+            map_resource = MapResourceStore().export_map(map_data)
+        # The native decoder verifies the resource digest. The caller supplies the resource
+        # that belongs to map_data.
+        self._builder = _native.SceneInputBuilder(map_resource.SerializeToString())
 
     def build(
         self,
         scene: T4Scene,
         *,
         param: BuilderParam | None = None,
-        validate: bool = True,
         normalize: bool,
     ) -> SceneInput:
         """Build raw or normalized window features as requested by the caller."""
-        return self._builder.build(
-            self._payload(scene, validate),
-            param=param or BuilderParam(),
-            normalize=normalize,
-        )
+        return self.build_batch([scene], param=param, normalize=normalize)[0]
 
-    def build_training(
+    def build_batch(
         self,
-        scene: T4Scene,
+        scenes: Sequence[T4Scene],
         *,
         param: BuilderParam | None = None,
-        validate: bool = True,
+        normalize: bool,
+    ) -> list[SceneInput]:
+        """Build features in input order using the shared map geometry."""
+        return self._build(scenes, param, normalize=normalize)
+
+    def build_training(
+        self, scene: T4Scene, *, param: BuilderParam | None = None
     ) -> SceneInput:
-        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates.
+        """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
+        return self._build([scene], param, normalize=False, training=True)[0]
 
-        Future traffic lights are always the recorded rows, whatever param says.
-        """
-        return self._builder.build(
-            self._payload(scene, validate),
+    def _build(
+        self,
+        scenes: Sequence[T4Scene],
+        param: BuilderParam | None,
+        *,
+        normalize: bool,
+        training: bool = False,
+    ) -> list[SceneInput]:
+        scenes = list(scenes)
+        for scene in scenes:
+            if (
+                not isinstance(scene.map, MapData)
+                or scene.map.lanelet_map is not self._geometry
+            ):
+                raise ValueError("Scene must use the builder's Lanelet2 map geometry")
+        # The native side validates each window it reads.
+        return self._builder.build_batch(
+            scenes,
             param=param or BuilderParam(),
-            normalize=False,
-            training=True,
+            normalize=normalize,
+            training=training,
         )
-
-    def _payload(self, scene: T4Scene, validate: bool) -> bytes:
-        if (
-            not isinstance(scene.map, MapData)
-            or scene.map.lanelet_map is not self._geometry
-        ):
-            raise ValueError("Scene must use the builder's Lanelet2 map geometry")
-        observations = replace(scene, cameras=None, lidar=None, model_data=None)
-        return observations.to_proto(
-            map_resources=self._resources, validate=validate
-        ).SerializeToString()

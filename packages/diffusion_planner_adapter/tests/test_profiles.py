@@ -40,6 +40,10 @@ def test_profile_samples_exactly_what_the_adapter_reads(name, future_steps):
     assert set(profile["inputs"]) == ADAPTER_INPUTS
     assert set(profile["resampling"]) == ADAPTER_INPUTS
     assert profile["resampling"]["annotations"]["timestamp_tolerance_ns"] == 1_000
+    assert profile["resampling"]["traffic_lights"] == {
+        "method": "previous_per_group",
+        "max_age_ns": 300_000_000,
+    }
     assert profile["frames"] == {"scene": "map", "body": "base_link"}
 
 

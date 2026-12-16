@@ -4,6 +4,9 @@ ci:
   autoupdate_schedule: quarterly
   autoupdate_commit_msg: "ci(pre-commit): quarterly autoupdate"
 
+# Patch context lines end in whitespace that the hooks would strip.
+exclude: \.patch$
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

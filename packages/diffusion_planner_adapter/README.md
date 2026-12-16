@@ -26,7 +26,8 @@ environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
 If the 1.0 SDK is already installed, set `t4scene_prefix` to its install
 prefix and continue to the adapter build. To install the SDK from source, run
 the following from the DP2 repository root. This step requires the Protobuf
-compiler and C++ development library. Source builds also need Python 3 with PyYAML to generate the SDK's label header.
+compiler and C++ development library. Source builds also need Python 3 with
+PyYAML to generate the SDK's label header.
 Install PyYAML in the interpreter CMake selects. When using Ubuntu's `python3-yaml`
 package, select the system interpreter with `-DPython3_EXECUTABLE=/usr/bin/python3`
 if an active virtual environment would otherwise be selected.
@@ -88,6 +89,50 @@ inference caller supplies batching and the sampler's `initial_noise` tensor.
 
 ## Python for evaluation
 
+### Build with uv
+
+In the DP2 workspace, `uv sync --extra adapter` builds and installs the binding.
+A plain `uv sync` leaves it out and uninstalls it. When CMake does not find the
+T4Scene 1.0 C++ SDK, the build fetches it and bundles its libraries, so no
+separate SDK install or `LD_LIBRARY_PATH` is needed. An installed SDK must be
+built with `-DT4SCENE_WITH_MAPS=ON` and stay loadable at run time. pybind11 2.12
+or later is likewise used when found and fetched otherwise.
+
+ROS is not required. When CMake finds an installed Lanelet2 (`lanelet2_io`), for
+example from a sourced ROS environment, the build links it and the extension
+remembers that location at run time. Otherwise the build fetches pinned sources of
+Lanelet2 1.2.3 and autoware_lanelet2_extension 1.2.0, compiles the Lanelet2 core and IO
+and the Autoware regulatory element types without ROS
+([`cmake/lanelet2.cmake`](cmake/lanelet2.cmake)), and ships them next to the extension
+with their licenses. A two-line patch
+([`cmake/lanelet2_io_std_filesystem.patch`](cmake/lanelet2_io_std_filesystem.patch))
+makes the Lanelet2 IO use `std::filesystem` instead of Boost.Filesystem.
+
+Boost headers, Protobuf, tl-expected, Eigen3, xtensor, xtl and pugixml are likewise used
+when found and built from pinned sources otherwise
+([`cmake/uv_build.cmake`](cmake/uv_build.cmake)), as is GTest for the C++ tests. The
+configure step prints which dependencies it built from source. Only a C++17 compiler,
+CMake, Git and OpenSSL must be installed on the system; uv provides Python with its
+development headers. On Ubuntu:
+
+```sh
+sudo apt install build-essential cmake git libssl-dev
+uv sync --extra adapter
+```
+
+The fetched Lanelet2 also supports the binary `.bin` map format, which T4Scene's C++
+API can select as the `LANELET2_BIN` map encoding, when CMake finds Boost.Serialization
+(`libboost-serialization-dev`). Without it the build only supports OSM maps, the
+default encoding and the only one the Python binding uses, and configure prints a note.
+
+`uv sync --extra adapter` rebuilds the binding when its C++ sources or the
+checked-out commit change. The CMake build is kept in `packages/diffusion_planner_adapter/build`,
+where `compile_commands.json` is linked for clangd. Fetched sources stay in that
+build directory and are reused. Delete it to pick up a newly installed SDK or to
+switch between a ROS and the fetched Lanelet2.
+
+### Build with CMake
+
 For the Python binding, add `-DT4SCENE_WITH_MAPS=ON` when configuring the C++ SDK
 above and install that SDK to the same `t4scene_prefix`. The build also requires
 Python development headers and pybind11 2.12 or later.
@@ -127,7 +172,9 @@ process before decoding the map resource. With ROS Lanelet2 bindings, import
 
 The `simple-lanelet2` Python wheel and the C++ adapter have separate Lanelet2
 registries. Register the SDK's Python types before `MapResourceStore.register()`,
-and load the compatible native extension before creating `SceneInputBuilder`:
+and, with a ROS Lanelet2 build, load the compatible native extension before creating
+`SceneInputBuilder`. A build with the fetched Lanelet2 registers the Autoware types
+natively by itself, so skip the `ctypes` line there:
 
 ```python
 import ctypes
@@ -172,21 +219,36 @@ also show how to construct a map and window in memory. For an ONNX sampler,
 `denormalize_trajectory()` restores the predicted positions in metres and
 normalizes the heading vectors.
 
+When the dataset reader exposes the stored `LANELET2_OSM` resource that belongs
+to the loaded geometry, pass it to `SceneInputBuilder(scene.map, map_resource=resource)`.
+The builder verifies the resource digest and uses its bytes to create the native
+context. It does not compare the resource with the geometry, so the caller supplies
+both from the same map entry.
+
+Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
+map. It returns one result per window in input order. The native converter
+assembles the batch with the Python GIL released.
+
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 
-Set `validate=False` only for windows that have already passed SDK scene
-validation. It skips Python validation before encoding. The native Protobuf
-decoder still validates the decoded Scene, and the converter checks the model
-input requirements.
+Each column is copied into the native converter. Columns may be NumPy arrays,
+masked arrays, or anything else `numpy.asarray` accepts. This includes CPU Torch
+tensors of a NumPy dtype, but not tensors that require grad or use `bfloat16`:
+call `detach()` or convert the dtype first. As in the SDK encoder, a column of
+another dtype is cast only when the cast is exact, and masked elements are stored
+as zero. Other values raise `ValueError`.
 
-A Python call encodes the Scene to Protobuf and the native side decodes it, so
-validation and encoding dominate its cost. For a synthetic window with 50
-tracked boxes on 31 rows (a 155 KiB message, one CPU core), SDK validation and
-encoding take about 12 ms, `validate=False` about 2 ms, and native decoding plus
-tensor building about 1.4 ms. Callers that build many windows should validate
-once and pass `validate=False`. C++ callers that already hold a Scene skip the
-encoding.
+The native side reads only the fields that the converter or the SDK's C++
+validation uses: the timestamps, current index, goal and registration, ego,
+annotations, traffic lights, routes and map metadata. It validates every window
+it reads with the SDK's C++ validation, and the converter checks the model input
+requirements. A malformed window raises `ValueError`. Fields that it does not
+read, such as `start_poses_3d`, are neither copied nor checked.
+
+`build_batch` holds a native copy of every window and all of their tensors until
+it returns, so its memory use grows with the batch size. Bound the number of
+windows in one call.
 
 At startup, T4Scene can leave the oldest history rows masked. The adapter fills
 each ego input field's missing prefix with its earliest valid value from the
@@ -196,7 +258,7 @@ observation rejects the window. Reported Unknown indicators and hazards use the 
 Unknown class. Training also requires odometry coverage through the last future
 row.
 
-The adapter requires an explicit `scene.map.has_elevation` flag. Set it to
+The adapter requires an explicit `scene.map.has_elevation` flag and rejects `None`. Set it to
 `false` for planar maps, which use ego position and heading in XY. Set it to
 `true` for 3D maps, which use the full pose and same-level filtering for lane
 geometry, intersection areas, stop lines and road borders. Planar maps accept a
@@ -227,10 +289,11 @@ model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
 each row to model features and encodes missing groups as Unknown.
 
 The bundled online and offline ROS generation profiles use `previous_per_group`
-with `resampling.traffic_lights.max_age_ns: 200000000`. At each grid time, the
-generator selects each group's latest observation within 200 ms and preserves
-its source timestamp. For example, if group A was red 100 ms earlier and group
-B is updated to green now, the generated row contains both A red and B green.
+with `resampling.traffic_lights.max_age_ns: 300000000`. At each grid time, the
+generator keeps each group's latest eligible observation for up to 300 ms.
+For example, a green observation from 250 ms ago remains available if the
+next report has yet to arrive. A newer explicit Unknown takes precedence.
+The decision cutoff and the observation's source timestamp stay unchanged.
 Prepare input Scenes with the sampling policy used to train the model.
 
 `neighbor_observation_timeout_s` limits how long a previously observed track
