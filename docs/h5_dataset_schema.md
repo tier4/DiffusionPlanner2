@@ -36,7 +36,7 @@ resolve relative to the index directory.
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
 | `format_version` | `7` |
-| `producer` | T4Scene producer revision, when using the T4Scene backend |
+| `producer` | T4Scene producer revision, absent on older shards from the legacy exporter |
 | `generation_config_sha256` | T4Scene fingerprint for the exporter, native producer, sampling profile, and generation settings |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
@@ -48,7 +48,7 @@ resolve relative to the index directory.
 | `num_frames` | Number of stored frames, `N` |
 | `frame_interval_s` | Interval used when selecting frames |
 | `pose_frame_id` | Source Odometry pose frame name |
-| `traffic_light_timeout_s` | Effective maximum age of a sampled traffic-light observation |
+| `traffic_light_timeout_s` | Maximum age in seconds from the T4Scene window profile (output metadata only) |
 | `neighbor_observation_timeout_s` | Maximum age of the observation used to fill a track's future pose |
 | `agent_width_offsets` | JSON `{"car": m, "truck": m, "bus": m}` added to the tracked vehicle box widths |
 | `agent_front_extensions` | JSON `{"car": m, "truck": m, "bus": m}` added to the front of the tracked vehicle boxes (older files have neither attribute: nothing added) |
