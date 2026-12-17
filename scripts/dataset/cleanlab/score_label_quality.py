@@ -13,6 +13,7 @@ frames, so the neighbors come from a random reference subset.
 Writes:
     <output-dir>/<name>_label_quality.parquet  per frame: index columns, errors, score, flag
     <output-dir>/<name>.parquet          the source index without the flagged frames
+    <output-dir>/<name>_removed.parquet  the flagged frames only, in the same format
         (h5_path rewritten relative to the output directory)
 
 Usage:
@@ -175,6 +176,10 @@ def main() -> None:
     cleaned["h5_path"] = cleaned["h5_path"].map(relative.__getitem__)
     cleaned_path = output_dir / f"{args.name}.parquet"
     cleaned.to_parquet(cleaned_path, index=False)
+    removed = frames.loc[~keep].copy()
+    removed["h5_path"] = removed["h5_path"].map(relative.__getitem__)
+    removed_path = output_dir / f"{args.name}_removed.parquet"
+    removed.to_parquet(removed_path, index=False)
 
     print(
         f"label_quality threshold {threshold:.4f} ({args.drop_fraction:.1%} of frames)"
@@ -184,7 +189,7 @@ def main() -> None:
         "removed frames per project:",
         quality.loc[flagged, "project_id"].value_counts().to_dict(),
     )
-    print(f"wrote {quality_path}\nwrote {cleaned_path}")
+    print(f"wrote {quality_path}\nwrote {cleaned_path}\nwrote {removed_path}")
 
 
 if __name__ == "__main__":
