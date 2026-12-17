@@ -24,11 +24,15 @@
 #include <pybind11/stl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <exception>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -107,7 +111,8 @@ private:
     return value.is_none() ? std::nullopt : std::optional<T>((this->*convert)(value));
   }
 
-  /// A C-contiguous array of dtype T, and the mask when the value is a masked array.
+  /// A C-contiguous array of dtype T, and the mask when the value is a masked array. The
+  /// caller stores masked elements as zero.
   template <typename T>
   std::pair<py::array_t<T>, std::optional<py::array_t<bool>>> numeric(
     const py::handle & value, const std::string & name) const
@@ -115,8 +120,32 @@ private:
     auto data = py::reinterpret_borrow<py::object>(value);
     std::optional<py::array_t<bool>> mask;
     if (py::isinstance(value, masked_array_)) {
-      mask = py::array_t<bool, py::array::c_style>::ensure(
-        numpy_.attr("ma").attr("getmaskarray")(value));
+      data = value.attr("data");
+      const auto raw = value.attr("mask");
+      if (py::isinstance<py::array>(raw) && py::array(raw).ndim() > 0) {
+        mask = py::array_t<bool, py::array::c_style>::ensure(raw);
+      } else {
+        // numpy.ma.nomask: every element is present.
+        const auto shape = py::array(data).request().shape;
+        mask = py::array_t<bool, py::array::c_style>(shape);
+        std::fill_n(mask->mutable_data(), mask->size(), false);
+      }
+    }
+    // An array of exactly dtype T is read as it is; other values take the SDK's exact cast.
+    if (py::isinstance<py::array>(data) && py::array(data).dtype().equal(py::dtype::of<T>())) {
+      return {py::array_t<T, py::array::c_style>::ensure(data), std::move(mask)};
+    }
+    // Widening float32 to float64 is always exact, as the SDK cast would find.
+    if constexpr (std::is_same_v<T, double>) {
+      if (
+        py::isinstance<py::array>(data) && py::array(data).dtype().equal(py::dtype::of<float>())) {
+        return {
+          py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(data),
+          std::move(mask)};
+      }
+    }
+    if (mask) {
+      // Masked values need not cast exactly, so the SDK cast sees them as zero.
       data = value.attr("filled")(0);
     }
     const auto cast = cast_numeric_(numpy_.attr("asarray")(data), py::dtype::of<T>(), name);
@@ -145,11 +174,20 @@ private:
       std::copy_n(array.data(), result.size(), result.mutable_data());
     }
     if (mask) {
+      if (mask->ndim() != array.ndim() || !std::equal(shape.begin(), shape.end(), mask->shape())) {
+        throw std::invalid_argument(name + " has a mask of another shape");
+      }
       const auto * bytes = reinterpret_cast<const uint8_t *>(mask->data());
       std::vector<uint8_t> missing(mask->size());
       std::transform(bytes, bytes + missing.size(), missing.begin(), nonzero);
       if (!allow_mask && std::find(missing.begin(), missing.end(), 1) != missing.end()) {
         throw std::invalid_argument(name + " cannot contain missing elements");
+      }
+      auto * values = result.mutable_data();
+      for (size_t i = 0; i < missing.size(); ++i) {
+        if (missing[i]) {
+          values[i] = T{};
+        }
       }
       result.set_mask(std::move(missing));
     }
@@ -200,7 +238,7 @@ private:
     const auto [array, mask] = numeric<double>(value, field);
     if (
       !std::equal(shape.begin(), shape.end(), array.shape(), array.shape() + array.ndim()) ||
-      (mask && numpy_.attr("any")(*mask).cast<bool>())) {
+      (mask && std::any_of(mask->data(), mask->data() + mask->size(), [](bool v) { return v; }))) {
       throw std::invalid_argument(
         std::string(field) + " has an unexpected shape or missing values");
     }
@@ -324,26 +362,148 @@ private:
   py::object cast_numeric_;
 };
 
-py::dict input_to_python(const SceneInputBuilderOutput & output)
+/// Run fn(i) for i in [0, count) on up to `threads` threads: worker k takes k, k + workers, ...
+/// The first exception in index order is rethrown, as a sequential loop would raise it.
+template <typename Fn>
+void parallel_for(const size_t count, const size_t threads, const Fn & fn)
 {
-  py::dict tensors;
-  for (const auto & [name, tensor] : output.tensors) {
-    const std::vector<py::ssize_t> shape(tensor.shape().begin(), tensor.shape().end());
-    py::array_t<float> array(shape);
-    std::copy_n(tensor.data(), tensor.size(), array.mutable_data());
-    tensors[py::str(name)] = std::move(array);
-  }
-  py::array_t<double> ego_to_map({py::ssize_t{4}, py::ssize_t{4}});
-  auto matrix = ego_to_map.mutable_unchecked<2>();
-  for (Eigen::Index row = 0; row < 4; ++row) {
-    for (Eigen::Index column = 0; column < 4; ++column) {
-      matrix(row, column) = output.ego_to_map(row, column);
+  std::vector<std::exception_ptr> errors(count);
+  const auto workers = std::max<size_t>(std::min(threads, count), 1);
+  const auto run = [&](const size_t first) {
+    for (auto i = first; i < count; i += workers) {
+      try {
+        fn(i);
+      } catch (...) {
+        errors[i] = std::current_exception();
+      }
     }
+  };
+  std::vector<std::thread> pool;
+  for (size_t k = 1; k < workers; ++k) {
+    pool.emplace_back(run, k);
+  }
+  run(0);
+  for (auto & worker : pool) {
+    worker.join();
+  }
+  for (const auto & error : errors) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+  }
+}
+
+/// The windows' outputs as Python values, each tensor checked finite: every tensor as one (N, ...)
+/// float32 array whose row rows[i] holds window i, ego_to_map as (B, 4, 4) and the selected track
+/// ids per window. Without `out`, N = B and the arrays are new; with it, the windows are written
+/// into its arrays, which must have exactly the builder's tensor names and rows of their shapes.
+py::dict batch_to_python(
+  const std::vector<SceneInputBuilderOutput> & outputs, const py::object & out,
+  const std::vector<int64_t> & rows, const size_t threads)
+{
+  const auto count = static_cast<py::ssize_t>(outputs.size());
+  if (rows.size() != outputs.size()) {
+    throw std::invalid_argument("rows must give one row per Scene");
+  }
+  py::dict tensors = out.is_none() ? py::dict() : py::reinterpret_borrow<py::dict>(out);
+  // Destination of each tensor: its base pointer, its row length and its row count.
+  struct Destination
+  {
+    std::string name;
+    float * data;
+    size_t row_size;
+    int64_t row_count;
+    std::vector<size_t> shape;
+  };
+  std::vector<Destination> destinations;
+  if (!outputs.empty()) {
+    const auto & first = outputs.front().tensors;
+    if (!out.is_none() && tensors.size() != first.size()) {
+      throw std::invalid_argument("out must hold exactly the builder's tensors");
+    }
+    for (const auto & [name, tensor] : first) {
+      std::vector<py::ssize_t> shape(tensor.shape().begin(), tensor.shape().end());
+      py::array_t<float, py::array::c_style> array;
+      if (out.is_none()) {
+        shape.insert(shape.begin(), count);
+        array = py::array_t<float, py::array::c_style>(shape);
+        tensors[py::str(name)] = array;
+      } else {
+        if (!tensors.contains(name)) {
+          throw std::invalid_argument("out has no array for tensor " + name);
+        }
+        const auto given = py::reinterpret_borrow<py::object>(tensors[py::str(name)]);
+        if (
+          !py::isinstance<py::array>(given) ||
+          !py::array(given).dtype().equal(py::dtype::of<float>()) ||
+          !(py::array(given).flags() & py::array::c_style) || !py::array(given).writeable()) {
+          throw std::invalid_argument(
+            "out[" + name + "] must be a writable C-contiguous float32 array");
+        }
+        array = py::reinterpret_borrow<py::array_t<float, py::array::c_style>>(given);
+        if (
+          array.ndim() != static_cast<py::ssize_t>(shape.size()) + 1 ||
+          !std::equal(shape.begin(), shape.end(), array.shape() + 1)) {
+          throw std::invalid_argument("out[" + name + "] rows do not have the tensor's shape");
+        }
+      }
+      destinations.push_back(
+        {name, array.mutable_data(), tensor.size(), array.shape(0),
+         std::vector<size_t>(tensor.shape().begin(), tensor.shape().end())});
+    }
+  }
+  if (!destinations.empty()) {
+    std::vector<bool> taken(static_cast<size_t>(destinations.front().row_count), false);
+    for (const auto row : rows) {
+      for (const auto & destination : destinations) {
+        if (row < 0 || row >= destination.row_count) {
+          throw std::invalid_argument("rows must index the rows of out");
+        }
+      }
+      if (taken[static_cast<size_t>(row)]) {
+        throw std::invalid_argument("rows must not repeat a row");
+      }
+      taken[static_cast<size_t>(row)] = true;
+    }
+  }
+  {
+    const py::gil_scoped_release release;
+    parallel_for(outputs.size(), threads, [&](const size_t i) {
+      for (const auto & destination : destinations) {
+        const auto & tensor = outputs[i].tensors.at(destination.name);
+        if (!std::equal(
+              tensor.shape().begin(), tensor.shape().end(), destination.shape.begin(),
+              destination.shape.end())) {
+          throw std::logic_error(
+            "windows of one batch built tensors of different shapes: " + destination.name);
+        }
+        if (!std::all_of(tensor.data(), tensor.data() + tensor.size(), [](float value) {
+              return std::isfinite(value);
+            })) {
+          throw std::invalid_argument("tensor " + destination.name + " is not finite");
+        }
+        std::copy_n(
+          tensor.data(), tensor.size(),
+          destination.data + static_cast<size_t>(rows[i]) * destination.row_size);
+      }
+    });
+  }
+  py::array_t<double> ego_to_map({count, py::ssize_t{4}, py::ssize_t{4}});
+  auto matrices = ego_to_map.mutable_unchecked<3>();
+  py::list selected_track_ids;
+  for (py::ssize_t i = 0; i < count; ++i) {
+    const auto & output = outputs[static_cast<size_t>(i)];
+    for (Eigen::Index row = 0; row < 4; ++row) {
+      for (Eigen::Index column = 0; column < 4; ++column) {
+        matrices(i, row, column) = output.ego_to_map(row, column);
+      }
+    }
+    selected_track_ids.append(py::cast(output.selected_track_ids));
   }
 
   py::dict result;
   result["tensors"] = std::move(tensors);
-  result["selected_track_ids"] = py::cast(output.selected_track_ids);
+  result["selected_track_ids"] = std::move(selected_track_ids);
   result["ego_to_map"] = std::move(ego_to_map);
   return result;
 }
@@ -360,9 +520,16 @@ public:
     map_sha256_ = resource.sha256();
   }
 
-  py::list build_batch(
-    const py::sequence & scenes, const BuilderParam param, bool normalize, bool training) const
+  py::dict build_batch(
+    const py::sequence & scenes, const BuilderParam param, bool normalize, bool training,
+    size_t threads, const py::object & out, const std::optional<std::vector<int64_t>> & rows) const
   {
+    if (threads == 0) {
+      throw std::invalid_argument("threads must be positive");
+    }
+    if (out.is_none() != !rows.has_value()) {
+      throw std::invalid_argument("out and rows are given together");
+    }
     // Complete all Python access first. Validation and feature assembly can then keep the
     // GIL released for the entire batch.
     std::vector<t4scene::T4Scene> windows;
@@ -370,24 +537,25 @@ public:
     for (const auto scene : scenes) {
       windows.push_back(reader_.read(scene, map_sha256_));
     }
-    std::vector<SceneInputBuilderOutput> outputs;
-    outputs.reserve(windows.size());
+    std::vector<SceneInputBuilderOutput> outputs(windows.size());
     {
       const py::gil_scoped_release release;
-      for (const auto & window : windows) {
-        window.validate();
-        auto output = build_input(window, param, training);
+      // Windows are independent and each is built into its own slot, so the result does not
+      // depend on the number of threads.
+      parallel_for(windows.size(), threads, [&](const size_t i) {
+        windows[i].validate();
+        outputs[i] = build_input(windows[i], param, training);
         if (normalize) {
-          normalize_input_data(output.tensors);
+          normalize_input_data(outputs[i].tensors);
         }
-        outputs.push_back(std::move(output));
-      }
+      });
     }
-    py::list result;
-    for (const auto & output : outputs) {
-      result.append(input_to_python(output));
+    if (rows) {
+      return batch_to_python(outputs, out, *rows, threads);
     }
-    return result;
+    std::vector<int64_t> order(outputs.size());
+    std::iota(order.begin(), order.end(), int64_t{0});
+    return batch_to_python(outputs, out, order, threads);
   }
 
 private:
@@ -443,6 +611,7 @@ PYBIND11_MODULE(_native, module)
     .def(py::init<const py::bytes &>(), py::arg("map_resource"))
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::kw_only(),
-      py::arg("param") = defaults, py::arg("normalize"), py::arg("training") = false);
+      py::arg("param") = defaults, py::arg("normalize"), py::arg("training") = false,
+      py::arg("threads") = 1, py::arg("out") = py::none(), py::arg("rows") = py::none());
 }
 }  // namespace diffusion_planner::adapter
