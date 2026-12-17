@@ -2,11 +2,12 @@
 
 Run one process per GPU (e.g. `torchrun --standalone --nproc_per_node 8 ...`); each
 rank predicts a contiguous slice of the holdout index and writes
-`<output-dir>/pred_rank<r>.parquet`. Only deterministic transforms are applied, so the
+`<predict.output_dir>/pred_rank<r>.parquet` (configs/dataset/cleanlab.yaml). Only deterministic transforms are applied, so the
 label is the ego future the fold models are trained on
-(configs/train/dataloader/cleanlab.yaml: no augmentation or label refinement).
+(the `dataloader` of the config, train/dataloader/cleanlab: no augmentation or label
+refinement).
 
-For every frame, `num-samples` trajectories are sampled. The sample closest to the
+For every frame, `predict.num_samples` trajectories are sampled. The sample closest to the
 label (smallest ADE) gives the residual, so a label that matches any mode of the
 multimodal planner is not penalized. Columns:
     row_id                       row of the source index (from make_kfold_indexes.py)
@@ -18,13 +19,12 @@ multimodal planner is not penalized. Columns:
 
 Usage:
     torchrun --standalone --nproc_per_node 8 scripts/dataset/cleanlab/predict_holdout.py \
-        --checkpoint checkpoints/<fold-0 run>/epoch_0020.pth \
-        --index <kfold dir>/fold_0/holdout.parquet --output-dir <kfold dir>/fold_0/pred
+        index_root=/data/dataset/<dataset>/indexes index_name=train_cleansed_or_classifier \
+        predict.fold=0 predict.checkpoint=checkpoints/<fold-0 run>/epoch_0020.pth
 """
 
 from __future__ import annotations
 
-import argparse
 import os
 from pathlib import Path
 
@@ -32,7 +32,7 @@ import hydra
 import numpy as np
 import pandas as pd
 import torch
-from omegaconf import OmegaConf
+from omegaconf import DictConfig
 from torch.utils.data import Subset
 from tqdm.auto import tqdm
 
@@ -43,19 +43,13 @@ from diffusion_planner.models.diffusion_planner import DiffusionPlanner
 from diffusion_planner.models.flow_matching import sample
 from diffusion_planner.utils.checkpoint import load_model
 
-# The deterministic training transforms, shared with the fold models' training.
-DATALOADER_CONFIG = (
-    Path(__file__).resolve().parents[3] / "configs/train/dataloader/cleanlab.yaml"
-)
 # Future steps are 0.1 s apart: index 9 is 1 s ahead, index 79 is 8 s ahead.
 SUMMARY_STEPS = tuple(range(9, 80, 10))
 
 
-def build_dataset(index: Path) -> PlannerDataset:
+def build_dataset(index: Path, config: DictConfig) -> PlannerDataset:
     """The holdout frames with the transforms the fold models are trained with."""
-    transforms = hydra.utils.instantiate(
-        OmegaConf.load(DATALOADER_CONFIG).dataset.transforms
-    )
+    transforms = hydra.utils.instantiate(config.dataloader.dataset.transforms)
     return PlannerDataset(index, transforms=list(transforms))
 
 
@@ -124,42 +118,36 @@ def predict_batch(
     return {key: value.float().cpu().numpy() for key, value in columns.items()}
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--checkpoint", type=Path, required=True)
-    parser.add_argument("--index", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--num-samples", type=int, default=4)
-    parser.add_argument("--num-steps", type=int, default=10)
-    parser.add_argument("--time-epsilon", type=float, default=1.0e-5)
-    parser.add_argument("--noise-scale", type=float, default=1.0)
-    parser.add_argument("--batch-size", type=int, default=512)
-    parser.add_argument("--num-workers", type=int, default=12)
-    parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
-
+@hydra.main(
+    version_base=None, config_path="../../../configs", config_name="dataset/cleanlab"
+)
+def main(config: DictConfig) -> None:
+    """Predict this rank's slice of the held-out fold."""
+    cfg = config.predict
+    index = Path(cfg.index)
+    output_dir = Path(cfg.output_dir)
     rank = int(os.environ.get("RANK", 0))
     world_size = int(os.environ.get("WORLD_SIZE", 1))
     device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))
     torch.cuda.set_device(device)
 
-    dataset = build_dataset(args.index)
-    row_ids = pd.read_parquet(args.index, columns=["row_id"])["row_id"].to_numpy()
+    dataset = build_dataset(index, config)
+    row_ids = pd.read_parquet(index, columns=["row_id"])["row_id"].to_numpy()
     if len(row_ids) != len(dataset):
-        raise ValueError(f"row_id column does not match the index: {args.index}")
+        raise ValueError(f"row_id column does not match the index: {index}")
     positions = np.array_split(np.arange(len(dataset)), world_size)[rank]
     loader = build_dataloader(
         Subset(dataset, positions.tolist()),  # type: ignore[arg-type]
-        batch_size=args.batch_size,
+        batch_size=cfg.batch_size,
         shuffle=False,
-        num_workers=args.num_workers,
-        prefetch_factor=4 if args.num_workers > 0 else None,
+        num_workers=cfg.num_workers,
+        prefetch_factor=4 if cfg.num_workers > 0 else None,
         pin_memory=True,
         drop_last=False,
     )
 
-    model = load_model(args.checkpoint, DiffusionPlanner).to(device).eval()
-    generator = torch.Generator(device=device).manual_seed(args.seed + rank)
+    model = load_model(str(cfg.checkpoint), DiffusionPlanner).to(device).eval()
+    generator = torch.Generator(device=device).manual_seed(int(config.seed) + rank)
     parts: list[dict[str, np.ndarray]] = []
     for packed in tqdm(loader, desc=f"rank {rank}", disable=rank != 0):
         batch = packed.to(device, non_blocking=True).unpack()
@@ -167,10 +155,10 @@ def main() -> None:
             predict_batch(
                 model,
                 batch,
-                num_samples=args.num_samples,
-                num_steps=args.num_steps,
-                time_epsilon=args.time_epsilon,
-                noise_scale=args.noise_scale,
+                num_samples=cfg.num_samples,
+                num_steps=cfg.num_steps,
+                time_epsilon=cfg.time_epsilon,
+                noise_scale=cfg.noise_scale,
                 generator=generator,
             )
         )
@@ -179,8 +167,8 @@ def main() -> None:
         {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
     )
     result.insert(0, "row_id", row_ids[positions])
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    output = args.output_dir / f"pred_rank{rank}.parquet"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output = output_dir / f"pred_rank{rank}.parquet"
     result.to_parquet(output, index=False)
     print(f"rank {rank}: {len(result)} frames -> {output}")
 

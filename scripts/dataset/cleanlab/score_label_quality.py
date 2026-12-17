@@ -1,40 +1,39 @@
 """Score the ego-trajectory label of every frame with cleanlab and write a cleaned index.
 
-Reads the out-of-fold predictions of predict_holdout.py (`<kfold dir>/fold_*/pred/*.parquet`)
+Reads the out-of-fold predictions of predict_holdout.py (`score.predictions`)
 and scores each label with cleanlab's OUTRE method for regression
 (`cleanlab.regression.rank`), extended to trajectories: the features are the label
 and the residual of the closest sample at 1..8 s, each dimension standardized over the
-dataset and the residual scaled by `--residual-scale`; the score is cleanlab's
+dataset and the residual scaled by `score.residual_scale`; the score is cleanlab's
 `OutOfDistribution` KNN score of those features. A label whose residual is unusual for
 labels like it (e.g. a lateral offset the model confidently disagrees with) gets a low
 score. OUTRE uses half the dataset as neighbors, which does not scale to millions of
 frames, so the neighbors come from a random reference subset.
 
-Writes:
-    <output-dir>/<name>_label_quality.parquet  per frame: index columns, errors, score, flag
-    <output-dir>/<name>.parquet          the source index without the flagged frames
-    <output-dir>/<name>_removed.parquet  the flagged frames only, in the same format
+Writes, below `score.output_dir` (configs/dataset/cleanlab.yaml):
+    <name>_label_quality.parquet  per frame: index columns, errors, score, flag
+    <name>.parquet          the source index without the flagged frames
+    <name>_removed.parquet  the flagged frames only, in the same format
         (h5_path rewritten relative to the output directory)
 
 Usage:
     uv run python scripts/dataset/cleanlab/score_label_quality.py \
-        --index /data/dataset/<dataset>/indexes/train_cleansed_or_classifier.parquet \
-        --predictions '<kfold dir>/fold_*/pred/*.parquet' \
-        --output-dir /data/dataset/<dataset>/indexes \
-        --name train_cleansed_or_classifier_cleanlab --drop-fraction 0.03
+        index_root=/data/dataset/<dataset>/indexes index_name=train_cleansed_or_classifier \
+        score.drop_fraction=0.03
 """
 
 from __future__ import annotations
 
-import argparse
 import glob
 import os
 from pathlib import Path
 
+import hydra
 import numpy as np
 import pandas as pd
 import torch
 from cleanlab.outlier import transform_distances_to_scores
+from omegaconf import DictConfig
 
 LABEL_PREFIXES = ("gt_x_", "gt_y_", "gt_v_")
 RESIDUAL_PREFIXES = ("res_x_", "res_y_")
@@ -104,29 +103,19 @@ def knn_scores(
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--index", type=Path, required=True)
-    parser.add_argument(
-        "--predictions", required=True, help="glob of predict_holdout.py outputs"
-    )
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--name", required=True, help="cleaned index file stem")
-    parser.add_argument("--drop-fraction", type=float, default=0.03)
-    parser.add_argument("--residual-scale", type=float, default=5.0)
-    parser.add_argument("--k", type=int, default=10)
-    parser.add_argument("--num-reference", type=int, default=300_000)
-    parser.add_argument("--chunk-size", type=int, default=8192)
-    parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
-
-    index_path = args.index.expanduser().resolve()
-    output_dir = args.output_dir.expanduser().resolve()
+@hydra.main(
+    version_base=None, config_path="../../../configs", config_name="dataset/cleanlab"
+)
+def main(config: DictConfig) -> None:
+    """Score every label and write the cleaned index."""
+    cfg = config.score
+    index_path = Path(config.index).expanduser().resolve()
+    output_dir = Path(cfg.output_dir).expanduser().resolve()
     frames = pd.read_parquet(index_path)
 
-    paths = sorted(glob.glob(args.predictions))
+    paths = sorted(glob.glob(str(cfg.predictions)))
     if not paths:
-        raise FileNotFoundError(f"no predictions match {args.predictions}")
+        raise FileNotFoundError(f"no predictions match {cfg.predictions}")
     predictions = pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
     predictions = predictions.sort_values("row_id", ignore_index=True)
     if predictions["row_id"].duplicated().any():
@@ -137,15 +126,15 @@ def main() -> None:
             "every fold must be predicted"
         )
 
-    features = outre_features(predictions, args.residual_scale)
+    features = outre_features(predictions, cfg.residual_scale)
     score = knn_scores(
         features,
-        k=args.k,
-        num_reference=args.num_reference,
-        chunk_size=args.chunk_size,
-        seed=args.seed,
+        k=int(cfg.k),
+        num_reference=int(cfg.num_reference),
+        chunk_size=int(cfg.chunk_size),
+        seed=int(config.seed),
     )
-    threshold = np.quantile(score, args.drop_fraction)
+    threshold = np.quantile(score, float(cfg.drop_fraction))
     flagged = score <= threshold
 
     row_id = predictions["row_id"].to_numpy()
@@ -167,22 +156,22 @@ def main() -> None:
         for path in frames["h5_path"].unique()
     }
     quality["h5_path"] = quality["h5_path"].map(relative.__getitem__)
-    quality_path = output_dir / f"{args.name}_label_quality.parquet"
+    quality_path = output_dir / f"{cfg.name}_label_quality.parquet"
     quality.to_parquet(quality_path, index=False)
 
     keep = np.ones(len(frames), dtype=bool)
     keep[row_id[flagged]] = False
     cleaned = frames.loc[keep].copy()
     cleaned["h5_path"] = cleaned["h5_path"].map(relative.__getitem__)
-    cleaned_path = output_dir / f"{args.name}.parquet"
+    cleaned_path = output_dir / f"{cfg.name}.parquet"
     cleaned.to_parquet(cleaned_path, index=False)
     removed = frames.loc[~keep].copy()
     removed["h5_path"] = removed["h5_path"].map(relative.__getitem__)
-    removed_path = output_dir / f"{args.name}_removed.parquet"
+    removed_path = output_dir / f"{cfg.name}_removed.parquet"
     removed.to_parquet(removed_path, index=False)
 
     print(
-        f"label_quality threshold {threshold:.4f} ({args.drop_fraction:.1%} of frames)"
+        f"label_quality threshold {threshold:.4f} ({cfg.drop_fraction:.1%} of frames)"
     )
     print(f"removed {int(flagged.sum())} of {len(frames)} frames")
     print(

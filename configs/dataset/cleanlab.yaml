@@ -1,0 +1,50 @@
+# @package _global_
+# Settings of the cleanlab label check (scripts/dataset/cleanlab), shared by its three steps:
+#   make_kfold_indexes.py   split the index into K session-disjoint folds
+#   predict_holdout.py      predict one held-out fold with that fold's model
+#   score_label_quality.py  score every label and write the cleaned index
+# The fold models are trained by scripts/train/train.py with
+# train/dataloader@dataloader=cleanlab (see ML-Planner-Scripts/cleanlab_all.sh).
+defaults:
+  # The transforms the fold models are trained with; predict_holdout.py applies the same.
+  - /train/dataloader@dataloader: cleanlab
+  - _self_
+
+# Directory of the train index to clean, and the index file stem.
+index_root: ???
+index_name: ???
+index: ${index_root}/${index_name}.parquet
+seed: 0
+
+split:
+  num_folds: 5
+  # Fold indexes (fold_<k>/{train,holdout}.parquet) and predictions (fold_<k>/pred/).
+  output_dir: ${index_root}/cleanlab_k${split.num_folds}
+
+predict:
+  fold: ???
+  checkpoint: ???
+  index: ${split.output_dir}/fold_${predict.fold}/holdout.parquet
+  output_dir: ${split.output_dir}/fold_${predict.fold}/pred
+  # Trajectories sampled per frame; the closest one to the label gives the residual.
+  num_samples: 4
+  num_steps: 10
+  time_epsilon: 1.0e-5
+  noise_scale: 1.0
+  # Per GPU.
+  batch_size: 512
+  num_workers: 12
+
+score:
+  predictions: ${split.output_dir}/fold_*/pred/*.parquet
+  # Writes <name>.parquet, <name>_removed.parquet and <name>_label_quality.parquet here.
+  output_dir: ${index_root}
+  name: ${index_name}_cleanlab
+  # Fraction of frames with the lowest label quality that are removed.
+  drop_fraction: 0.03
+  # OUTRE: scale of the standardized residual relative to the standardized label.
+  residual_scale: 5.0
+  # Neighbors of the KNN outlier score, searched among num_reference random frames.
+  k: 10
+  num_reference: 300000
+  chunk_size: 8192
