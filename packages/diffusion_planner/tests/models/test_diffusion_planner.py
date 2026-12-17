@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 import torch
 
@@ -35,6 +37,8 @@ from diffusion_planner.models.loss import (
     trajectory_huber_loss,
 )
 from diffusion_planner.models.packed_sampler import PackedEgoSampler
+from diffusion_planner.utils.checkpoint import load_model
+from diffusion_planner.version import model_version
 
 
 def make_input_data() -> dict[str, torch.Tensor]:
@@ -353,6 +357,46 @@ class DiffusionPlannerTest(unittest.TestCase):
                 num_steps=1,
                 time_epsilon=1e-5,
             )
+
+    def test_ego_pose_embedding_of_older_checkpoints_folds_into_the_output_bias(
+        self,
+    ) -> None:
+        torch.manual_seed(0)
+        config = {
+            "hidden_dim": 16,
+            "num_heads": 4,
+            "scene_fusion_depth": 1,
+            "element_encoder_depth": 1,
+            "decoder_depth": 1,
+            "trajectory_encoder_depth": 1,
+            "feedforward_dim": 32,
+            "element_mixer_hidden_dim": 8,
+        }
+        embedding = torch.nn.Linear(TRAJECTORY_DIM, config["hidden_dim"])
+        state = dict(self.model.state_dict())
+        state["trajectory_decoder.ego_pose_embedding.weight"] = (
+            embedding.weight.detach()
+        )
+        state["trajectory_decoder.ego_pose_embedding.bias"] = embedding.bias.detach()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "older.pth"
+            torch.save(
+                {
+                    "model": state,
+                    "model_config": config,
+                    "model_version": model_version(),
+                },
+                path,
+            )
+            loaded = load_model(path, DiffusionPlanner)
+        trajectory = torch.randn(3, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
+        origin = torch.tensor([[0.0, 0.0, 1.0, 0.0]])
+        with torch.no_grad():
+            older = self.model.trajectory_decoder.trajectory_encoder(
+                trajectory
+            ) + embedding(origin)
+            folded = loaded.trajectory_decoder.trajectory_encoder(trajectory)
+        torch.testing.assert_close(folded, older)
 
 
 if __name__ == "__main__":
