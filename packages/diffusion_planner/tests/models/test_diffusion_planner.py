@@ -34,6 +34,7 @@ from diffusion_planner.models.loss import (
     compute_diffusion_planner_loss,
     trajectory_huber_loss,
 )
+from diffusion_planner.models.packed_sampler import PackedEgoSampler
 
 
 def make_input_data() -> dict[str, torch.Tensor]:
@@ -304,6 +305,54 @@ class DiffusionPlannerTest(unittest.TestCase):
         self.assertEqual(call_count, 1)
         self.assertEqual(decoder_call_count, 3)
         torch.testing.assert_close(turn_indicator_trajectories[0], trajectories[:, 0])
+
+    def test_packed_sampler_gives_the_padded_sampling_ego(self) -> None:
+        torch.manual_seed(0)
+        second = make_input_data()
+        second["neighbor_agents_past"][:, 1, :, :2] = 5.0
+        second["neighbor_agents_past"][:, 1, :, 2] = 1.0
+        second["lanes"][:, 0] = 1.0
+        data = {
+            key: torch.cat((value, second[key]))
+            for key, value in self.input_data.items()
+        }
+        noise = torch.randn(2, 3, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
+        sampler = PackedEgoSampler(
+            self.model.eval(), attention_dtype=None, compile_mode=None
+        )
+        trajectories, logits = self.model.sample(data, noise, num_steps=2)
+        ego, packed_logits = sampler(data, noise[:, 0], num_steps=2, time_epsilon=1e-5)
+        torch.testing.assert_close(ego, trajectories[:, 0], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(packed_logits, logits, atol=1e-5, rtol=1e-5)
+
+    def test_compiled_packed_sampler_takes_batches_of_any_size(self) -> None:
+        torch.manual_seed(0)
+        frames = make_input_data()
+        frames["neighbor_agents_past"][:, 1, :, :2] = 5.0
+        frames["neighbor_agents_past"][:, 1, :, 2] = 1.0
+        model = self.model.eval()
+        eager = PackedEgoSampler(model, attention_dtype=None, compile_mode=None)
+        compiled = PackedEgoSampler(model, attention_dtype=None, compile_mode="default")
+        for size in (3, 1, 2):
+            data = {
+                key: value.expand(size, *value.shape[1:]).clone()
+                for key, value in frames.items()
+            }
+            noise = torch.randn(size, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
+            expected = eager(data, noise, num_steps=1, time_epsilon=1e-5)
+            actual = compiled(data, noise, num_steps=1, time_epsilon=1e-5)
+            for got, want in zip(actual, expected, strict=True):
+                torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-5)
+
+    def test_half_attention_needs_cuda(self) -> None:
+        sampler = PackedEgoSampler(self.model.eval(), torch.float16, compile_mode=None)
+        with self.assertRaisesRegex(ValueError, "half precision on CUDA"):
+            sampler(
+                self.input_data,
+                torch.zeros(1, TRAJECTORY_LENGTH, TRAJECTORY_DIM),
+                num_steps=1,
+                time_epsilon=1e-5,
+            )
 
 
 if __name__ == "__main__":

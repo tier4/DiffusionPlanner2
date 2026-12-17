@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 from torch import nn
 
@@ -12,6 +14,7 @@ from .decoder import TrajectoryDecoder
 from .encoder import SceneEncoder
 from .flow_matching import sample
 from .normalization import PlannerNormalizer
+from .packed_attention import FrameKeys
 from .turn_indicator import TurnIndicatorDecoder
 
 
@@ -138,27 +141,59 @@ class DiffusionPlanner(nn.Module):
         (neighbors are not predicted).
         """
         scene, scene_mask = self.scene_encoder(input_data)
+        ego, turn_indicator_logits = self.sample_ego_from_scene(
+            scene,
+            scene_mask,
+            None,
+            input_data["turn_indicators"],
+            initial_noise[:, 0],
+            num_steps,
+            time_epsilon,
+            self.trajectory_decoder,
+        )
+        neighbor_pose = input_data["neighbor_agents_past"][:, :, -1, :TRAJECTORY_DIM]
+        neighbors = neighbor_pose[:, :, None].expand(-1, -1, ego.shape[1], -1)
+        trajectory = torch.cat((ego.unsqueeze(1), _unit_yaw(neighbors)), dim=1)
+        return trajectory, turn_indicator_logits
+
+    @torch.no_grad()
+    def sample_ego_from_scene(
+        self,
+        scene: torch.Tensor,
+        scene_mask: torch.Tensor,
+        scene_keys: FrameKeys | None,
+        turn_indicators: torch.Tensor,
+        initial_noise: torch.Tensor,
+        num_steps: int,
+        time_epsilon: float,
+        trajectory_decoder: Callable[..., torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The ego trajectory `(B, T, 4)` of `sample`'s slot 0 and the turn-indicator logits, from the ego noise `initial_noise` `(B, T, 4)` and an encoded scene (tokens and mask, or rows with their `scene_keys`), with `trajectory_decoder` (this model's, or a compiled copy of it) predicting each flow step."""
         ego = sample(
-            x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, time
+            x0_model=lambda state, time: trajectory_decoder(
+                state, scene, scene_mask, time, scene_keys
             ),
-            initial_state=initial_noise[:, 0],
+            initial_state=initial_noise,
             num_steps=num_steps,
             epsilon=time_epsilon,
             project_state=lambda state: state,
         )
         ego = self.normalizer.denormalize(ego)
-        ego = torch.cat((ego[..., :2] / POSITION_SCALE, ego[..., 2:]), dim=-1)
-        neighbor_pose = input_data["neighbor_agents_past"][:, :, -1, :TRAJECTORY_DIM]
-        neighbors = neighbor_pose[:, :, None].expand(-1, -1, ego.shape[1], -1)
-        trajectory = torch.cat((ego.unsqueeze(1), neighbors), dim=1)
-        yaw = trajectory[..., 2:4]
-        yaw = yaw / torch.linalg.vector_norm(yaw, dim=-1, keepdim=True).clamp_min(1e-6)
-        trajectory = torch.cat((trajectory[..., :2], yaw), dim=-1)
+        ego = _unit_yaw(
+            torch.cat((ego[..., :2] / POSITION_SCALE, ego[..., 2:]), dim=-1)
+        )
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"][:, -1],
-            trajectory[:, 0],
+            turn_indicators[:, -1],
+            ego,
+            scene_keys,
         )
-        return trajectory, turn_indicator_logits
+        return ego, turn_indicator_logits
+
+
+def _unit_yaw(trajectory: torch.Tensor) -> torch.Tensor:
+    """`trajectory` `(..., 4)` with its cos/sin yaw projected onto the unit circle."""
+    yaw = trajectory[..., 2:4]
+    yaw = yaw / torch.linalg.vector_norm(yaw, dim=-1, keepdim=True).clamp_min(1e-6)
+    return torch.cat((trajectory[..., :2], yaw), dim=-1)

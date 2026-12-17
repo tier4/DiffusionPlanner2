@@ -813,9 +813,11 @@ class SceneEncoder(nn.Module):
         return self.fusion_encoder(tokens, padding_mask), padding_mask
 
     def forward_rows(
-        self, input_data: dict[str, torch.Tensor]
+        self,
+        input_data: dict[str, torch.Tensor],
+        attention_dtype: torch.dtype | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, FrameKeys]:
-        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`).
+        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`), with attention over the rows in `attention_dtype` (`None`: the inputs' dtype).
 
         Returns:
             Fused scene rows `(M, H)`, their invalid mask `(M,)` and the valid
@@ -848,6 +850,6 @@ class SceneEncoder(nn.Module):
         invalid = invalid | (
             torch.arange(len(invalid), device=invalid.device) >= rows.offsets[-1]
         )
-        keys = FrameKeys.of(rows, invalid)
+        keys = FrameKeys.of(rows, invalid, attention_dtype)
         fused = self.fusion_encoder(tokens, invalid, PackedLayout(rows, keys))
         return fused, invalid, keys
