@@ -3,8 +3,8 @@
 #   make_kfold_indexes.py   split the index into K session-disjoint folds
 #   predict_holdout.py      predict one held-out fold with that fold's model
 #   score_label_quality.py  score every label and write the cleaned index
-# The fold models are trained by scripts/train/train.py with
-# train/dataloader@dataloader=cleanlab (see ML-Planner-Scripts/cleanlab_all.sh).
+# The fold models are trained by scripts/train/train.py --config-name train/cleanlab
+# (epochs etc.; see ML-Planner-Scripts/cleanlab_all.sh).
 defaults:
   # The transforms the fold models are trained with; predict_holdout.py applies the same.
   - /train/dataloader@dataloader: cleanlab

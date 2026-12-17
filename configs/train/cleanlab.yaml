@@ -1,0 +1,14 @@
+# @package _global_
+# Training of the K-fold models of the cleanlab label check (configs/dataset/cleanlab.yaml):
+#   scripts/train/train.py --config-name train/cleanlab \
+#       experiment_name=cl-f0 dataloader.dataset.parquet_path=<kfold dir>/fold_0/train.parquet
+# train/train with no augmentation or label edits (train/dataloader/cleanlab), so the
+# model learns the recorded ego future that predict_holdout.py scores, and fewer epochs.
+defaults:
+  - /train/train
+  - override /train/dataloader@dataloader: cleanlab
+  - _self_
+
+training:
+  # The fold's held-out labels are predicted with this epoch's checkpoint.
+  total_epochs: 20
