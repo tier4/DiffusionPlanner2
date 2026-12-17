@@ -10,16 +10,17 @@ from typing import Any
 
 # H5 dataset format written by scripts/dataset/create_h5_dataset.py.
 DATASET_FORMAT_NAME = "diffusion_planner_frame_dataset"
-DATASET_FORMAT_VERSION = 7
+DATASET_FORMAT_VERSION = 8
 # Version 6 adds the wheel base to ego_shape and the steering angle to the ego states, which
 # changes their shapes, so older shards do not load. Version 7 stores the lane points as the left
 # and right boundary points (4 values) instead of the centerline and the boundary offsets (6
-# values), and the route as route_waypoints instead of the route lanelet tensors.
-SUPPORTED_DATASET_FORMAT_VERSIONS = frozenset({7})
+# values), and the route as route_waypoints instead of the route lanelet tensors. Version 8 samples
+# route_waypoints from the start of the ego's route lane segment instead of the ego's projection.
+SUPPORTED_DATASET_FORMAT_VERSIONS = frozenset({8})
 
 # Model interface version. Bump the major version on changes that break consumers of the
 # exported model (inputs, outputs, normalization); bump the minor version otherwise.
-MODEL_MAJOR_VERSION = 7
+MODEL_MAJOR_VERSION = 8
 MODEL_MINOR_VERSION = 0
 
 ONNX_METADATA_FILENAME = "metadata.json"
