@@ -11,4 +11,4 @@ defaults:
 
 training:
   # The fold's held-out labels are predicted with this epoch's checkpoint.
-  total_epochs: 20
+  total_epochs: 10
