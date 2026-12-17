@@ -1,0 +1,19 @@
+# Dataloader for the K-fold models of the cleanlab label check (scripts/dataset/cleanlab).
+# Only the transforms the model inputs need (traffic-light fill, normalization): no
+# augmentation, no label refinement, no fix_stop_point and no goal transform, so the model
+# learns the recorded ego future from the recorded inputs, and predict_holdout.py scores
+# that future. predict_holdout.py builds its dataset from these transforms.
+_target_: diffusion_planner.data.build_dataloader
+_convert_: all
+dataset:
+  _target_: diffusion_planner.data.PlannerDataset
+  parquet_path: ???
+  transforms:
+    - _target_: diffusion_planner.data.transforms.FillUnknownTrafficLightFutures
+    - _target_: diffusion_planner.data.transforms.PlannerDataNormalizer
+batch_size: 256
+shuffle: true
+num_workers: 12
+prefetch_factor: 4
+pin_memory: true
+drop_last: true

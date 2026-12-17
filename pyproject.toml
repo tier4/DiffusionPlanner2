@@ -5,6 +5,7 @@ description = "Workspace for diffusion planner development tools"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "cleanlab>=2.9.0",
     "diffusion-planner",
     "wandb>=0.28.2",
     "zarr>=2.18.3,<3",
