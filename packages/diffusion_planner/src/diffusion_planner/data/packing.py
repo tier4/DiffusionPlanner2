@@ -89,6 +89,20 @@ def _pack_bits(states: np.ndarray, out: np.ndarray) -> None:
         out[row] = byte
 
 
+def traffic_light_bits_on_device(states: torch.Tensor) -> torch.Tensor:
+    """`traffic_light_bits` of float `states` on their device (for batches collated on the GPU; on the CPU the numba version is several times faster); other values raise, with one host sync per call."""
+    if states.shape[-1] != TRAFFIC_LIGHT_DIM:
+        raise ValueError(
+            f"traffic-light states need {TRAFFIC_LIGHT_DIM} channels, got {tuple(states.shape)}"
+        )
+    if not bool(((states == 0) | (states == 1)).all()):
+        raise ValueError("traffic-light states must be 0 or 1")
+    weights = 2.0 ** torch.arange(
+        TRAFFIC_LIGHT_DIM, device=states.device, dtype=states.dtype
+    )
+    return (states @ weights).to(torch.uint8)
+
+
 def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
     """The `(..., TRAFFIC_LIGHT_DIM)` 0/1 states of `traffic_light_bits` output, as `dtype`."""
     channels = torch.arange(TRAFFIC_LIGHT_DIM, device=bits.device, dtype=torch.uint8)
@@ -154,6 +168,46 @@ def pack_padded_slots(frames: Sequence[Mapping[str, torch.Tensor]]) -> dict[str,
                 batch[key + DISTINCT_INDEX_SUFFIX] = torch.from_numpy(index)
             batch[key + PACKED_SUFFIX] = torch.from_numpy(packed)
     batch.update(_scene_rows(group_counts))
+    return batch
+
+
+def collate_rows(inputs: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Padded planner inputs `(B, ...)` collated into rows on their device, as `pack_padded_slots` collates frames trimmed to their last used slot: the batch `SceneEncoder.forward_rows` encodes."""
+    device = inputs["ego_agent_past"].device
+    grouped = {key for keys, _ in SLOT_GROUPS.values() for key in keys}
+    batch = {key: value for key, value in inputs.items() if key not in grouped}
+    slots: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+    counts: dict[str, torch.Tensor] = {}
+    for group, (keys, _) in SLOT_GROUPS.items():
+        used = torch.zeros(inputs[keys[0]].shape[:2], dtype=torch.bool, device=device)
+        for key in keys:
+            used |= inputs[key].flatten(2).ne(0).any(-1)
+        positions = torch.arange(1, used.shape[1] + 1, device=device)
+        counts[group] = (positions * used).amax(1)
+        # One host sync per group: the frame and slot of each kept slot, which every key gathers.
+        frame, slot = (positions[None] <= counts[group][:, None]).nonzero(as_tuple=True)
+        slots[group] = frame, slot
+        for key in keys:
+            packed = inputs[key][frame, slot]
+            if key in TRAFFIC_LIGHT_KEYS:
+                packed, index = torch.unique(
+                    traffic_light_bits_on_device(packed), dim=0, return_inverse=True
+                )
+                batch[key + DISTINCT_INDEX_SUFFIX] = index
+            batch[key + PACKED_SUFFIX] = packed
+    rows_per_frame = torch.stack(list(counts.values())).sum(0) + SCENE_FRAME_TOKENS
+    batch[SCENE_OFFSETS] = F.pad(rows_per_frame.cumsum(0), (1, 0)).to(torch.int32)
+    batch[SCENE_FRAME] = torch.repeat_interleave(
+        torch.arange(len(rows_per_frame), device=device), rows_per_frame
+    )
+    start = batch[SCENE_OFFSETS][:-1].long()
+    for group in SLOT_GROUPS:
+        frame, slot = slots[group]
+        batch[group + SCENE_ROW_SUFFIX] = start[frame] + slot
+        start = start + counts[group]
+    batch[SCENE_FRAME_TOKEN_ROWS] = start[:, None] + torch.arange(
+        SCENE_FRAME_TOKENS, device=device
+    )
     return batch
 
 
@@ -224,11 +278,15 @@ class RowCapacity:
         self._growths = 0
 
     def _rows_to_add(self, name: str, rows: int) -> int:
-        """Grow the capacity of row set `name` to fit `rows` and return the number of empty rows to append."""
+        """Grow the capacity of row set `name` to fit `rows`, and to at least one quantum, and return the number of empty rows to append.
+
+        A row set is never empty: torch.compile specializes on a size of 0, so a set that has no
+        rows in one batch would be compiled again when a later batch has some.
+        """
         self._last_rows[name] = rows
         capacity = self._capacity.get(name, 0)
-        if rows > capacity:
-            wanted = math.ceil(rows * (1 + ROW_CAPACITY_HEADROOM))
+        if rows > capacity or capacity == 0:
+            wanted = math.ceil(max(rows, 1) * (1 + ROW_CAPACITY_HEADROOM))
             capacity = -(-wanted // ROW_CAPACITY_QUANTUM) * ROW_CAPACITY_QUANTUM
             self._capacity[name] = capacity
         return capacity - rows
