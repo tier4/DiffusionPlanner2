@@ -30,7 +30,7 @@ predict:
   num_samples: 4
   num_steps: 10
   time_epsilon: 1.0e-5
-  noise_scale: 1.0
+  noise_scale: 0.0
   # Per GPU.
   batch_size: 512
   num_workers: 12
