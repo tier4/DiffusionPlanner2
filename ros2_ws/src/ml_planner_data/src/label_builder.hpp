@@ -42,7 +42,7 @@ struct LabelBuilderParams {
   double neighbor_observation_timeout_s{0.3};
   /// Traffic light observations older than this relative to a grid time are
   /// treated as no-data (same meaning as in the input builder).
-  double traffic_light_timeout_s{0.2};
+  double traffic_light_timeout_s{0.3};
 };
 
 /**
