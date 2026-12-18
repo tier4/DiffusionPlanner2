@@ -36,6 +36,12 @@ listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, 
 source it before running ROS-dependent commands:
 
 ```bash
+vcs import ros2_ws/src < ros2_ws/diffusion_planner.repos
+# autoware_cuda and pilot_auto_common both hold autoware_cuda_dependency_meta. Use autoware_cuda's,
+# the same release as its autoware_cuda_utils and autoware_tensorrt_common.
+touch ros2_ws/src/deps/pilot_auto_common/universe/common/autoware_cuda_dependency_meta/COLCON_IGNORE
+(cd ros2_ws && colcon build --packages-up-to ml_planner_data \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF)
 source ros2_ws/install/setup.bash
 ```
 

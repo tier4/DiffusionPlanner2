@@ -29,6 +29,10 @@ repositories:
     type: git
     url: https://github.com/tier4/tier4_autoware_msgs.git
     version: v0.58.0
+  deps/autoware_cuda: # autoware_cuda_utils, autoware_tensorrt_common, autoware_cuda_dependency_meta
+    type: git
+    url: https://github.com/autowarefoundation/autoware_cuda.git
+    version: 1.0.0
   # pilot_auto
   deps/pilot_auto_common:
     type: git
@@ -42,7 +46,3 @@ repositories:
     type: git
     url: https://github.com/tier4/pilot_auto_planning.git
     version: 2c5de278f4e14affab4517d9b903884aaf5ffd18
-  deps/pilot_auto_sensing_perception: # autoware_cuda_utils, autoware_tensorrt_common
-    type: git
-    url: https://github.com/tier4/pilot_auto_sensing_perception.git
-    version: b37e69bd71b0ff9929e0a5a3b320a57f35dd0e85 # dev
