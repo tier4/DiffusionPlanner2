@@ -90,17 +90,16 @@ def _pack_bits(states: np.ndarray, out: np.ndarray) -> None:
 
 
 def traffic_light_bits_on_device(states: torch.Tensor) -> torch.Tensor:
-    """`traffic_light_bits` of float `states` on their device (for batches collated on the GPU; on the CPU the numba version is several times faster); other values raise, with one host sync per call."""
+    """`traffic_light_bits` of `states` (any dtype) on their device, for batches collated on the GPU (on the CPU the numba version is several times faster); values other than 0 and 1 raise."""
     if states.shape[-1] != TRAFFIC_LIGHT_DIM:
         raise ValueError(
             f"traffic-light states need {TRAFFIC_LIGHT_DIM} channels, got {tuple(states.shape)}"
         )
+    # One host sync per call, for the check.
     if not bool(((states == 0) | (states == 1)).all()):
         raise ValueError("traffic-light states must be 0 or 1")
-    weights = 2.0 ** torch.arange(
-        TRAFFIC_LIGHT_DIM, device=states.device, dtype=states.dtype
-    )
-    return (states @ weights).to(torch.uint8)
+    shifts = torch.arange(TRAFFIC_LIGHT_DIM, device=states.device)
+    return (states.to(torch.int64) << shifts).sum(-1).to(torch.uint8)
 
 
 def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:

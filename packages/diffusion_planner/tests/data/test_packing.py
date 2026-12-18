@@ -74,12 +74,13 @@ class PackPaddedSlotsTest(unittest.TestCase):
         bits = traffic_light_bits(states)
         decoded = traffic_light_from_bits(torch.from_numpy(bits), torch.float32)
         torch.testing.assert_close(decoded, torch.from_numpy(states), rtol=0, atol=0)
-        torch.testing.assert_close(
-            traffic_light_bits_on_device(torch.from_numpy(states)),
-            torch.from_numpy(bits),
-            rtol=0,
-            atol=0,
-        )
+        for dtype in (torch.float32, torch.int64, torch.bool):
+            torch.testing.assert_close(
+                traffic_light_bits_on_device(torch.from_numpy(states).to(dtype)),
+                torch.from_numpy(bits),
+                rtol=0,
+                atol=0,
+            )
         states[3, 2] = 0.5
         with self.assertRaises(ValueError):
             traffic_light_bits(states)
@@ -206,6 +207,18 @@ class PackPaddedSlotsTest(unittest.TestCase):
         self.assertEqual(capacity.usage(), (fill, 1))
         capacity.pad(larger)
         self.assertEqual(capacity.usage()[1], 2)
+
+    def test_row_capacity_keeps_a_quantum_for_row_sets_without_rows(self) -> None:
+        capacity = RowCapacity()
+        row_key = "neighbors" + SCENE_ROW_SUFFIX
+        without = capacity.pad(pack_padded_slots([frame(0, 3, 1.0)]))
+        self.assertEqual(len(without[row_key]), ROW_CAPACITY_QUANTUM)
+        self.assertEqual(
+            len(without["neighbor_agents_past" + PACKED_SUFFIX]), ROW_CAPACITY_QUANTUM
+        )
+        with_rows = capacity.pad(pack_padded_slots([frame(5, 3, 1.0)]))
+        self.assertEqual(len(with_rows[row_key]), ROW_CAPACITY_QUANTUM)
+        self.assertEqual(capacity.usage()[1], 1)
 
 
 if __name__ == "__main__":
