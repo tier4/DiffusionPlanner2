@@ -9,17 +9,23 @@ from .base import Frame, FrameLike
 TURN_INDICATOR_DISABLED = 1
 TURN_INDICATOR_LEFT = 2
 TURN_INDICATOR_RIGHT = 3
+# The fewest last steps (two seconds at 10 Hz) the augmentation rewrites: an indicator that switched
+# less than two seconds ago is never shown as wrong, so the model does not learn to undo a switch at once.
+MIN_REWRITTEN_STEPS = 20
 
 
 class PlannerTurnIndicatorAugmentation:
-    """Perturb the current indicator using its state over the past three seconds.
+    """Rewrite the last steps of the three-second indicator history, keeping the label.
 
-    An active current indicator is changed to disabled. A disabled current
-    indicator is changed to the most recent active indicator in its history.
-    Either change is applied with ``probability``.
+    With ``probability``, a uniformly drawn number of the last steps (two seconds up to the whole
+    history) is set to another state, as if the indicator had switched that long ago:
+    an active current indicator becomes disabled, and a disabled one becomes the most
+    recent active indicator in its history, or left or right at random when there is
+    none. The label stays the recorded next state, so the model learns to switch back
+    from an indicator that has been wrong for up to three seconds.
     """
 
-    def __init__(self, probability: float = 0.5) -> None:
+    def __init__(self, probability: float) -> None:
         self.probability = probability
 
     def __call__(self, input_data: FrameLike) -> Frame:
@@ -31,20 +37,21 @@ class PlannerTurnIndicatorAugmentation:
         current = turn_indicators[-1]
 
         if current in (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT):
-            augmented_current = TURN_INDICATOR_DISABLED
+            augmented = TURN_INDICATOR_DISABLED
         elif current == TURN_INDICATOR_DISABLED:
             active_indices = np.flatnonzero(
-                np.isin(
-                    turn_indicators[:-1],
-                    (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT),
-                )
+                np.isin(turn_indicators, (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT))
             )
             if active_indices.size == 0:
-                return output
-            augmented_current = turn_indicators[active_indices[-1]]
+                augmented = np.random.choice(
+                    (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT)
+                )
+            else:
+                augmented = turn_indicators[active_indices[-1]]
         else:
             return output
 
+        steps = np.random.randint(MIN_REWRITTEN_STEPS, len(turn_indicators) + 1)
         output["turn_indicators"] = turn_indicators.copy()
-        output["turn_indicators"][-1] = augmented_current
+        output["turn_indicators"][-steps:] = augmented
         return output
