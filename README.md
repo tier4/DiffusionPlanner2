@@ -31,12 +31,31 @@ uv sync
 The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer and a Turing
 (sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
 
+The workspace targets Ubuntu 24.04, ROS 2 Jazzy and Python 3.12.
+
 Dataset generation also requires a built ROS 2 workspace. Import the repositories
 listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
 source it before running ROS-dependent commands:
 
 ```bash
+# pilot_auto_sensing_perception is private: import with an account that can read it.
+vcs import ros2_ws/src < ros2_ws/diffusion_planner.repos
+source /opt/ros/jazzy/setup.bash
+# GCC 13 warns inside Boost.Geometry headers, which Autoware packages would otherwise treat as errors.
+(cd ros2_ws && colcon build --packages-up-to ml_planner_data \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF)
 source ros2_ws/install/setup.bash
+```
+
+### Container
+
+`docker/Dockerfile` adds the build dependencies and uv to Autoware's ROS 2 Jazzy image with
+CUDA and TensorRT, so that the workspace builds and trains on hosts that are not Ubuntu 24.04. The
+repository is mounted at run time. Import `ros2_ws/src` first, since the image installs the ROS
+dependencies of the imported packages:
+
+```bash
+docker build -f docker/Dockerfile -t diffusion_planner2:jazzy .
 ```
 
 ## Dataset

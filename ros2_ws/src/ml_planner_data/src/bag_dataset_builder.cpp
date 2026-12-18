@@ -206,8 +206,8 @@ CandidateResult collect_candidates(const std::string &bag_path,
       if (!message.segments.empty()) {
         // Receive time, consistent with BagFrameReader::route_at; the
         // header.stamp of a re-published route can be stale.
-        route_stamps.push_back(static_cast<double>(bag_message->time_stamp) *
-                               1e-9);
+        route_stamps.push_back(
+            static_cast<double>(bag_message->recv_timestamp) * 1e-9);
       }
     }
   }

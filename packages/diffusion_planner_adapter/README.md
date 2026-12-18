@@ -19,7 +19,7 @@ Inference callers apply DP2's normalization before invoking the model.
 The adapter builds independently of the DP2 ROS workspace. It requires a C++17
 compiler, CMake, Lanelet2 Core, Boost, Eigen3, xtensor, tl-expected, and the
 T4Scene 1.0 C++ SDK. If Lanelet2 is installed through ROS, source that ROS
-environment first, for example `source /opt/ros/humble/setup.bash` on Humble.
+environment first, for example `source /opt/ros/jazzy/setup.bash`.
 
 ### Install the T4Scene C++ SDK
 

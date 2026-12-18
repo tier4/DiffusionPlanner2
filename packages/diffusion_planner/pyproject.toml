@@ -2,7 +2,7 @@
 name = "diffusion-planner"
 version = "0.1.0"
 description = "Model and visualization library for diffusion planner"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "accelerate>=1.14.0",
     "argcomplete>=3.7.0",
@@ -13,7 +13,7 @@ dependencies = [
     "numba>=0.67.0",
     "numpy>=2.2.6",
     "onnx>=1.22.0",
-    # onnxruntime-gpu for Python 3.10 is built for CUDA 12, torch for CUDA 13. The `cuda` extra and
+    # onnxruntime-gpu from PyPI is built for CUDA 12, torch for CUDA 13. The `cuda` extra and
     # cuBLAS 12 give ORT its CUDA 12 libraries, which `ort.preload_dlls()` loads. Its cuDNN 9 is
     # torch's nvidia-cudnn-cu13: nvidia-cudnn-cu12 (the `cudnn` extra) writes the same
     # nvidia/cudnn/lib files, and a mix of the two fails to load in training. cuBLAS 12 is listed
