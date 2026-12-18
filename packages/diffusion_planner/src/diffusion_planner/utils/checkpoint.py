@@ -30,34 +30,8 @@ def load_model(
     model_config = dict(checkpoint["model_config"])
     model_config.pop("_target_", None)
     model = model_factory(**model_config)
-    model.load_state_dict(_folded_ego_pose_embedding(checkpoint["model"]))
+    model.load_state_dict(checkpoint["model"])
     return model
-
-
-EGO_POSE_EMBEDDING = "trajectory_decoder.ego_pose_embedding"
-TRAJECTORY_OUTPUT_BIAS = "trajectory_decoder.trajectory_encoder.output_projection.bias"
-
-
-def _folded_ego_pose_embedding(
-    state: Mapping[str, torch.Tensor],
-) -> dict[str, torch.Tensor]:
-    """`state` with a trajectory decoder's ego pose embedding, which checkpoints saved before it was dropped hold, folded into the trajectory encoder's output bias.
-
-    The decoder added the embedding of the current ego pose to the encoded trajectory. In the
-    ego frame that pose is always the origin `[0, 0, 1, 0]`, so the embedding is the constant
-    `weight[:, 2] + bias`, and adding it to the output bias gives the same trajectory features.
-    """
-    folded = dict(state)
-    weight = folded.pop(EGO_POSE_EMBEDDING + ".weight", None)
-    bias = folded.pop(EGO_POSE_EMBEDDING + ".bias", None)
-    if weight is None and bias is None:
-        return folded
-    if weight is None or bias is None:
-        raise RuntimeError(f"checkpoint holds only part of {EGO_POSE_EMBEDDING}")
-    folded[TRAJECTORY_OUTPUT_BIAS] = (
-        folded[TRAJECTORY_OUTPUT_BIAS] + weight[:, 2] + bias
-    )
-    return folded
 
 
 def load_wandb_run_id(path: str | Path) -> str | None:
@@ -135,13 +109,7 @@ def load_checkpoint(
     )
 
     _check_model_version(checkpoint, checkpoint_path)
-    if not warm_start and EGO_POSE_EMBEDDING + ".weight" in checkpoint["model"]:
-        raise RuntimeError(
-            f"{checkpoint_path} was saved before the trajectory decoder's ego pose embedding was "
-            "dropped, so its optimizer state does not fit the model; start from its weights "
-            "with training.warm_start=true"
-        )
-    model.load_state_dict(_folded_ego_pose_embedding(checkpoint["model"]))
+    model.load_state_dict(checkpoint["model"])
     if not warm_start:
         saved_steps_per_epoch = int(checkpoint["steps_per_epoch"])
         if saved_steps_per_epoch != steps_per_epoch:
