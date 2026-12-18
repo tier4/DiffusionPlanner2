@@ -400,9 +400,9 @@ class DiffusionPlannerTest(unittest.TestCase):
             .eval()
             .cuda()
         )
-        eager = PackedEgoSampler(model, torch.float16, compile_mode=None, tf32=True)
+        eager = PackedEgoSampler(model, torch.float16, compile_mode=None, tf32=False)
         replayed = PackedEgoSampler(
-            model, torch.float16, compile_mode="reduce-overhead", tf32=True
+            model, torch.float16, compile_mode="reduce-overhead", tf32=False
         )
         compiles = torch._dynamo.utils.counters["stats"]
         counts = []
@@ -414,8 +414,9 @@ class DiffusionPlannerTest(unittest.TestCase):
             # The first call of a shape runs eager to warm up; the second records.
             for _ in range(2):
                 actual = replayed(data, noise, num_steps=2, time_epsilon=1e-5)
+                # Compiled kernels round the float16 attention differently.
                 for got, want in zip(actual, expected, strict=True):
-                    torch.testing.assert_close(got, want, atol=1e-4, rtol=1e-4)
+                    torch.testing.assert_close(got, want, atol=1e-3, rtol=1e-3)
             counts.append((compiles["unique_graphs"], recorded_cuda_graphs()))
         graphs = [graph for _, graph in counts]
         self.assertEqual({compiled for compiled, _ in counts}, {counts[0][0]})

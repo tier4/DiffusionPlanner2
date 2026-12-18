@@ -196,8 +196,14 @@ def collate_rows(inputs: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
             batch[key + PACKED_SUFFIX] = packed
     rows_per_frame = torch.stack(list(counts.values())).sum(0) + SCENE_FRAME_TOKENS
     batch[SCENE_OFFSETS] = F.pad(rows_per_frame.cumsum(0), (1, 0)).to(torch.int32)
+    # The row count is known on the host, so the frames' rows are laid out without a sync.
+    rows = len(rows_per_frame) * SCENE_FRAME_TOKENS + sum(
+        len(frame) for frame, _ in slots.values()
+    )
     batch[SCENE_FRAME] = torch.repeat_interleave(
-        torch.arange(len(rows_per_frame), device=device), rows_per_frame
+        torch.arange(len(rows_per_frame), device=device),
+        rows_per_frame,
+        output_size=rows,
     )
     start = batch[SCENE_OFFSETS][:-1].long()
     for group in SLOT_GROUPS:
