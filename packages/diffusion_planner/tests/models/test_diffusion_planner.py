@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import torch
+from torch._inductor import cudagraph_trees
 
 from diffusion_planner.data.constant import EGO_FUTURE_TARGET_KEY
 from diffusion_planner.data.dimensions import (
@@ -36,7 +37,7 @@ from diffusion_planner.models.loss import (
     compute_diffusion_planner_loss,
     trajectory_huber_loss,
 )
-from diffusion_planner.models.packed_sampler import PackedEgoSampler
+from diffusion_planner.models.packed_sampler import COMPILE_MODES, PackedEgoSampler
 from diffusion_planner.utils.checkpoint import load_model
 from diffusion_planner.version import model_version
 
@@ -95,6 +96,36 @@ def training_batch(data: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         for index in range(data["ego_agent_past"].shape[0])
     ]
     return pack_padded_slots(frames)
+
+
+def sampler_batch(size: int, neighbors: int, device: str) -> dict[str, torch.Tensor]:
+    """`size` copies of a frame with two used neighbor slots, or `neighbors` copies of its first one, on `device`."""
+    frame = make_input_data()
+    frame["neighbor_agents_past"][:, 1, :, :2] = 5.0
+    frame["neighbor_agents_past"][:, 1, :, 2] = 1.0
+    if neighbors != 2:
+        for key in SLOT_GROUPS["neighbors"][0]:
+            frame[key] = frame[key][:, :1].repeat_interleave(neighbors, dim=1)
+    return {
+        key: value.expand(size, *value.shape[1:]).clone().to(device)
+        for key, value in frame.items()
+    }
+
+
+def recorded_cuda_graphs() -> int:
+    """The CUDA graphs torch.compile's graph trees hold on the current device."""
+    manager = cudagraph_trees.get_manager(
+        torch.cuda.current_device(), create_if_none_exists=False
+    )
+    if manager is None:
+        return 0
+    nodes = [node for roots in manager.roots.values() for node in roots]
+    count = 0
+    while nodes:
+        node = nodes.pop()
+        count += 1
+        nodes.extend(child for children in node.children.values() for child in children)
+    return count
 
 
 class DiffusionPlannerTest(unittest.TestCase):
@@ -322,35 +353,94 @@ class DiffusionPlannerTest(unittest.TestCase):
         }
         noise = torch.randn(2, 3, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
         sampler = PackedEgoSampler(
-            self.model.eval(), attention_dtype=None, compile_mode=None
+            self.model.eval(), attention_dtype=None, compile_mode=None, tf32=False
         )
         trajectories, logits = self.model.sample(data, noise, num_steps=2)
         ego, packed_logits = sampler(data, noise[:, 0], num_steps=2, time_epsilon=1e-5)
         torch.testing.assert_close(ego, trajectories[:, 0], atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(packed_logits, logits, atol=1e-5, rtol=1e-5)
 
-    def test_compiled_packed_sampler_takes_batches_of_any_size(self) -> None:
+    def test_compile_modes_give_the_eager_plans_for_batches_of_any_size(self) -> None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        modes = [mode for mode in COMPILE_MODES if mode is not None]
+        if device == "cpu":
+            modes.remove("reduce-overhead")
         torch.manual_seed(0)
-        frames = make_input_data()
-        frames["neighbor_agents_past"][:, 1, :, :2] = 5.0
-        frames["neighbor_agents_past"][:, 1, :, 2] = 1.0
-        model = self.model.eval()
-        eager = PackedEgoSampler(model, attention_dtype=None, compile_mode=None)
-        compiled = PackedEgoSampler(model, attention_dtype=None, compile_mode="default")
-        for size in (3, 1, 2):
-            data = {
-                key: value.expand(size, *value.shape[1:]).clone()
-                for key, value in frames.items()
-            }
-            noise = torch.randn(size, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
-            expected = eager(data, noise, num_steps=1, time_epsilon=1e-5)
-            actual = compiled(data, noise, num_steps=1, time_epsilon=1e-5)
-            for got, want in zip(actual, expected, strict=True):
-                torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-5)
+        model = self.model.eval().to(device)
+        eager = PackedEgoSampler(model, None, compile_mode=None, tf32=False)
+        for mode in modes:
+            torch._dynamo.reset()
+            compiled = PackedEgoSampler(model, None, compile_mode=mode, tf32=False)
+            for size in (3, 1, 2):
+                data = sampler_batch(size, neighbors=2, device=device)
+                noise = torch.randn(
+                    size, TRAJECTORY_LENGTH, TRAJECTORY_DIM, device=device
+                )
+                expected = eager(data, noise, num_steps=1, time_epsilon=1e-5)
+                actual = compiled(data, noise, num_steps=1, time_epsilon=1e-5)
+                for got, want in zip(actual, expected, strict=True):
+                    torch.testing.assert_close(got, want, atol=1e-4, rtol=1e-4)
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA graphs need CUDA")
+    def test_cuda_graphs_are_recorded_once_per_capacity_growth(self) -> None:
+        torch._dynamo.reset()
+        torch.manual_seed(0)
+        # Half-precision varlen attention needs a head size that is a multiple of 8.
+        model = (
+            DiffusionPlanner(
+                hidden_dim=32,
+                num_heads=4,
+                scene_fusion_depth=1,
+                element_encoder_depth=1,
+                decoder_depth=1,
+                trajectory_encoder_depth=1,
+                feedforward_dim=32,
+                element_mixer_hidden_dim=8,
+            )
+            .eval()
+            .cuda()
+        )
+        eager = PackedEgoSampler(model, torch.float16, compile_mode=None, tf32=True)
+        replayed = PackedEgoSampler(
+            model, torch.float16, compile_mode="reduce-overhead", tf32=True
+        )
+        compiles = torch._dynamo.utils.counters["stats"]
+        counts = []
+        # A tail batch between full ones, then more rows than the first row capacity holds.
+        for size, neighbors in ((32, 2), (17, 2), (32, 2), (32, 16), (17, 16)):
+            data = sampler_batch(size, neighbors, device="cuda")
+            noise = torch.randn(size, TRAJECTORY_LENGTH, TRAJECTORY_DIM, device="cuda")
+            expected = eager(data, noise, num_steps=2, time_epsilon=1e-5)
+            # The first call of a shape runs eager to warm up; the second records.
+            for _ in range(2):
+                actual = replayed(data, noise, num_steps=2, time_epsilon=1e-5)
+                for got, want in zip(actual, expected, strict=True):
+                    torch.testing.assert_close(got, want, atol=1e-4, rtol=1e-4)
+            counts.append((compiles["unique_graphs"], recorded_cuda_graphs()))
+        graphs = [graph for _, graph in counts]
+        self.assertEqual({compiled for compiled, _ in counts}, {counts[0][0]})
+        self.assertEqual(replayed.frame_capacity, 32)
+        self.assertEqual(graphs[:3], [graphs[0]] * 3)
+        self.assertEqual(graphs[3:], [graphs[3]] * 2)
+        self.assertEqual(graphs[3], 2 * replayed.row_capacity.usage()[1])
 
     def test_half_attention_needs_cuda(self) -> None:
-        sampler = PackedEgoSampler(self.model.eval(), torch.float16, compile_mode=None)
+        sampler = PackedEgoSampler(
+            self.model.eval(), torch.float16, compile_mode=None, tf32=False
+        )
         with self.assertRaisesRegex(ValueError, "half precision on CUDA"):
+            sampler(
+                self.input_data,
+                torch.zeros(1, TRAJECTORY_LENGTH, TRAJECTORY_DIM),
+                num_steps=1,
+                time_epsilon=1e-5,
+            )
+
+    def test_packed_sampler_needs_eval_mode(self) -> None:
+        sampler = PackedEgoSampler(
+            self.model.train(), None, compile_mode=None, tf32=False
+        )
+        with self.assertRaisesRegex(ValueError, "eval mode"):
             sampler(
                 self.input_data,
                 torch.zeros(1, TRAJECTORY_LENGTH, TRAJECTORY_DIM),

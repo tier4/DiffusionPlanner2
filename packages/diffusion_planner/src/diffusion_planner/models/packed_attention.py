@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.nn.attention.varlen import varlen_attn
+from torch.utils import _pytree as pytree
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class FrameKeys:
         offsets = torch.cat((counts.new_zeros(1), counts.cumsum(0).int()))
         padding = torch.arange(len(invalid), device=invalid.device) >= offsets[-1]
         return cls(index, offsets, padding, rows.max_per_frame, attention_dtype)
+
+
+# A pytree node, so code that handles nested tensors (compiled-graph inputs and outputs) sees its tensors.
+pytree.register_dataclass(FrameKeys)
 
 
 @dataclass(frozen=True)

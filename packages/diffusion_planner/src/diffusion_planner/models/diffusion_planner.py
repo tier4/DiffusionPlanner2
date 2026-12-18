@@ -17,6 +17,12 @@ from .normalization import PlannerNormalizer
 from .packed_attention import FrameKeys
 from .turn_indicator import TurnIndicatorDecoder
 
+TrajectoryDecode = Callable[
+    [torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, FrameKeys | None],
+    torch.Tensor,
+]
+"""`TrajectoryDecoder.forward`'s signature `(state, scene, scene_mask, time, scene_keys)`: the decoder itself or a compiled copy of it."""
+
 
 class DiffusionPlanner(nn.Module):
     """Predict the ego trajectory with conditional flow matching."""
@@ -166,7 +172,7 @@ class DiffusionPlanner(nn.Module):
         initial_noise: torch.Tensor,
         num_steps: int,
         time_epsilon: float,
-        trajectory_decoder: Callable[..., torch.Tensor],
+        trajectory_decoder: TrajectoryDecode,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """The ego trajectory `(B, T, 4)` of `sample`'s slot 0 and the turn-indicator logits, from the ego noise `initial_noise` `(B, T, 4)` and an encoded scene (tokens and mask, or rows with their `scene_keys`), with `trajectory_decoder` (this model's, or a compiled copy of it) predicting each flow step."""
         ego = sample(
