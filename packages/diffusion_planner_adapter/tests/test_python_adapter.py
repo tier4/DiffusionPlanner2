@@ -111,9 +111,9 @@ def test_vehicle_inputs(scene):
     np.testing.assert_allclose(tensors["neighbor_agents_past"][0, -1, :], [10, 0, 1, 0])
     np.testing.assert_allclose(tensors["route_waypoints"][0], [-13, 0, 1, 0], atol=1e-6)
     ego_start = BuilderParam(route_type=RouteType.EGO_START)
-    projected = builder.build_batch([scene], param=ego_start, normalize=False)[0]
+    projected = builder.build_batch([scene], param=ego_start, normalize=False)
     np.testing.assert_allclose(
-        projected["tensors"]["route_waypoints"][1], [5, 0, 1, 0], atol=1e-6
+        projected["tensors"]["route_waypoints"][0, 1], [5, 0, 1, 0], atol=1e-6
     )
     np.testing.assert_allclose(tensors["lanes_speed_limit"][0], [10])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
@@ -267,12 +267,79 @@ def test_batch_casts_columns_exactly_and_keeps_input_order(scene):
     expected = builder.build_batch(float32_windows, normalize=False)
 
     actual = builder.build_batch(windows, normalize=False)
-    assert builder.build_batch([], normalize=False) == []
-    for first, second in zip(actual, expected, strict=True):
-        assert first["selected_track_ids"] == second["selected_track_ids"]
-        np.testing.assert_array_equal(first["ego_to_map"], second["ego_to_map"])
-        for name, value in second["tensors"].items():
-            np.testing.assert_array_equal(first["tensors"][name], value)
+    empty = builder.build_batch([], normalize=False)
+    assert empty["tensors"] == {} and empty["selected_track_ids"] == []
+    assert empty["ego_to_map"].shape == (0, 4, 4)
+    assert actual["selected_track_ids"] == expected["selected_track_ids"]
+    np.testing.assert_array_equal(actual["ego_to_map"], expected["ego_to_map"])
+    for name, value in expected["tensors"].items():
+        assert value.shape == (3, *SHAPES[name])
+        np.testing.assert_array_equal(actual["tensors"][name], value)
+    for index, window in enumerate(windows):
+        single = builder.build(window, normalize=False)
+        np.testing.assert_array_equal(actual["ego_to_map"][index], single["ego_to_map"])
+        for name, value in single["tensors"].items():
+            np.testing.assert_array_equal(actual["tensors"][name][index], value)
+
+
+def test_batch_does_not_depend_on_threads_and_fills_caller_rows(scene):
+    goal = scene.goal_poses_3d.copy()
+    goal[:, 0, 3] += 5.0
+    windows = [
+        replace(scene, goal_poses_3d=goal),
+        scene,
+        replace(scene, goal_poses_3d=goal),
+    ]
+    builder = SceneInputBuilder(scene.map)
+    expected = builder.build_batch(windows, normalize=True)
+    threaded = builder.build_batch(windows, normalize=True, threads=4)
+    out = {
+        name: np.full((5, *shape), np.nan, np.float32) for name, shape in SHAPES.items()
+    }
+    rows = [4, 0, 2]
+    filled = builder.build_batch(windows, normalize=True, threads=2, out=out, rows=rows)
+
+    assert filled["tensors"] is out
+    for name, value in expected["tensors"].items():
+        np.testing.assert_array_equal(threaded["tensors"][name], value)
+        np.testing.assert_array_equal(out[name][rows], value)
+        assert np.isnan(out[name][[1, 3]]).all()
+    np.testing.assert_array_equal(threaded["ego_to_map"], expected["ego_to_map"])
+    np.testing.assert_array_equal(filled["ego_to_map"], expected["ego_to_map"])
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda out, rows: (dict(list(out.items())[1:]), rows),
+            "exactly the builder's tensors",
+        ),
+        (
+            lambda out, rows: ({**out, "lanes": out["lanes"].astype(np.float64)}, rows),
+            "C-contiguous float32",
+        ),
+        (
+            lambda out, rows: (
+                {**out, "lanes": np.zeros((2, 1, 20, 4), np.float32)},
+                rows,
+            ),
+            "rows do not have",
+        ),
+        (lambda out, rows: (out, [0, 0]), "repeat"),
+        (lambda out, rows: (out, [0, 2]), "index the rows"),
+        (lambda out, rows: (out, [0]), "one row per Scene"),
+        (lambda out, rows: (out, None), "together"),
+    ],
+)
+def test_batch_rejects_a_mismatched_destination(scene, change, message):
+    builder = SceneInputBuilder(scene.map)
+    out = {name: np.zeros((2, *shape), np.float32) for name, shape in SHAPES.items()}
+    out, rows = change(out, [0, 1])
+    with pytest.raises(ValueError, match=message):
+        builder.build_batch([scene, scene], normalize=False, out=out, rows=rows)
+    with pytest.raises(ValueError, match="threads"):
+        builder.build_batch([scene], normalize=False, threads=0)
 
 
 def test_batch_checks_packed_offsets(scene):
