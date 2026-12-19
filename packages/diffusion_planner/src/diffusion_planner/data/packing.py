@@ -20,6 +20,7 @@ from .dimensions import (
     NUM_ROAD_BORDERS,
     NUM_ROUTE_TOKENS,
     NUM_STOP_LINES,
+    NUM_TRAFFIC_LIGHT_TOKENS,
     TRAFFIC_LIGHT_DIM,
 )
 
@@ -37,10 +38,17 @@ SLOT_GROUPS: dict[str, tuple[tuple[str, ...], int]] = {
             "lanes",
             "lane_types",
             "lanes_speed_limit",
-            "lane_traffic_light_past",
-            "lane_traffic_light_future",
         ),
         NUM_LANE_SEGMENTS,
+    ),
+    # One token per physical traffic light of the map.
+    "traffic_lights": (
+        (
+            "traffic_lights",
+            "traffic_light_past",
+            "traffic_light_future",
+        ),
+        NUM_TRAFFIC_LIGHT_TOKENS,
     ),
     "intersection_area": (("intersection_area",), NUM_INTERSECTION_AREAS),
     "stop_lines": (("stop_lines",), NUM_STOP_LINES),
@@ -59,8 +67,8 @@ SCENE_FRAME_TOKEN_ROWS = "scene_rows/frame_tokens"
 SCENE_FRAME = "scene_rows/frame"
 SCENE_OFFSETS = "scene_rows/offsets"
 TRAFFIC_LIGHT_KEYS = (
-    "lane_traffic_light_past",
-    "lane_traffic_light_future",
+    "traffic_light_past",
+    "traffic_light_future",
 )
 
 

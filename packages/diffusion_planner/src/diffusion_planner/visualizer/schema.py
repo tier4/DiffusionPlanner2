@@ -63,14 +63,15 @@ class LaneIndex(IntEnum):
 
 
 class TrafficLightIndex(IntEnum):
-    """Indices in traffic-light one-hot tensors."""
+    """Indices in ``traffic_light_past`` and ``traffic_light_future``."""
 
     GREEN = 0
     AMBER = 1
     RED = 2
     UNKNOWN = 3
-    WHITE_OR_NONE = 4
-    IS_ARROW = 5
+    LEFT_ARROW = 4
+    UP_ARROW = 5
+    RIGHT_ARROW = 6
 
 
 # Expected rank after removing an optional leading batch dimension.
@@ -83,7 +84,8 @@ FRAME_KEY_NDIMS: dict[str, int] = {
     "lane_types": 2,
     "lanes_speed_limit": 2,
     "route_waypoints": 2,
-    "lane_traffic_light_past": 3,
+    "traffic_lights": 2,
+    "traffic_light_past": 3,
     "intersection_area": 3,
     "stop_lines": 3,
     "road_borders": 3,
@@ -93,7 +95,7 @@ FRAME_KEY_NDIMS: dict[str, int] = {
     "ego_agent_future": 2,
     "neighbor_agents_future": 3,
     "turn_indicators_future": 1,
-    "lane_traffic_light_future": 3,
+    "traffic_light_future": 3,
 }
 
 REQUIRED_FRAME_KEYS = frozenset(

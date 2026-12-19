@@ -16,6 +16,7 @@ from .schema import (
     AgentShapeIndex,
     LaneIndex,
     NeighborIndex,
+    PoseIndex,
     TrafficLightIndex,
 )
 from .style import FramePlotOptions, VisualizerStyle
@@ -134,7 +135,7 @@ def create_lane_traces(
     if options.show_speed_limits:
         traces.extend(_create_speed_limit_trace(frame, "lanes", lanes, "lanes"))
     if options.show_traffic_lights:
-        traces.extend(_create_traffic_light_traces(frame, "lanes", lanes, "lanes"))
+        traces.extend(_create_traffic_light_traces(frame, "lanes"))
 
     traces.extend(_route_waypoint_traces(frame["route_waypoints"], style))
     return traces
@@ -181,58 +182,47 @@ def _create_speed_limit_trace(
 
 
 def _create_traffic_light_traces(
-    frame: FrameData,
-    lane_key: str,
-    lanes: NDArray[np.generic],
-    legendgroup: str,
+    frame: FrameData, legendgroup: str
 ) -> list[BaseTraceType]:
-    traffic_key = "lane_traffic_light_past"
-    traffic = frame.get(traffic_key)
-    if traffic is None:
+    """Draw each traffic-light token at its position, colored by its current state."""
+    lights = frame.get("traffic_lights")
+    traffic = frame.get("traffic_light_past")
+    if lights is None or traffic is None:
         return []
 
     colors = ("#22c55e", "#f59e0b", "#ef4444", "#6b7280")
     names = ("Green light", "Amber light", "Red light", "Unknown light")
-    valid_lanes = FrameData.valid_rows(lanes)
+    latest = traffic[:, -1].astype(np.float32)
+    circle = latest[:, : TrafficLightIndex.UNKNOWN + 1]
+    has_arrow = np.any(latest[:, TrafficLightIndex.LEFT_ARROW :] > 0.5, axis=-1)
+    valid = FrameData.valid_rows(lights) & np.any(circle > 0.5, axis=-1)
     traces: list[BaseTraceType] = []
     for state, (color, name) in enumerate(zip(colors, names, strict=True)):
-        x: list[float] = []
-        y: list[float] = []
-        symbols: list[str] = []
-        traffic_indices: list[int] = []
-        for index in np.flatnonzero(valid_lanes):
-            latest = traffic[index, -1]
-            if latest.shape[-1] <= TrafficLightIndex.UNKNOWN:
-                continue
-            color_state = latest[: TrafficLightIndex.WHITE_OR_NONE + 1]
-            if not np.any(color_state) or int(np.argmax(color_state)) != state:
-                continue
-            endpoint = _lane_center(lanes[index])[-1]
-            x.append(float(endpoint[0]))
-            y.append(float(endpoint[1]))
-            traffic_indices.append(int(index))
-            is_arrow = (
-                latest.shape[-1] > TrafficLightIndex.IS_ARROW
-                and latest[TrafficLightIndex.IS_ARROW] > 0.5
+        indices = np.flatnonzero(valid & (np.argmax(circle, axis=-1) == state))
+        if len(indices) == 0:
+            continue
+        traces.append(
+            go.Scattergl(
+                x=[float(value) for value in lights[indices, PoseIndex.X]],
+                y=[float(value) for value in lights[indices, PoseIndex.Y]],
+                customdata=[int(index) for index in indices],
+                mode="markers",
+                marker={
+                    "size": 8,
+                    "color": color,
+                    "symbol": [
+                        "triangle-up" if has_arrow[index] else "circle"
+                        for index in indices
+                    ],
+                },
+                name=name,
+                legendgroup=f"{legendgroup}-traffic",
+                hovertemplate=(
+                    f"{name}<br>traffic_lights index=%{{customdata}}"
+                    "<br>x=%{x:.2f} m<br>y=%{y:.2f} m<extra></extra>"
+                ),
             )
-            symbols.append("triangle-up" if is_arrow else "circle")
-        if x:
-            traces.append(
-                go.Scattergl(
-                    x=x,
-                    y=y,
-                    customdata=traffic_indices,
-                    mode="markers",
-                    marker={"size": 8, "color": color, "symbol": symbols},
-                    name=name,
-                    legendgroup=f"{legendgroup}-traffic",
-                    showlegend=lane_key == "lanes",
-                    hovertemplate=(
-                        f"{name}<br>{traffic_key} index=%{{customdata}}"
-                        "<br>x=%{x:.2f} m<br>y=%{y:.2f} m<extra></extra>"
-                    ),
-                )
-            )
+        )
     return traces
 
 

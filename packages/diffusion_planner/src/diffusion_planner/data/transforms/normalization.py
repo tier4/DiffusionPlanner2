@@ -35,6 +35,7 @@ class PlannerDataNormalizer:
             "ego_agent_future",
             "goal_pose",
             "route_waypoints",
+            "traffic_lights",
         ):
             if key in frame:
                 normalized[key] = self.normalize_trajectory(frame[key])

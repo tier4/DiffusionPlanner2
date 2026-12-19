@@ -21,7 +21,6 @@
 #include <rclcpp/time.hpp>
 
 #include <autoware_perception_msgs/msg/tracked_objects.hpp>
-#include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 #include <autoware_vehicle_msgs/msg/steering_report.hpp>
 #include <autoware_vehicle_msgs/msg/turn_indicators_report.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -40,9 +39,6 @@ struct LabelBuilderParams {
   /// A neighbor future grid sample is valid only if an observation exists
   /// within this age relative to the grid time.
   double neighbor_observation_timeout_s{0.3};
-  /// Traffic light observations older than this relative to a grid time are
-  /// treated as no-data (same meaning as in the input builder).
-  double traffic_light_timeout_s{0.2};
 };
 
 /**
@@ -64,11 +60,9 @@ struct LabelBuilderParams {
  *       cos^2 + sin^2 = 1, so it can never be all-zero).
  * - "turn_indicators_future"      (num_future_steps,)
  *       TurnIndicatorsReport.report, zero-order hold
- * - "lane_traffic_light_future"   (NUM_SEGMENTS_IN_LANE, num_future_steps,
- *                                  TRAFFIC_LIGHT_ONE_HOT_DIM)
- *       Traffic light states on the future grid, zero-order hold. Segment
- *       rows are selected at frame_time and ordered identically to the
- *       "lanes" input.
+ *
+ * The traffic-light futures are not built here: they are part of the
+ * traffic-light tokens (traffic_light_tokens.hpp).
  *
  * Returns an error if ego odometry does not cover the full future horizon or
  * no ego odometry is available at or before the frame time.
@@ -82,10 +76,6 @@ preprocess::TensorMapResult create_label_data_map(
         &objects_msgs,
     const preprocess::MessageView<
         autoware_vehicle_msgs::msg::TurnIndicatorsReport> &turn_indicators_msgs,
-    const preprocess::MessageView<
-        autoware_perception_msgs::msg::TrafficLightGroupArray>
-        &traffic_signals_msgs,
-    const preprocess::LaneSegmentContext &map_context,
     const std::vector<preprocess::SelectedAgent> &selected_agents,
     const LabelBuilderParams &params);
 

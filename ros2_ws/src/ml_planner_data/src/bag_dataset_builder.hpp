@@ -14,6 +14,7 @@
 #include "autoware/ml_planner/dimensions.hpp"
 #include "autoware/ml_planner/preprocessing/input_builder.hpp"
 #include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include "traffic_light_tokens.hpp"
 
 #include <array>
 #include <cstddef>
@@ -49,8 +50,25 @@ struct DatasetBuilderParam {
   std::array<double, 3> agent_front_extensions{};
 };
 
-FrameDataResult create_frame_data(BagFrameReader &reader,
-                                  const preprocess::LaneSegmentContext &map,
+/** The map data of one bag: the planner's lane context and the traffic lights.
+ */
+struct MapData {
+  std::unique_ptr<const preprocess::LaneSegmentContext> context;
+  TrafficLightTokenTable light_table;
+};
+
+/** Load the lanelet2 map at map_path (see load_map) and build its MapData. */
+MapData load_map_data(const std::string &map_path);
+
+/**
+ * @brief Build every input and label tensor of one frame.
+ *
+ * The inputs come from the shared input builder, except the traffic lights:
+ * its lanes' light states ("lane_traffic_light_past",
+ * "lane_traffic_light_future") are left out, and the traffic-light tokens
+ * ("traffic_lights", "traffic_light_past", "traffic_light_future") are added.
+ */
+FrameDataResult create_frame_data(BagFrameReader &reader, const MapData &map,
                                   int64_t frame_time_ns,
                                   const VehicleSpec &vehicle_spec,
                                   const DatasetBuilderParam &param);
@@ -103,7 +121,7 @@ private:
   std::string pose_frame_id_;
   std::vector<std::string> warnings_;
   std::unique_ptr<BagFrameReader> reader_;
-  std::unique_ptr<const preprocess::LaneSegmentContext> map_;
+  MapData map_;
 };
 
 } // namespace autoware::ml_planner::data

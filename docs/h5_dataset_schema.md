@@ -31,7 +31,7 @@ the ego frame at `frame_time_ns`.
 | Attribute | Description |
 |---|---|
 | `format` | `diffusion_planner_frame_dataset` |
-| `format_version` | `7` |
+| `format_version` | `8` |
 | `source_bag_path` | Source rosbag path relative to the scanned input root |
 | `source_map_path` | Lanelet2 map path used for preprocessing |
 | `project_id` | Vehicle/project identifier |
@@ -90,7 +90,9 @@ rejects any other shard.
 | `lanes` | `(N, 140, 20, 4)` | Lane geometry; see below |
 | `lane_types` | `(N, 140, 20)` | Left and right boundary line types; see below |
 | `lanes_speed_limit` | `(N, 140, 1)` | Speed limit in m/s; zero means unavailable |
-| `lane_traffic_light_past` | `(N, 140, 31, 6)` | Lane-associated traffic-light history |
+| `traffic_lights` | `(N, 64, 5)` | One token per physical traffic light; see below |
+| `traffic_light_past` | `(N, 64, 31, 7)` | State history of each traffic-light token |
+| `traffic_light_future` | `(N, 64, 80, 7)` | Recorded future states of each traffic-light token (also a model input) |
 | `route_waypoints` | `(N, 25, 4)` | `[x, y, cos_yaw, sin_yaw]` of the route direction at points 5 m apart along the route, from the ego's projection on it; all-zero past the route end |
 | `intersection_area` | `(N, 10, 40, 2)` | `[x, y]` |
 | `stop_lines` | `(N, 30, 2, 2)` | Two `[x, y]` points per stop line |
@@ -136,21 +138,35 @@ The ten type indices are:
 | 8 | `virtual` |
 | 9 | `zebra_marking` |
 
-### Traffic-light encoding
+### Traffic-light tokens
 
-The final dimension of every traffic-light tensor is:
+A token is one physical traffic light of the map (the line string a `traffic_light`
+regulatory element refers to), for vehicles and for pedestrians. A frame holds the
+lights inside the planner's map box in the ego frame (150 m ahead, 50 m behind, 100 m
+to each side), nearest first, at most 64; unused slots are all-zero.
+
+`traffic_lights` is `[x, y, cos, sin, pedestrian]`: the position in the ego frame in
+metres, the direction the light faces, and 1 for a light that belongs only to
+crosswalks. The facing comes from the point order of the light line (start = left end
+seen from the front); a light that faces away from all its lanelets is flipped.
+
+The final dimension of `traffic_light_past` and `traffic_light_future` is:
 
 | Index | Field |
 |---:|---|
-| 0 | Green |
-| 1 | Amber |
-| 2 | Red |
+| 0 | Green circle |
+| 1 | Amber circle |
+| 2 | Red circle |
 | 3 | Unknown or unavailable |
-| 4 | White or no light |
-| 5 | Arrow flag |
+| 4 | Green left arrow |
+| 5 | Green up arrow |
+| 6 | Green right arrow |
 
-The first five entries form the color/state one-hot encoding. The arrow flag is an
-additional binary attribute.
+Exactly one of the first four entries is set for a light. The state of a light at a
+grid time is merged from the reports of the regulatory elements that refer to it: all
+known reports equal gives that state, otherwise unknown. A report counts when it is the
+newest one at or before the grid time and not older than `traffic_light_timeout_s`.
+The diagonal arrow lamps and the per-lamp status (off / on / flashing) are not stored.
 
 ### Training labels
 
@@ -159,7 +175,6 @@ additional binary attribute.
 | `ego_agent_future` | `(N, 80, 7)` | `[x, y, cos_yaw, sin_yaw, velocity, steering_tire_angle, yaw_rate]` |
 | `neighbor_agents_future` | `(N, 320, 80, 4)` | `[x, y, cos_yaw, sin_yaw]` |
 | `turn_indicators_future` | `(N, 80)` | `TurnIndicatorsReport.report` future sequence |
-| `lane_traffic_light_future` | `(N, 140, 80, 6)` | Future lane-associated traffic-light states |
 
 Unused or unavailable padded elements are all-zero. For pose sequences, a valid pose
 has a normalized yaw pair, so an all-zero pose is unambiguously invalid.
@@ -199,11 +214,15 @@ Each Parquet row addresses exactly one H5 frame.
 
 ## Compatibility
 
+Format version 8 stores the traffic lights as one token per physical light
+(`traffic_lights`, `traffic_light_past`, `traffic_light_future`) and no longer
+stores the lanes' light states (`lane_traffic_light_past`,
+`lane_traffic_light_future`). The training dataset only reads version 8 shards.
+
 Format version 7 stores the `lanes` points as the left and right boundary points
 instead of the centerline and the boundary offsets, and replaces the route lanelet
 tensors (`route_lanes`, `route_lane_types`, `route_lanes_speed_limit`,
-`route_traffic_light_past`, `route_traffic_light_future`) with `route_waypoints`. The
-training dataset only reads version 7 shards.
+`route_traffic_light_past`, `route_traffic_light_future`) with `route_waypoints`.
 
 Format version 6 appends `wheel_base` to `ego_shape` and inserts `steering_tire_angle`
 before `yaw_rate` in `ego_agent_past` and `ego_agent_future`. These change the tensor

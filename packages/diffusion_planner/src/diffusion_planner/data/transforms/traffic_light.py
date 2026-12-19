@@ -8,9 +8,8 @@ import numpy as np
 from numba import njit
 from numpy.typing import NDArray
 
+from ..dimensions import TRAFFIC_LIGHT_UNKNOWN_INDEX as UNKNOWN_INDEX
 from .base import Frame, FrameLike
-
-UNKNOWN_INDEX = 3
 
 
 def _forward_fill_unknown(past: NDArray[Any], future: NDArray[Any]) -> NDArray[Any]:
@@ -57,13 +56,16 @@ def _forward_fill_rows(
 def fill_unknown_traffic_light_futures(
     frame: FrameLike,
 ) -> Frame:
-    """Forward-fill Unknown lane future states without mutating input."""
+    """Forward-fill Unknown traffic-light token future states without mutating input.
+
+    A frame without the token tensors is an error: a missing key would turn the fill
+    off silently.
+    """
     result = dict(frame)
-    past_key, future_key = "lane_traffic_light_past", "lane_traffic_light_future"
-    if past_key in result and future_key in result:
-        result[future_key] = _forward_fill_unknown(
-            np.asarray(result[past_key]), np.asarray(result[future_key])
-        )
+    past_key, future_key = "traffic_light_past", "traffic_light_future"
+    result[future_key] = _forward_fill_unknown(
+        np.asarray(result[past_key]), np.asarray(result[future_key])
+    )
     return result
 
 
