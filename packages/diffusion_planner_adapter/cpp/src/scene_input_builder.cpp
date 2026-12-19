@@ -16,7 +16,7 @@
 
 #include "diffusion_planner_adapter/constants.hpp"
 #include "diffusion_planner_adapter/dimensions.hpp"
-#include "traffic_light_features.hpp"
+#include "traffic_light_tokens.hpp"
 
 #include <Eigen/Geometry>
 #include <xtensor/xbuilder.hpp>
@@ -534,10 +534,10 @@ std::vector<std::string> add_neighbor_tensors(
   return track_ids;
 }
 
-std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
-  const t4scene::T4Scene & scene, const size_t row)
+// State byte of each traffic light group that the producer sampled for this row.
+std::unordered_map<int64_t, uint8_t> signal_row(const t4scene::T4Scene & scene, const size_t row)
 {
-  std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signals;
+  std::unordered_map<int64_t, uint8_t> signals;
   if (!scene.traffic_lights || !scene.traffic_lights->available.at(row)) {
     return signals;
   }
@@ -570,37 +570,26 @@ std::unordered_map<int64_t, std::vector<TrafficLightObservation>> signal_row(
         {static_cast<TrafficLightColor>(color), static_cast<TrafficLightShape>(shape),
          static_cast<float>(confidence)});
     }
-    signals.insert_or_assign(data.group_ids->at(group), std::move(elements));
+    signals.insert_or_assign(data.group_ids->at(group), traffic_light_group_state(elements));
   }
   return signals;
 }
 
-xt::xarray<float> signal_tensor(
-  const t4scene::T4Scene & scene, const std::vector<std::pair<lanelet::Id, int64_t>> & lane_signals,
+// (slot, step) state bytes of the selected lights for rows start to start + count - 1. The
+// producer already resampled each row, so a group missing from a row stays unknown. Unused slots
+// stay zero.
+std::vector<uint8_t> traffic_light_states(
+  const t4scene::T4Scene & scene, const std::vector<std::vector<lanelet::Id>> & light_groups,
   const size_t start, const size_t count)
 {
-  const auto rows = static_cast<size_t>(NUM_SEGMENTS_IN_LANE);
-  constexpr auto kChannels = static_cast<size_t>(TRAFFIC_LIGHT_ONE_HOT_DIM);
-  auto result = xt::xarray<float>(xt::zeros<float>({rows, count, kChannels}));
-  // Model channel indices for T4Scene colors unknown, red, amber, green and white.
-  constexpr std::array<size_t, 5> kColorChannels{3, 2, 1, 0, 4};
-  // The producer already resampled each row. Missing groups must stay missing.
+  std::vector<uint8_t> states(static_cast<size_t>(NUM_TRAFFIC_LIGHT_TOKENS) * count, 0);
   for (size_t i = 0; i < count; ++i) {
     const auto signals = signal_row(scene, start + i);
-    for (size_t slot = 0; slot < std::min(rows, lane_signals.size()); ++slot) {
-      const auto & [id, turn_direction] = lane_signals[slot];
-      const auto found = signals.find(id);
-      if (id == LaneSegment::TRAFFIC_LIGHT_ID_NONE || found == signals.end()) {
-        const size_t channel = id == LaneSegment::TRAFFIC_LIGHT_ID_NONE ? 4 : 3;
-        result(slot, i, channel) = 1.0F;
-        continue;
-      }
-      const auto selected = select_traffic_light(turn_direction, found->second);
-      result(slot, i, kColorChannels.at(static_cast<size_t>(selected.color))) = 1.0F;
-      result(slot, i, 5) = selected.is_arrow ? 1.0F : 0.0F;
+    for (size_t slot = 0; slot < light_groups.size(); ++slot) {
+      states[slot * count + i] = traffic_light_state(light_groups[slot], signals);
     }
   }
-  return result;
+  return states;
 }
 
 std::vector<lanelet::Id> current_route_lane_ids(const t4scene::T4Scene & scene)
@@ -695,13 +684,18 @@ SceneInputBuilderResult build_scene_input(
     tensors.emplace("lane_types", std::move(lane_types));
     tensors.emplace("lanes_speed_limit", std::move(speed_limits));
 
-    const auto lane_signals = map_context.get_traffic_light_ids(lane_segments);
-    auto past = signal_tensor(scene, lane_signals, current - INPUT_T, kInputRows);
-    auto future = traffic_light_future == TrafficLightFuture::Recorded
-                    ? signal_tensor(scene, lane_signals, current + 1, kOutputRows)
-                    : infer_traffic_light_future(past);
-    tensors.emplace("lane_traffic_light_past", std::move(past));
-    tensors.emplace("lane_traffic_light_future", std::move(future));
+    const auto lights =
+      map_context.select_traffic_light_indices(map_to_ego, NUM_TRAFFIC_LIGHT_TOKENS);
+    tensors.emplace(
+      "traffic_lights",
+      map_context.create_traffic_light_tensor(map_to_ego, lights, NUM_TRAFFIC_LIGHT_TOKENS));
+    const auto light_groups = map_context.get_traffic_light_group_ids(lights);
+    const auto past = traffic_light_states(scene, light_groups, current - INPUT_T, kInputRows);
+    const auto future = traffic_light_future == TrafficLightFuture::Recorded
+                          ? traffic_light_states(scene, light_groups, current + 1, kOutputRows)
+                          : infer_traffic_light_future(past, kInputRows, kOutputRows);
+    tensors.emplace("traffic_light_past", traffic_light_state_tensor(past, kInputRows));
+    tensors.emplace("traffic_light_future", traffic_light_state_tensor(future, kOutputRows));
 
     const auto route = current_route_lane_ids(scene);
     const auto route_segments = map_context.select_route_segment_indices(

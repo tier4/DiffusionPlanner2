@@ -17,6 +17,8 @@
 #include "diffusion_planner_adapter/dimensions.hpp"
 
 #include <Eigen/Geometry>
+#include <xtensor/xmath.hpp>
+#include <xtensor/xview.hpp>
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/primitives/BasicRegulatoryElements.h>
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,6 +103,77 @@ t4scene::T4Scene make_scene(const std::shared_ptr<lanelet::LaneletMap> & map)
   scene.validate();
   return scene;
 }
+
+struct SignalElement
+{
+  int64_t color;
+  int64_t shape;
+  double confidence{1.0};
+};
+using SignalRow = std::vector<std::pair<lanelet::Id, std::vector<SignalElement>>>;
+
+// Traffic light groups sampled for each listed row; other rows are unavailable.
+void set_signals(t4scene::T4Scene & scene, const std::map<size_t, SignalRow> & rows)
+{
+  auto & sequence = scene.traffic_lights.emplace();
+  sequence.available = t4scene::Array<bool>({sample_count});
+  sequence.group_offsets = t4scene::Array<int64_t>({sample_count + 1});
+  std::vector<int64_t> group_ids;
+  std::vector<int64_t> element_offsets{0};
+  std::vector<int64_t> colors;
+  std::vector<int64_t> shapes;
+  std::vector<double> confidences;
+  for (size_t row = 0; row < sample_count; ++row) {
+    const auto found = rows.find(row);
+    if (found != rows.end()) {
+      sequence.available.set(row, true);
+      for (const auto & [group_id, elements] : found->second) {
+        group_ids.push_back(group_id);
+        for (const auto & element : elements) {
+          colors.push_back(element.color);
+          shapes.push_back(element.shape);
+          confidences.push_back(element.confidence);
+        }
+        element_offsets.push_back(static_cast<int64_t>(colors.size()));
+      }
+    }
+    sequence.group_offsets.set(row + 1, static_cast<int64_t>(group_ids.size()));
+  }
+  const auto groups = static_cast<uint64_t>(group_ids.size());
+  const auto elements = static_cast<uint64_t>(colors.size());
+  sequence.values.group_ids = t4scene::Array<int64_t>::from_values(group_ids, {groups});
+  sequence.values.element_offsets =
+    t4scene::Array<int64_t>::from_values(element_offsets, {groups + 1});
+  sequence.values.element_colors = t4scene::Array<int64_t>::from_values(colors, {elements});
+  sequence.values.element_shapes = t4scene::Array<int64_t>::from_values(shapes, {elements});
+  sequence.values.element_confidences =
+    t4scene::Array<double>::from_values(confidences, {elements});
+  scene.validate();
+}
+
+// A traffic light group whose light is the line from (x, 3) to (x, 1): it faces -x.
+lanelet::Id add_light_group(
+  const std::shared_ptr<lanelet::LaneletMap> & map, const double x,
+  std::optional<lanelet::LineString3d> light = std::nullopt)
+{
+  if (!light) {
+    light = lanelet::LineString3d(
+      lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x, 3.0, 0.0),
+                                lanelet::Point3d(lanelet::utils::getId(), x, 1.0, 0.0)});
+  }
+  auto lane = map->laneletLayer.get(map->laneletLayer.begin()->id());
+  const auto group = lanelet::TrafficLight::make(lanelet::utils::getId(), {}, {*light});
+  lane.addRegulatoryElement(group);
+  map->add(group);
+  return group->id();
+}
+
+constexpr int64_t kRed = 1;
+constexpr int64_t kAmber = 2;
+constexpr int64_t kGreen = 3;
+constexpr int64_t kCircle = 1;
+constexpr int64_t kLeftArrow = 2;
+constexpr int64_t kUpArrow = 4;
 }  // namespace
 
 TEST(SceneInputBuilder, UsesDecisionAnchorAndPreferredRoute)
@@ -441,11 +515,18 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
   sequence.values.element_colors = t4scene::Array<int64_t>::from_values({1, 1, 1}, {3});
   scene.validate();
 
-  const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
+  auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
-  const auto & future = result->tensors.at("lane_traffic_light_future");
+  const auto & future = result->tensors.at("traffic_light_future");
   EXPECT_FLOAT_EQ(future(0, 0, 2), 1.0F);
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);
+
+  // The light is the lane's left bound, from (0, 2) to (30, 2); the ego is at x = 1.
+  const xt::xarray<float> expected_light{14.0F, 2.0F, 0.0F, -1.0F, 0.0F};
+  EXPECT_TRUE(xt::allclose(xt::view(result->tensors.at("traffic_lights"), 0), expected_light));
+  normalize_input_data(result->tensors);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 0), 14.0F / POSITION_SCALE);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 3), -1.0F);
 }
 
 TEST(SceneInputBuilder, UsesSampledSignalGroupsForEachRow)
@@ -486,11 +567,79 @@ TEST(SceneInputBuilder, UsesSampledSignalGroupsForEachRow)
 
   const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
-  const auto & past = result->tensors.at("lane_traffic_light_past");
-  const auto & future = result->tensors.at("lane_traffic_light_future");
+  const auto & past = result->tensors.at("traffic_light_past");
+  const auto & future = result->tensors.at("traffic_light_future");
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 2), 1.0F);  // Red was visible at the decision.
   EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // A sampled group may be older than 200 ms.
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);      // A group omitted by the producer stays unknown.
+}
+
+TEST(SceneInputBuilder, MergesTheGroupsOfOneLight)
+{
+  const auto map = make_map();
+  const auto light = lanelet::LineString3d(
+    lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), 20.0, 3.0, 0.0),
+                              lanelet::Point3d(lanelet::utils::getId(), 20.0, 1.0, 0.0)});
+  const auto first = add_light_group(map, 0.0, light);
+  const auto second = add_light_group(map, 0.0, light);
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  const SignalElement red{kRed, kCircle};
+  const SignalElement green{kGreen, kCircle};
+  set_signals(
+    scene, {{current_index - 2, {{first, {red}}, {second, {red}}}},
+            {current_index - 1, {{first, {red}}, {second, {green}}}},
+            {current_index, {{first, {green}}, {second, {{0, kCircle}}}}}});
+
+  const auto result = build_scene_input(scene, *context);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  const auto & past = result->tensors.at("traffic_light_past");
+  EXPECT_FLOAT_EQ(past(0, INPUT_T - 3, 3), 1.0F);  // No group was sampled.
+  EXPECT_FLOAT_EQ(past(0, INPUT_T - 2, 2), 1.0F);  // Both groups agree.
+  EXPECT_FLOAT_EQ(past(0, INPUT_T - 1, 3), 1.0F);  // The groups disagree.
+  EXPECT_FLOAT_EQ(past(0, INPUT_T, 0), 1.0F);      // An unknown group does not count.
+  EXPECT_FLOAT_EQ(xt::sum(xt::view(past, 0, INPUT_T))(), 1.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_future")(0, OUTPUT_T - 1, 0), 1.0F);
+}
+
+TEST(SceneInputBuilder, InfersAmberThenRedAndHoldsGreenArrows)
+{
+  const auto map = make_map();
+  const auto amber_group = add_light_group(map, 20.0);
+  const auto arrow_group = add_light_group(map, 40.0);
+  const auto context = build_map_context(map);
+  auto scene = make_scene(map);
+  std::map<size_t, SignalRow> rows;
+  for (auto row = current_index - 4; row <= current_index; ++row) {
+    rows[row] = {{amber_group, {{kAmber, kCircle}}}};
+  }
+  // The circle with the highest confidence gives the colour.
+  rows[current_index - 1].push_back({arrow_group, {{kGreen, kCircle, 0.4}, {kRed, kCircle, 0.9}}});
+  // Only green arrows are read.
+  rows[current_index].push_back(
+    {arrow_group, {{kGreen, kCircle}, {kGreen, kLeftArrow}, {kRed, kUpArrow}}});
+  set_signals(scene, rows);
+
+  const auto result = build_scene_input(scene, *context);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 0), 19.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(1, 0), 39.0F);
+  const auto & past = result->tensors.at("traffic_light_past");
+  const auto & future = result->tensors.at("traffic_light_future");
+  EXPECT_FLOAT_EQ(past(0, INPUT_T, 1), 1.0F);
+  // The amber circle has lasted 0.5 s, so it stays amber for 2.5 s and then turns red.
+  EXPECT_FLOAT_EQ(future(0, 24, 1), 1.0F);
+  EXPECT_FLOAT_EQ(future(0, 25, 1), 0.0F);
+  EXPECT_FLOAT_EQ(future(0, 25, 2), 1.0F);
+  EXPECT_FLOAT_EQ(future(0, OUTPUT_T - 1, 2), 1.0F);
+
+  EXPECT_FLOAT_EQ(past(1, INPUT_T - 1, 2), 1.0F);
+  const xt::xarray<float> green_left{1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
+  EXPECT_TRUE(xt::view(past, 1, INPUT_T) == green_left);
+  EXPECT_TRUE(xt::view(future, 1, OUTPUT_T - 1) == green_left);
+  // Unused slots stay zero.
+  EXPECT_FLOAT_EQ(xt::sum(xt::view(past, 2))(), 0.0F);
+  EXPECT_FLOAT_EQ(xt::sum(xt::view(future, 2))(), 0.0F);
 }
 
 TEST(SceneInputBuilder, RequiresCoordinateRegistration)
@@ -789,7 +938,7 @@ TEST(SceneInputBuilder, TrainingTargetsFollowAnchorTrackRowsAndNeverUsePastObser
   param.neighbor_observation_timeout_s = 0.15;
   const auto result = build_training_sample(scene, *context, param);
   ASSERT_TRUE(result.has_value()) << result.error();
-  EXPECT_EQ(result->tensors.size(), 19U);
+  EXPECT_EQ(result->tensors.size(), 20U);
   EXPECT_EQ(result->selected_track_ids, (std::vector<std::string>{"selected"}));
   EXPECT_FLOAT_EQ(result->tensors.at("ego_agent_future")(0, 0), 2.0F);
   EXPECT_FLOAT_EQ(result->tensors.at("turn_indicators_future")(0), 2.0F);

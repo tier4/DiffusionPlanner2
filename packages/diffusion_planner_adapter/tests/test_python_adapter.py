@@ -11,13 +11,25 @@ from diffusion_planner_adapter import (
     SceneInputBuilder,
     denormalize_trajectory,
 )
-from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d
+from lanelet2.core import (
+    AttributeMap,
+    Lanelet,
+    LaneletMap,
+    LineString3d,
+    Point3d,
+    TrafficLight,
+)
 from t4scene import SceneMetadata, T4Frame, T4Scene
 from t4scene.data.ego import EgoShape, EgoStatus
 from t4scene.data.map import MapData
 from t4scene.data.objects import BoxObjects, ObjectCategory, Objects
 from t4scene.data.route import RouteData, RouteSegment
-from t4scene.data.traffic_light import TrafficLights, TrafficLightSequence
+from t4scene.data.traffic_light import (
+    SignalShape,
+    SignalState,
+    TrafficLights,
+    TrafficLightSequence,
+)
 from t4scene.protobuf import MapResourceStore, t4_scene_pb2
 
 SHAPES = {
@@ -28,8 +40,9 @@ SHAPES = {
     "lanes": (140, 20, 4),
     "lane_types": (140, 20),
     "lanes_speed_limit": (140, 1),
-    "lane_traffic_light_past": (140, 31, 6),
-    "lane_traffic_light_future": (140, 80, 6),
+    "traffic_lights": (64, 5),
+    "traffic_light_past": (64, 31, 7),
+    "traffic_light_future": (64, 80, 7),
     "route_waypoints": (25, 4),
     "intersection_area": (10, 40, 2),
     "stop_lines": (30, 2, 2),
@@ -121,6 +134,37 @@ def test_vehicle_inputs(scene):
     normalized = builder.build(scene, normalize=True)["tensors"]
     np.testing.assert_allclose(normalized["goal_pose"], [67 / 50, 0, 1, 0])
     np.testing.assert_allclose(tensors["goal_pose"], [67, 0, 1, 0])
+
+
+def test_traffic_light_tokens(scene):
+    # A light at x = 40 over the lane, stored left end first, so it faces -x.
+    light = LineString3d(30, [Point3d(31, 40, 3, 5), Point3d(32, 40, 1, 5)])
+    group = TrafficLight(40, AttributeMap(), [light])
+    native_map = scene.map.lanelet_map
+    native_map.laneletLayer[100].addRegulatoryElement(group)
+    native_map.add(group)
+    red = TrafficLights(
+        group_ids=np.array([40]),
+        element_offsets=np.array([0, 1]),
+        element_colors=np.array([SignalState.RED]),
+        element_shapes=np.array([SignalShape.CIRCLE]),
+    )
+    frames = [replace(frame, traffic_lights=red) for frame in scene.frames]
+    window = T4Scene.from_frames(scene.scene_metadata, frames)
+    builder = SceneInputBuilder(window.map)
+
+    tensors = builder.build(window, normalize=False)["tensors"]
+    # The ego is at x = 13.
+    np.testing.assert_allclose(
+        tensors["traffic_lights"][0], [27, 2, -1, 0, 0], atol=1e-6
+    )
+    np.testing.assert_array_equal(tensors["traffic_lights"][1:], 0)
+    red_state = [0, 0, 1, 0, 0, 0, 0]
+    np.testing.assert_array_equal(tensors["traffic_light_past"][0], [red_state] * 31)
+    np.testing.assert_array_equal(tensors["traffic_light_future"][0], [red_state] * 80)
+    np.testing.assert_array_equal(tensors["traffic_light_past"][1:], 0)
+    normalized = builder.build(window, normalize=True)["tensors"]
+    np.testing.assert_allclose(normalized["traffic_lights"][0, :2], [27 / 50, 2 / 50])
 
 
 def test_denormalizes_sampler_trajectory_without_mutating_input():

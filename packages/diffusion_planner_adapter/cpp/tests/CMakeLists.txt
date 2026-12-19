@@ -16,6 +16,7 @@ add_executable(test_diffusion_planner_adapter
   route_segment_selection_test.cpp
   route_waypoints_test.cpp
   scene_input_builder_test.cpp
+  traffic_light_tokens_test.cpp
 )
 target_link_libraries(test_diffusion_planner_adapter PRIVATE diffusion_planner::adapter GTest::gtest_main)
 include(GoogleTest)

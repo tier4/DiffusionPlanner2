@@ -23,7 +23,7 @@ endif()
 
 add_library(${PROJECT_NAME} SHARED
   cpp/src/map.cpp
-  cpp/src/traffic_light_features.cpp
+  cpp/src/traffic_light_tokens.cpp
   cpp/src/tensor.cpp
   cpp/src/scene_input_builder.cpp
 )

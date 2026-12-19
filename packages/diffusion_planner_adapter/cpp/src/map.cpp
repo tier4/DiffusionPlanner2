@@ -16,6 +16,7 @@
 
 #include "diffusion_planner_adapter/constants.hpp"
 #include "diffusion_planner_adapter/dimensions.hpp"
+#include "traffic_light_tokens.hpp"
 
 #include <Eigen/LU>
 #include <xtensor/xbuilder.hpp>
@@ -28,7 +29,6 @@
 #include <lanelet2_core/geometry/LineString.h>
 #include <lanelet2_core/geometry/Point.h>
 #include <lanelet2_core/geometry/Polygon.h>
-#include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 
 #include <algorithm>
 #include <cmath>
@@ -427,32 +427,10 @@ LaneletMap convert_to_internal_lanelet_map(const lanelet::LaneletMapConstPtr lan
         ? std::make_optional(std::stof(attrs.at("speed_limit").value()) * 1000.0 / 3600.0)
         : std::nullopt;
 
-    int64_t turn_direction = LaneSegment::TURN_DIRECTION_NONE;
-    const std::map<std::string, int64_t> turn_direction_map = {
-      {"straight", LaneSegment::TURN_DIRECTION_STRAIGHT},
-      {"left", LaneSegment::TURN_DIRECTION_LEFT},
-      {"right", LaneSegment::TURN_DIRECTION_RIGHT}};
-    if (attrs.find("turn_direction") != attrs.end()) {
-      const std::string turn_direction_str = attrs.at("turn_direction").value();
-      const auto itr = turn_direction_map.find(turn_direction_str);
-      if (itr != turn_direction_map.end()) {
-        turn_direction = itr->second;
-      }
-    }
-
-    const auto traffic_light_list = lanelet.regulatoryElementsAs<const lanelet::TrafficLight>();
-
-    // According to the definition, the number of elements in the traffic_light_list should be
-    // either 0 or 1; however, this is not always the case with older map data. Therefore, if there
-    // are multiple elements, we only use the first element.
-    const int64_t traffic_light_id =
-      (traffic_light_list.empty() ? LaneSegment::TRAFFIC_LIGHT_ID_NONE
-                                  : traffic_light_list.front()->id());
-
     for (size_t part = 0; part < centerlines.size(); ++part) {
       lanelet_map.lane_segments.emplace_back(
         lanelet.id(), centerlines[part], left_boundaries.at(part), right_boundaries.at(part),
-        left_line_type, right_line_type, speed_limit_mps, turn_direction, traffic_light_id);
+        left_line_type, right_line_type, speed_limit_mps);
     }
   }
 
@@ -491,6 +469,7 @@ LaneletMap convert_to_internal_lanelet_map(const lanelet::LaneletMapConstPtr lan
     }
   }
 
+  lanelet_map.traffic_lights = convert_traffic_lights(*lanelet_map_ptr);
   return lanelet_map;
 }
 
@@ -734,14 +713,62 @@ std::vector<int64_t> LaneSegmentContext::select_route_segment_indices(
   return selected_indices;
 }
 
-std::vector<std::pair<lanelet::Id, int64_t>> LaneSegmentContext::get_traffic_light_ids(
-  const std::vector<int64_t> & segment_indices) const
+std::vector<size_t> LaneSegmentContext::select_traffic_light_indices(
+  const Eigen::Matrix4d & transform_matrix, const int64_t max_lights) const
 {
-  std::vector<std::pair<lanelet::Id, int64_t>> result;
-  result.reserve(segment_indices.size());
-  for (const int64_t segment_idx : segment_indices) {
-    const LaneSegment & segment = lanelet_map_.lane_segments.at(segment_idx);
-    result.emplace_back(segment.traffic_light_id, segment.turn_direction);
+  const auto limit = checked_count(max_lights);
+  std::vector<std::pair<double, size_t>> candidates;
+  for (size_t i = 0; i < lanelet_map_.traffic_lights.size(); ++i) {
+    const LanePoint & position = lanelet_map_.traffic_lights[i].position;
+    const Eigen::Vector4d ego_point =
+      transform_matrix * Eigen::Vector4d(position.x(), position.y(), position.z(), 1.0);
+    if (is_inside_lane_mask(ego_point)) {
+      candidates.emplace_back(std::hypot(ego_point.x(), ego_point.y()), i);
+    }
+  }
+  std::stable_sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
+    return a.first < b.first;
+  });
+  candidates.resize(std::min(limit, candidates.size()));
+  std::vector<size_t> result;
+  result.reserve(candidates.size());
+  for (const auto & candidate : candidates) {
+    result.push_back(candidate.second);
+  }
+  return result;
+}
+
+xt::xarray<float> LaneSegmentContext::create_traffic_light_tensor(
+  const Eigen::Matrix4d & transform_matrix, const std::vector<size_t> & light_indices,
+  const int64_t max_lights) const
+{
+  const auto rows = checked_count(max_lights);
+  xt::xarray<float> result = xt::zeros<float>({rows, static_cast<size_t>(TRAFFIC_LIGHT_TOKEN_DIM)});
+  const Eigen::Matrix3d rotation = transform_matrix.block<3, 3>(0, 0);
+  for (size_t row = 0; row < std::min(rows, light_indices.size()); ++row) {
+    const TrafficLight & light = lanelet_map_.traffic_lights.at(light_indices[row]);
+    const Eigen::Vector4d position =
+      transform_matrix *
+      Eigen::Vector4d(light.position.x(), light.position.y(), light.position.z(), 1.0);
+    const Eigen::Vector3d facing =
+      rotation * Eigen::Vector3d(light.facing.x(), light.facing.y(), 0.0);
+    const double facing_norm = facing.head<2>().norm() + 1e-9;
+    result(row, 0) = static_cast<float>(position.x());
+    result(row, 1) = static_cast<float>(position.y());
+    result(row, 2) = static_cast<float>(facing.x() / facing_norm);
+    result(row, 3) = static_cast<float>(facing.y() / facing_norm);
+    result(row, 4) = light.is_pedestrian ? 1.0F : 0.0F;
+  }
+  return result;
+}
+
+std::vector<std::vector<lanelet::Id>> LaneSegmentContext::get_traffic_light_group_ids(
+  const std::vector<size_t> & light_indices) const
+{
+  std::vector<std::vector<lanelet::Id>> result;
+  result.reserve(light_indices.size());
+  for (const size_t index : light_indices) {
+    result.push_back(lanelet_map_.traffic_lights.at(index).group_ids);
   }
   return result;
 }

@@ -64,32 +64,30 @@ struct LaneSegment
   LineType left_line_type;
   LineType right_line_type;
   std::optional<float> speed_limit_mps{std::nullopt};
-  int64_t turn_direction;
-  int64_t traffic_light_id;
-
-  static constexpr int64_t TURN_DIRECTION_NONE = -1;
-  static constexpr int64_t TURN_DIRECTION_STRAIGHT = 0;
-  static constexpr int64_t TURN_DIRECTION_LEFT = 1;
-  static constexpr int64_t TURN_DIRECTION_RIGHT = 2;
-
-  static constexpr int64_t TRAFFIC_LIGHT_ID_NONE = -1;
 
   LaneSegment(
     const int64_t id, const Polyline & centerline, const Polyline & left_boundary,
     const Polyline & right_boundary, const LineType left_line_type, const LineType right_line_type,
-    const std::optional<float> speed_limit_mps, const int64_t turn_direction,
-    const int64_t traffic_light_id)
+    const std::optional<float> speed_limit_mps)
   : id(id),
     centerline(centerline),
     left_boundary(left_boundary),
     right_boundary(right_boundary),
     left_line_type(left_line_type),
     right_line_type(right_line_type),
-    speed_limit_mps(speed_limit_mps),
-    turn_direction(turn_direction),
-    traffic_light_id(traffic_light_id)
+    speed_limit_mps(speed_limit_mps)
   {
   }
+};
+
+/// One physical traffic light: a line string or polygon that traffic light regulatory elements
+/// refer to.
+struct TrafficLight
+{
+  LanePoint position;         ///< Mean of its points.
+  Eigen::Vector2d facing;     ///< Unit vector the light faces, after the flip check of old maps.
+  bool is_pedestrian{false};  ///< All its groups belong to crosswalks.
+  std::vector<lanelet::Id> group_ids;  ///< Traffic light regulatory elements that refer to it.
 };
 
 struct LaneletMap
@@ -98,6 +96,7 @@ struct LaneletMap
   std::vector<MapPolyline> intersection_areas;
   std::vector<MapPolyline> stop_lines;
   std::vector<MapPolyline> road_borders;
+  std::vector<TrafficLight> traffic_lights;
 };
 
 /**
@@ -113,7 +112,7 @@ struct LaneletMap
  *
  * This class combines the commonly used static parameters (matrix, mappings, and lanelet map)
  * that are determined at initialization time, separate from dynamic per-frame data like
- * transform_matrix and traffic_light_id_map.
+ * transform_matrix.
  */
 class LaneSegmentContext
 {
@@ -173,14 +172,33 @@ public:
     const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
 
   /**
-   * @brief Get (traffic light id, turn_direction) of the given lane segments.
+   * @brief Select traffic lights whose position lies in the lane box of the ego frame.
    *
-   * @param segment_indices Lane segment indices (as used for the lane tensor).
-   * @return One pair per index; traffic light id is
-   *         LaneSegment::TRAFFIC_LIGHT_ID_NONE for segments without a light.
+   * Lights have no same-level check. The nearest lights come first; lights at the same distance
+   * keep the order of their map IDs.
+   *
+   * @param transform_matrix Map-to-ego transform.
+   * @param max_lights Nonnegative maximum number of lights to select.
+   * @return Traffic light indices.
    */
-  std::vector<std::pair<lanelet::Id, int64_t>> get_traffic_light_ids(
-    const std::vector<int64_t> & segment_indices) const;
+  std::vector<size_t> select_traffic_light_indices(
+    const Eigen::Matrix4d & transform_matrix, const int64_t max_lights) const;
+
+  /**
+   * @brief Create the traffic light tensor (max_lights, TRAFFIC_LIGHT_TOKEN_DIM) of selected
+   * lights.
+   *
+   * @param transform_matrix Map-to-ego transform.
+   * @param light_indices Traffic light indices from select_traffic_light_indices.
+   * @param max_lights Nonnegative number of rows of the tensor; unused rows are all zero.
+   */
+  xt::xarray<float> create_traffic_light_tensor(
+    const Eigen::Matrix4d & transform_matrix, const std::vector<size_t> & light_indices,
+    const int64_t max_lights) const;
+
+  /// Traffic light group (regulatory element) IDs of the given lights, one list per index.
+  std::vector<std::vector<lanelet::Id>> get_traffic_light_group_ids(
+    const std::vector<size_t> & light_indices) const;
 
   // Create intersection-area and map-polyline tensor data. Polylines are kept when a point lies
   // within the same ego-frame box as lane segments.
