@@ -12,6 +12,9 @@ from .dimensions import TRAJECTORY_LENGTH
 
 # Ego future normalized per future step with `EGO_TARGET_MEAN` / `EGO_TARGET_SCALE`, the ego training target.
 EGO_FUTURE_TARGET_KEY = "ego_future_target"
+# Turn-indicator history the turn-indicator decoder trains on: the recorded one with its last steps rewritten
+# by `PlannerTurnIndicatorAugmentation`. The trajectory decoder reads the recorded `turn_indicators`.
+TURN_INDICATORS_AUGMENTED_KEY = "turn_indicators_augmented"
 
 # Positions (x, y) of trajectories and map elements, in metres.
 POSITION_SCALE = 50.0

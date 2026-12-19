@@ -5,7 +5,10 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from diffusion_planner.data.constant import POSITION_SCALE
+from diffusion_planner.data.constant import (
+    POSITION_SCALE,
+    TURN_INDICATORS_AUGMENTED_KEY,
+)
 from diffusion_planner.data.dimensions import TRAJECTORY_DIM
 
 from .decoder import TrajectoryDecoder
@@ -94,7 +97,9 @@ class DiffusionPlanner(nn.Module):
             x: Normalized ego target flow state with shape `(B, T, 4)`.
             input_data: Batched planner input tensors, including traffic-light
                 future; with `packed`, a training batch collated into rows (see
-                `diffusion_planner.data.packing`).
+                `diffusion_planner.data.packing`). The trajectory decoder reads
+                the recorded `turn_indicators`, the turn-indicator decoder the
+                augmented `turn_indicators_augmented`.
             time: Flow times with shape `(B,)` or `(B, 1)`.
             packed: Whether to encode only the batch's used scene slots.
 
@@ -110,11 +115,12 @@ class DiffusionPlanner(nn.Module):
             scene,
             scene_mask,
             time,
+            input_data["turn_indicators"],
         )
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"],
+            input_data[TURN_INDICATORS_AUGMENTED_KEY],
             input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
         )
         return trajectory, turn_indicator_logits
@@ -139,7 +145,7 @@ class DiffusionPlanner(nn.Module):
         scene, scene_mask = self.scene_encoder(input_data)
         ego = sample(
             x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, time
+                state, scene, scene_mask, time, input_data["turn_indicators"]
             ),
             initial_state=initial_noise[:, 0],
             num_steps=num_steps,

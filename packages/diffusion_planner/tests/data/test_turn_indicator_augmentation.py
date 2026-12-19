@@ -1,5 +1,6 @@
 import numpy as np
 
+from diffusion_planner.data.constant import TURN_INDICATORS_AUGMENTED_KEY
 from diffusion_planner.data.transforms import PlannerTurnIndicatorAugmentation
 
 
@@ -24,7 +25,8 @@ def test_turns_an_active_tail_off_and_keeps_the_label() -> None:
     lengths = set()
     for _ in range(200):
         output = PlannerTurnIndicatorAugmentation(1.0)(frame)
-        after = output["turn_indicators"]
+        after = output[TURN_INDICATORS_AUGMENTED_KEY]
+        assert np.array_equal(output["turn_indicators"], frame["turn_indicators"])
         lengths.add(_changed_tail(frame["turn_indicators"], after))
         assert after[-1] == 1
         assert np.array_equal(
@@ -38,7 +40,9 @@ def test_turns_a_disabled_tail_to_the_last_active_state() -> None:
     np.random.seed(0)
     frame = _frame([2] * 10 + [1] * 21, 1)
     for _ in range(50):
-        after = PlannerTurnIndicatorAugmentation(1.0)(frame)["turn_indicators"]
+        after = PlannerTurnIndicatorAugmentation(1.0)(frame)[
+            TURN_INDICATORS_AUGMENTED_KEY
+        ]
         assert after[-1] == 2
         assert set(after.tolist()) <= {1.0, 2.0}
 
@@ -48,7 +52,9 @@ def test_turns_an_all_disabled_history_left_or_right() -> None:
     frame = _frame([1] * 31, 1)
     states = set()
     for _ in range(50):
-        after = PlannerTurnIndicatorAugmentation(1.0)(frame)["turn_indicators"]
+        after = PlannerTurnIndicatorAugmentation(1.0)(frame)[
+            TURN_INDICATORS_AUGMENTED_KEY
+        ]
         n = _changed_tail(frame["turn_indicators"], after)
         assert n >= 20
         assert len(set(after[-n:].tolist())) == 1
@@ -58,5 +64,14 @@ def test_turns_an_all_disabled_history_left_or_right() -> None:
 
 def test_leaves_a_missing_current_report() -> None:
     frame = _frame([1] * 30 + [0], 1)
-    after = PlannerTurnIndicatorAugmentation(1.0)(frame)["turn_indicators"]
+    after = PlannerTurnIndicatorAugmentation(1.0)(frame)[TURN_INDICATORS_AUGMENTED_KEY]
     assert np.array_equal(after, frame["turn_indicators"])
+
+
+def test_copies_the_recorded_history_when_not_applied() -> None:
+    frame = _frame([1] * 11 + [3] * 20, 3)
+    output = PlannerTurnIndicatorAugmentation(0.0)(frame)
+    assert np.array_equal(
+        output[TURN_INDICATORS_AUGMENTED_KEY], frame["turn_indicators"]
+    )
+    assert output[TURN_INDICATORS_AUGMENTED_KEY] is not frame["turn_indicators"]

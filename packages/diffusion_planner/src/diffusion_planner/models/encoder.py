@@ -31,6 +31,7 @@ from diffusion_planner.data.dimensions import (
     TRAFFIC_LIGHT_DIM,
     TRAFFIC_LIGHT_FUTURE_LENGTH,
     TRAFFIC_LIGHT_PAST_LENGTH,
+    TURN_INDICATOR_HISTORY_LENGTH,
 )
 from diffusion_planner.data.packing import (
     DISTINCT_INDEX_SUFFIX,
@@ -189,6 +190,30 @@ class FloatVectorSequenceEncoder(nn.Module):
             features = block(features)
         features = self.output(self.norm(features).mean(dim=1))
         return features.reshape(*prefix, features.shape[-1])
+
+
+class TurnIndicatorHistoryEncoder(nn.Module):
+    """Encode the three-second turn-indicator history into one token.
+
+    The history (one report per 0.1 s, the last one current) is one-hot encoded step by step and
+    mixed with per-position weights, so the token tells how long each state has held.
+    """
+
+    def __init__(self, hidden_dim: int, mixer_hidden_dim: int, depth: int) -> None:
+        super().__init__()
+        self.sequence_encoder = OneHotSequenceEncoder(
+            TURN_INDICATOR_HISTORY_LENGTH,
+            4,
+            hidden_dim,
+            mixer_hidden_dim,
+            depth,
+            drop_path_rate=0.0,
+        )
+
+    def forward(self, history: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+        """Encode reports `(B, TURN_INDICATOR_HISTORY_LENGTH)` (0 missing, 1 disabled, 2 left, 3 right) into `(B, H)`."""
+        one_hot = F.one_hot(history.to(torch.long).clamp(0, 3), num_classes=4)
+        return self.sequence_encoder(one_hot.to(dtype))
 
 
 def _mask_invalid(
