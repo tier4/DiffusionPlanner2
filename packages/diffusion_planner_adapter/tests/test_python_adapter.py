@@ -1,5 +1,6 @@
 """Exercise the installed adapter on an authored Lanelet2 map and T4Scene."""
 
+import weakref
 from dataclasses import replace
 
 import numpy as np
@@ -374,6 +375,37 @@ def test_batch_accepts_adjacent_views_of_one_buffer(scene):
     np.testing.assert_array_equal(buffer[2:], expected["ego_shape"])
 
 
+class _FreshViews(dict):
+    """Returns a new view over stable storage on every lookup and records which survive."""
+
+    def __init__(self, storage):
+        super().__init__(storage)
+        self.views = []
+        self.alive_at_lookup = []
+
+    def __getitem__(self, name):
+        self.alive_at_lookup.append(all(view() is not None for view in self.views))
+        view = super().__getitem__(name)[...]
+        self.views.append(weakref.ref(view))
+        return view
+
+
+def test_batch_holds_every_destination_until_it_is_written(scene):
+    builder = SceneInputBuilder(scene.map)
+    expected = builder.build_batch([scene, scene], normalize=False)["tensors"]
+    storage = {
+        name: np.zeros((2, *shape), np.float32) for name, shape in SHAPES.items()
+    }
+    out = _FreshViews(storage)
+    builder.build_batch(
+        [scene, scene], normalize=False, threads=2, out=out, rows=[0, 1]
+    )
+    assert len(out.alive_at_lookup) == len(SHAPES)
+    assert all(out.alive_at_lookup)
+    for name, value in expected.items():
+        np.testing.assert_array_equal(storage[name], value)
+
+
 def test_batch_checks_packed_offsets(scene):
     count = len(scene.timestamps_ns)
     scene.traffic_lights = TrafficLightSequence(
@@ -439,6 +471,16 @@ def test_read_nonzero_mask_bytes_as_missing(scene):
     # The oldest row is a missing startup prefix filled from the first valid row.
     for name, tensor in expected["tensors"].items():
         np.testing.assert_array_equal(output["tensors"][name], tensor)
+
+
+def test_reject_a_fixed_field_with_a_nonzero_mask_byte(scene):
+    builder = SceneInputBuilder(scene.map)
+    flags = np.zeros((4, 4), np.uint8)
+    flags[0, 0] = 2  # NumPy treats any nonzero bool byte as true.
+    origin = np.ma.MaskedArray(np.eye(4), mask=flags.view(bool))
+    moved = replace(scene, map=replace(scene.map, global_origin_3d=origin))
+    with pytest.raises(ValueError, match="global_origin_3d .* missing values"):
+        builder.build(moved, normalize=False)
 
 
 def test_reject_a_value_of_the_wrong_kind(scene):

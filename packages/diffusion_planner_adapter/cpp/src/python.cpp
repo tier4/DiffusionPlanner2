@@ -235,9 +235,12 @@ private:
       return std::nullopt;
     }
     const auto [array, mask] = numeric<double>(value, field);
+    // NumPy treats any nonzero byte of a bool array as true, so read the mask as bytes.
+    const auto * mask_bytes = mask ? reinterpret_cast<const uint8_t *>(mask->data()) : nullptr;
     if (
       !std::equal(shape.begin(), shape.end(), array.shape(), array.shape() + array.ndim()) ||
-      (mask && std::any_of(mask->data(), mask->data() + mask->size(), [](bool v) { return v; }))) {
+      (mask && std::any_of(
+                 mask_bytes, mask_bytes + mask->size(), [](uint8_t byte) { return byte != 0; }))) {
       throw std::invalid_argument(
         std::string(field) + " has an unexpected shape or missing values");
     }
@@ -374,10 +377,12 @@ py::dict batch_to_python(
     throw std::invalid_argument("rows must give one row per Scene");
   }
   py::dict tensors = out.is_none() ? py::dict() : py::reinterpret_borrow<py::dict>(out);
-  // Destination of each tensor: its base pointer, its row length and its row count.
+  // Destination of each tensor: its array, its base pointer, its row length and its row count.
+  // The array is held until the GIL is taken back, so nothing can free the memory being written.
   struct Destination
   {
     std::string name;
+    py::array owner;
     float * data;
     size_t row_size;
     int64_t row_count;
@@ -416,7 +421,7 @@ py::dict batch_to_python(
         }
       }
       destinations.push_back(
-        {name, array.mutable_data(), tensor.size(), array.shape(0),
+        {name, array, array.mutable_data(), tensor.size(), array.shape(0),
          std::vector<size_t>(tensor.shape().begin(), tensor.shape().end())});
     }
   }
