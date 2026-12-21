@@ -235,8 +235,8 @@ raises.
 
 A caller that combines windows of several maps into one batch can pass its own
 arrays: `out` maps every tensor name of the builder to a writable C-contiguous
-`float32` array whose rows have the tensor's shape, and `rows` gives the row of `out`
-for each window. The converter then writes window `i` into row `rows[i]` of each
+`float32` array whose rows have the tensor's shape, no two of them sharing memory, and
+`rows` gives the row of `out` for each window. The converter then writes window `i` into row `rows[i]` of each
 array and returns those arrays as the tensors. Every value written is checked to be
 finite.
 

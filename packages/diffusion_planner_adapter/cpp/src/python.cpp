@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "diffusion_planner_adapter/dimensions.hpp"
+#include "diffusion_planner_adapter/parallel_for.hpp"
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
 
 #include <t4_scene/protobuf/maps.hpp>
@@ -26,13 +27,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <exception>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -362,37 +361,6 @@ private:
   py::object cast_numeric_;
 };
 
-/// Run fn(i) for i in [0, count) on up to `threads` threads: worker k takes k, k + workers, ...
-/// The first exception in index order is rethrown, as a sequential loop would raise it.
-template <typename Fn>
-void parallel_for(const size_t count, const size_t threads, const Fn & fn)
-{
-  std::vector<std::exception_ptr> errors(count);
-  const auto workers = std::max<size_t>(std::min(threads, count), 1);
-  const auto run = [&](const size_t first) {
-    for (auto i = first; i < count; i += workers) {
-      try {
-        fn(i);
-      } catch (...) {
-        errors[i] = std::current_exception();
-      }
-    }
-  };
-  std::vector<std::thread> pool;
-  for (size_t k = 1; k < workers; ++k) {
-    pool.emplace_back(run, k);
-  }
-  run(0);
-  for (auto & worker : pool) {
-    worker.join();
-  }
-  for (const auto & error : errors) {
-    if (error) {
-      std::rethrow_exception(error);
-    }
-  }
-}
-
 /// The windows' outputs as Python values, each tensor checked finite: every tensor as one (N, ...)
 /// float32 array whose row rows[i] holds window i, ego_to_map as (B, 4, 4) and the selected track
 /// ids per window. Without `out`, N = B and the arrays are new; with it, the windows are written
@@ -450,6 +418,27 @@ py::dict batch_to_python(
       destinations.push_back(
         {name, array.mutable_data(), tensor.size(), array.shape(0),
          std::vector<size_t>(tensor.shape().begin(), tensor.shape().end())});
+    }
+  }
+  // Every tensor is written on its own, on any thread, so no two arrays of out may share memory.
+  // Each array is C-contiguous: its memory is the interval [data, data + size). Once sorted by
+  // start, any two overlapping intervals imply that two neighbours overlap.
+  std::vector<std::pair<uintptr_t, const Destination *>> extents;
+  for (const auto & destination : destinations) {
+    if (destination.row_size > 0 && destination.row_count > 0) {
+      extents.emplace_back(reinterpret_cast<uintptr_t>(destination.data), &destination);
+    }
+  }
+  std::sort(extents.begin(), extents.end(), [](const auto & a, const auto & b) {
+    return a.first < b.first;
+  });
+  for (size_t k = 1; k < extents.size(); ++k) {
+    const auto & [start, previous] = extents[k - 1];
+    const auto end =
+      start + static_cast<uintptr_t>(previous->row_count) * previous->row_size * sizeof(float);
+    if (extents[k].first < end) {
+      throw std::invalid_argument(
+        "out[" + previous->name + "] and out[" + extents[k].second->name + "] share memory");
     }
   }
   if (!destinations.empty()) {

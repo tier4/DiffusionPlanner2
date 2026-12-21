@@ -342,6 +342,38 @@ def test_batch_rejects_a_mismatched_destination(scene, change, message):
         builder.build_batch([scene], normalize=False, threads=0)
 
 
+@pytest.mark.parametrize(
+    ("goal_rows", "ego_shape_rows"),
+    [
+        (slice(0, 2), slice(1, 3)),
+        (slice(1, 3), slice(0, 2)),
+        (slice(0, 2), slice(0, 2)),
+    ],
+)
+def test_batch_rejects_destinations_that_share_memory(scene, goal_rows, ego_shape_rows):
+    builder = SceneInputBuilder(scene.map)
+    out = {name: np.zeros((2, *shape), np.float32) for name, shape in SHAPES.items()}
+    buffer = np.zeros((3, 4), np.float32)
+    out["goal_pose"], out["ego_shape"] = buffer[goal_rows], buffer[ego_shape_rows]
+    with pytest.raises(ValueError, match="share memory"):
+        builder.build_batch(
+            [scene, scene], normalize=False, threads=2, out=out, rows=[0, 1]
+        )
+
+
+def test_batch_accepts_adjacent_views_of_one_buffer(scene):
+    builder = SceneInputBuilder(scene.map)
+    expected = builder.build_batch([scene, scene], normalize=False)["tensors"]
+    out = {name: np.zeros((2, *shape), np.float32) for name, shape in SHAPES.items()}
+    buffer = np.zeros((4, 4), np.float32)
+    out["goal_pose"], out["ego_shape"] = buffer[:2], buffer[2:]
+    builder.build_batch(
+        [scene, scene], normalize=False, threads=2, out=out, rows=[0, 1]
+    )
+    np.testing.assert_array_equal(buffer[:2], expected["goal_pose"])
+    np.testing.assert_array_equal(buffer[2:], expected["ego_shape"])
+
+
 def test_batch_checks_packed_offsets(scene):
     count = len(scene.timestamps_ns)
     scene.traffic_lights = TrafficLightSequence(
