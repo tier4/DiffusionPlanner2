@@ -28,14 +28,10 @@ inline constexpr int64_t POINTS_PER_SEGMENT = 20;
 inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
 inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
 inline constexpr int64_t POINTS_PER_ROAD_BORDER = 20;
-// Traffic-light tokens: one per physical traffic light of the map, the nearest lights inside the
-// lane box of the ego frame first. Unused slots are all zero.
 inline constexpr int64_t NUM_TRAFFIC_LIGHT_TOKENS = 64;
-// Traffic light: x, y in the ego frame, cos, sin of the direction the light faces, and 1 for a
-// pedestrian light (all its groups belong to crosswalks).
+// x, y, cos, sin of the facing, pedestrian flag
 inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_DIM = 5;
-// Traffic-light state: green, amber, red or unknown circle (exactly one is set), then the green
-// left, up and right arrows.
+// green, amber, red, unknown circle, then green left, up, right arrows
 inline constexpr int64_t TRAFFIC_LIGHT_DIM = 7;
 
 inline constexpr int64_t EGO_AGENT_PAST_IDX_X = 0;

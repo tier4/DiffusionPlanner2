@@ -376,7 +376,6 @@ class LaneEncoder(nn.Module):
         self.speed_limit_encoder = FloatVectorEncoder(1, hidden_dim)
         self.unknown_speed_embedding = nn.Parameter(torch.empty(hidden_dim))
         self.element_embedding = _element_embedding(hidden_dim)
-        self.drop_path_rate = drop_path_rate
         nn.init.normal_(self.unknown_speed_embedding, std=0.02)
 
     def forward(
@@ -408,12 +407,7 @@ class LaneEncoder(nn.Module):
 
 
 class TrafficLightEncoder(nn.Module):
-    """Encode traffic lights: one token per physical light.
-
-    A token holds where the light is, which way it faces, whether it is a pedestrian
-    light, and its states (past, and the future the caller provides). It has no link to
-    a lane: the model reads from the route and the geometry which light applies.
-    """
+    """Encode traffic lights, one token per physical light."""
 
     def __init__(
         self,
@@ -424,7 +418,6 @@ class TrafficLightEncoder(nn.Module):
     ) -> None:
         super().__init__()
         self.pose_encoder = FloatVectorEncoder(TRAFFIC_LIGHT_POSE_DIM, hidden_dim)
-        # The pedestrian flag as a one-hot vector: vehicle light, pedestrian light.
         self.pedestrian_flag_encoder = OneHotEncoder(2, hidden_dim)
         self.past_encoder = OneHotSequenceEncoder(
             TRAFFIC_LIGHT_PAST_LENGTH,
@@ -454,8 +447,7 @@ class TrafficLightEncoder(nn.Module):
         """Encode traffic lights.
 
         Args:
-            traffic_lights: Normalized x, y, the cos and sin of the facing and the
-                pedestrian flag, with shape `(B, N, 5)`; unused slots are zero.
+            traffic_lights: Normalized poses and pedestrian flags `(B, N, 5)`.
             traffic_light_past: Past states with shape `(B, N, T_past, 7)`, or
                 `DistinctSequences` (values `(U, T_past, 7)`, row_index `(N,)`).
             traffic_light_future: Future states with shape `(B, N, T_future, 7)`,

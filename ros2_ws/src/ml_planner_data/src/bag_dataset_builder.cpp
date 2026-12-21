@@ -77,8 +77,6 @@ FrameDataResult create_frame_data(BagFrameReader &reader, const MapData &map,
     input_output.tensors[key] = std::move(value);
   }
 
-  // Traffic lights: one token per physical light, in place of the lanes' light
-  // states of the shared input builder.
   input_output.tensors.erase("lane_traffic_light_past");
   input_output.tensors.erase("lane_traffic_light_future");
   preprocess::TensorMapResult light_result =

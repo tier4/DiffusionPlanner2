@@ -528,7 +528,7 @@ class TrafficLightEncoderTest(unittest.TestCase):
         lights = torch.zeros(2, 3, TRAFFIC_LIGHT_TOKEN_DIM, requires_grad=True)
         with torch.no_grad():
             # 20 m ahead, 3 m to the left, facing back to the ego, a vehicle light.
-            lights[0, 0] = torch.tensor([0.2, 0.03, -1.0, 0.0, 0.0])
+            lights[0, 0] = torch.tensor([0.4, 0.06, -1.0, 0.0, 0.0])
         past = torch.zeros(2, 3, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM)
         past[0, 0, :, 2] = 1.0
         future = torch.zeros(2, 3, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM)

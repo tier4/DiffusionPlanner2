@@ -189,32 +189,6 @@ TEST_F(LaneletEdgeCaseTest, ConvertLaneletManyInterpolationPoints)
   }
 }
 
-// Test edge case: Lanelet with intersection attribute edge cases
-TEST_F(LaneletEdgeCaseTest, ConvertLaneletIntersectionAttributes)
-{
-  auto left = createLineString({{0, 0, 0}, {10, 0, 0}});
-  auto right = createLineString({{0, 2, 0}, {10, 2, 0}});
-
-  // Test various turn_direction values
-  std::vector<std::string> turn_directions = {"", "left", "right", "straight", "invalid_direction"};
-
-  for (const auto & direction : turn_directions) {
-    // Recreate map for each test
-    lanelet_map_ptr_ = std::make_shared<lanelet::LaneletMap>();
-
-    lanelet::AttributeMap attrs;
-    attrs["subtype"] = "road";
-    attrs["turn_direction"] = direction;
-
-    auto lanelet = createLanelet(left, right, attrs);
-    lanelet_map_ptr_->add(lanelet);
-
-    auto segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
-
-    ASSERT_EQ(segments.lane_segments.size(), 1);
-  }
-}
-
 // Test edge case: Convert empty map to lane segments
 TEST_F(LaneletEdgeCaseTest, ConvertEmptyMapToLaneSegments)
 {

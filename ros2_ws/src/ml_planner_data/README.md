@@ -76,8 +76,8 @@ uv run python scripts/dataset/create_h5_dataset.py \
 
 `FrameReader` owns one bag reader and one map context. Request frames in
 nondecreasing timestamp order; create a new reader to rewind or change bags.
-It shares the training input/label builder (traffic-light tokens included) and
-native map loader.
+It builds the same tensors as `create_frame_data`, traffic-light tokens
+included, with the shared native map loader.
 
 ```python
 param = mpd.DatasetBuilderParam()

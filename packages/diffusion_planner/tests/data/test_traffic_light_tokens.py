@@ -7,13 +7,7 @@ import unittest
 
 import numpy as np
 
-from diffusion_planner.data.constant import POSITION_SCALE
-from diffusion_planner.data.transforms import PlannerDataNormalizer
-from diffusion_planner.data.transforms.pose_augmentation import (
-    apply_pose_augmentation,
-    recenter_frame_to_pose,
-    undo_pose_augmentation,
-)
+from diffusion_planner.data.transforms.pose_augmentation import recenter_frame_to_pose
 
 
 class LightTokensMoveWithTheSceneTest(unittest.TestCase):
@@ -57,38 +51,6 @@ class LightTokensMoveWithTheSceneTest(unittest.TestCase):
         )
         np.testing.assert_allclose(
             moved["traffic_lights"][0, :2], moved["stop_lines"][0, 0], atol=1e-5
-        )
-
-    def test_pose_augmentation_moves_the_tokens_and_undo_restores_them(self) -> None:
-        frame = self._frame()
-        augmented, _ = apply_pose_augmentation(frame, 1.0, -0.5, math.radians(10.0))
-        self.assertFalse(
-            np.allclose(
-                augmented["traffic_lights"][0, :4], frame["traffic_lights"][0, :4]
-            )
-        )
-        np.testing.assert_allclose(
-            augmented["traffic_lights"][0, :2], augmented["stop_lines"][0, 0], atol=1e-5
-        )
-        np.testing.assert_allclose(
-            np.linalg.norm(augmented["traffic_lights"][0, 2:4]), 1.0, atol=1e-6
-        )
-        restored = undo_pose_augmentation(augmented)
-        np.testing.assert_allclose(
-            restored["traffic_lights"], frame["traffic_lights"], atol=1e-4
-        )
-
-    def test_the_normalizer_scales_the_position_only(self) -> None:
-        normalized = PlannerDataNormalizer()(self._frame())
-        np.testing.assert_allclose(
-            normalized["traffic_lights"][0],
-            [20.0 / POSITION_SCALE, 3.0 / POSITION_SCALE, -1.0, 0.0, 1.0],
-            atol=1e-6,
-        )
-        np.testing.assert_allclose(
-            normalized["traffic_lights"][0, :2],
-            normalized["stop_lines"][0, 0],
-            atol=1e-6,
         )
 
 

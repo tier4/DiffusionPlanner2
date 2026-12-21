@@ -135,7 +135,7 @@ def create_lane_traces(
     if options.show_speed_limits:
         traces.extend(_create_speed_limit_trace(frame, "lanes", lanes, "lanes"))
     if options.show_traffic_lights:
-        traces.extend(_create_traffic_light_traces(frame, "lanes"))
+        traces.extend(_create_traffic_light_traces(frame))
 
     traces.extend(_route_waypoint_traces(frame["route_waypoints"], style))
     return traces
@@ -181,9 +181,7 @@ def _create_speed_limit_trace(
     ]
 
 
-def _create_traffic_light_traces(
-    frame: FrameData, legendgroup: str
-) -> list[BaseTraceType]:
+def _create_traffic_light_traces(frame: FrameData) -> list[BaseTraceType]:
     """Draw each traffic-light token at its position, colored by its current state."""
     lights = frame.get("traffic_lights")
     traffic = frame.get("traffic_light_past")
@@ -216,7 +214,7 @@ def _create_traffic_light_traces(
                     ],
                 },
                 name=name,
-                legendgroup=f"{legendgroup}-traffic",
+                legendgroup="lanes-traffic",
                 hovertemplate=(
                     f"{name}<br>traffic_lights index=%{{customdata}}"
                     "<br>x=%{x:.2f} m<br>y=%{y:.2f} m<extra></extra>"

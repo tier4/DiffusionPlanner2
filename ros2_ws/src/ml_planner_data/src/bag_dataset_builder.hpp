@@ -60,14 +60,8 @@ struct MapData {
 /** Load the lanelet2 map at map_path (see load_map) and build its MapData. */
 MapData load_map_data(const std::string &map_path);
 
-/**
- * @brief Build every input and label tensor of one frame.
- *
- * The inputs come from the shared input builder, except the traffic lights:
- * its lanes' light states ("lane_traffic_light_past",
- * "lane_traffic_light_future") are left out, and the traffic-light tokens
- * ("traffic_lights", "traffic_light_past", "traffic_light_future") are added.
- */
+/** Inputs and labels of one frame; light tokens replace the input builder's
+ * lane light states. */
 FrameDataResult create_frame_data(BagFrameReader &reader, const MapData &map,
                                   int64_t frame_time_ns,
                                   const VehicleSpec &vehicle_spec,

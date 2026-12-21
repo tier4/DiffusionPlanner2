@@ -146,9 +146,10 @@ lights inside the planner's map box in the ego frame (150 m ahead, 50 m behind, 
 to each side), nearest first, at most 64; unused slots are all-zero.
 
 `traffic_lights` is `[x, y, cos, sin, pedestrian]`: the position in the ego frame in
-metres, the direction the light faces, and 1 for a light that belongs only to
-crosswalks. The facing comes from the point order of the light line (start = left end
-seen from the front); a light that faces away from all its lanelets is flipped.
+metres, the direction the light faces, and 1 when every group that refers to the light
+has a crosswalk lanelet. The facing comes from the point order of the light line
+(start = left end seen from the front); a light that faces away from all its lanelets
+is flipped.
 
 The final dimension of `traffic_light_past` and `traffic_light_future` is:
 

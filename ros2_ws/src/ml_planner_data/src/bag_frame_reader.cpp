@@ -189,8 +189,7 @@ preprocess::TensorMapResult BagFrameReader::create_traffic_light_token_data(
       static_cast<double>(num_future_steps) * constants::PREDICTION_TIME_STEP_S;
   ensure_read_until(frame_sec + horizon_s);
 
-  // Ego frame at frame_time: the newest odometry at or before the frame,
-  // identical to the input builder.
+  // Same ego pose as the input builder.
   const auto ego_history = window_of(ego_buffer_, frame_sec);
   if (ego_history.empty()) {
     return tl::unexpected(
@@ -200,8 +199,6 @@ preprocess::TensorMapResult BagFrameReader::create_traffic_light_token_data(
   const Eigen::Matrix4d map_to_ego_transform =
       utils::inverse(utils::pose_to_matrix4d(ego_history.back().pose.pose));
 
-  // One window for the past and the recorded future: the buffer keeps the
-  // messages from before the first past grid time to the end of the horizon.
   const double cutoff_sec = frame_sec + horizon_s + LOOKAHEAD_MARGIN_S;
   TrafficLightTokens tokens = create_traffic_light_tokens(
       light_table, window_of(traffic_signals_buffer_, cutoff_sec),

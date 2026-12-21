@@ -20,8 +20,6 @@ NUM_ROUTE_TOKENS = NUM_ROUTE_WAYPOINTS // ROUTE_WAYPOINT_GROUP
 NUM_INTERSECTION_AREAS = 10
 NUM_STOP_LINES = 30
 NUM_ROAD_BORDERS = 30
-# Traffic-light tokens: the nearest lights inside the map box of a frame (150 m ahead,
-# 50 m behind, 100 m to each side), see ml_planner_data's traffic_light_tokens.cpp.
 NUM_TRAFFIC_LIGHT_TOKENS = 64
 
 TRAJECTORY_DIM = 4
@@ -30,13 +28,11 @@ LANE_GEOMETRY_DIM = 4
 # Route waypoint: x, y, cos, sin of the route direction; all zero beyond the end of the route.
 ROUTE_WAYPOINT_DIM = 4
 LANE_TYPE_DIM = 20
-# Traffic light: x, y, cos, sin of the direction the light faces (the pose), then the
-# pedestrian flag, 1 for a pedestrian light.
+# Traffic light token: x, y, cos, sin of the facing, pedestrian flag.
 TRAFFIC_LIGHT_TOKEN_DIM = 5
 TRAFFIC_LIGHT_POSE_DIM = 4
 TRAFFIC_LIGHT_PEDESTRIAN_INDEX = 4
-# Traffic-light state: green, amber, red or unknown circle (exactly one is set), then
-# the green left, up and right arrows.
+# Light state: green, amber, red, unknown circle, green left, up, right arrow.
 TRAFFIC_LIGHT_DIM = 7
 TRAFFIC_LIGHT_UNKNOWN_INDEX = 3
 AGENT_POSE_DIM = 4

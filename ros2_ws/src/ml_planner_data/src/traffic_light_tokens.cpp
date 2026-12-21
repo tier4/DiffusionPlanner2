@@ -44,7 +44,7 @@ constexpr double DRIVING_DIRECTION_LOOKAHEAD_M =
     5.0; // length the driving direction is taken over
 constexpr double FLIP_THRESHOLD =
     -0.5; // a light this far against its lanelets is flipped
-constexpr int64_t STAMP_TOLERANCE_NS = 1000; // node: stamp_tolerance_s = 1e-6
+constexpr int64_t STAMP_TOLERANCE_NS = 1000; // input builder's 1e-6 s
 constexpr uint8_t NO_REPORT = 255;
 
 // Points of a line string in the order stored in the map file (an inverted view
@@ -88,7 +88,7 @@ std::vector<double> arc_length(const Points &points) {
   return s;
 }
 
-// numpy.interp of one value on (xp, fp)
+// Linear interpolation, clamped at the ends.
 Eigen::Vector3d interpolate(const std::vector<double> &xp, const Points &fp,
                             const double x) {
   if (x <= xp.front()) {
@@ -275,8 +275,8 @@ TrafficLightTokenTable build_traffic_light_token_table(
       z_sum += point.z();
     }
     // Point order of a light line: start = left end, end = right end, seen from
-    // the front (Vector Map spec vm-04-02), so with d = end - start the light
-    // faces (d_y, -d_x).
+    // the front (Autoware Vector Map spec vm-04-02), so with d = end - start
+    // the light faces (d_y, -d_x).
     const Eigen::Vector2d d =
         light.points.back().head<2>() - light.points.front().head<2>();
     Eigen::Vector2d facing = unit(Eigen::Vector2d(d.y(), -d.x()));
@@ -349,9 +349,9 @@ TrafficLightTokenTable build_traffic_light_token_table(
 }
 
 namespace {
-// State byte of one group report. The circle with the highest confidence gives
-// the colour; no circle means unknown. Green left / up / right arrows add their
-// bits. Other arrow shapes and the lamp status are not read.
+// State byte of one group report. The most confident coloured circle, else a
+// coloured element of unknown shape, gives the colour; green left / up / right
+// arrows add their bits. Other arrow shapes and the lamp status are not read.
 uint8_t reduce_traffic_light_elements(
     const std::vector<TrafficLightElement> &elements) {
   const auto has_colour = [](const TrafficLightElement &element) {

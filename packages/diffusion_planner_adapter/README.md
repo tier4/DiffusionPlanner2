@@ -2,7 +2,8 @@
 
 Convert a T4Scene decision window to the 17 unbatched `float32` features for the
 Diffusion Planner 7.0 vehicle model, including `route_waypoints`, four-value lane
-boundary points and one token per physical traffic light. Use a 0.1 s grid with the current ego pose and at least 30
+boundary points and one token per physical traffic light. Use a 0.1 s grid with
+the current ego pose and at least 30
 history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
 goal. The prepared map must contain usable geometry for at least one preferred
@@ -307,7 +308,7 @@ node defaults to `"ego_start"`.
 
 Supply a T4Scene window whose observations have already been resampled onto the
 model's 0.1 s grid. `traffic_lights` holds the 64 nearest physical lights of the
-map inside the lane box (the line strings or polygons that traffic light
+map inside the map box (the line strings or polygons that traffic light
 regulatory elements refer to): x, y and the direction the light faces in the ego
 frame, and whether it is a pedestrian light. In each row, a light's state comes
 from the traffic-light groups that refer to it: the known group states when they

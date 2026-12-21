@@ -88,13 +88,7 @@ public:
       const rclcpp::Time &frame_time, const LabelBuilderParams &params,
       const std::vector<preprocess::SelectedAgent> &selected_agents);
 
-  /**
-   * @brief Build the traffic-light tokens of the given frame time:
-   * "traffic_lights" (NUM_TRAFFIC_LIGHT_TOKENS, 5), "traffic_light_past"
-   * (NUM_TRAFFIC_LIGHT_TOKENS, INPUT_T_WITH_CURRENT, 7) and the recorded
-   * "traffic_light_future" (NUM_TRAFFIC_LIGHT_TOKENS, num_future_steps, 7).
-   * Unused slots are all zero.
-   */
+  /** Traffic-light tokens of one frame (see create_traffic_light_tokens). */
   preprocess::TensorMapResult
   create_traffic_light_token_data(const rclcpp::Time &frame_time,
                                   const TrafficLightTokenTable &light_table,

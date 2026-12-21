@@ -14,10 +14,6 @@
 
 // Traffic-light tokens: one token per physical traffic light of the map, in
 // place of the lanes' light states of the shared input builder.
-//
-// The ROS 2 node package (autoware_ml_planner) does not build these tokens yet,
-// so the builder lives here. When the node builds the past states, move the
-// builder there and keep only the recorded future here.
 
 #ifndef ML_PLANNER_DATA__SRC__TRAFFIC_LIGHT_TOKENS_HPP_
 #define ML_PLANNER_DATA__SRC__TRAFFIC_LIGHT_TOKENS_HPP_
@@ -42,8 +38,7 @@ namespace autoware::ml_planner::data {
 inline constexpr int64_t NUM_TRAFFIC_LIGHT_TOKENS = 64;
 // x, y in the ego frame [m], facing cos, sin in the ego frame, pedestrian flag
 inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_DIM = 5;
-// green circle, amber circle, red circle, unknown, green left arrow, green up
-// arrow, green right arrow
+// green, amber, red, unknown circle, then green left, up, right arrows
 inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_STATE_DIM = 7;
 
 // One state byte: bit c is channel c of the model input.
@@ -59,12 +54,10 @@ inline constexpr uint8_t ARROW_RIGHT = 1U << 6;
 
 /// One physical light of the map.
 struct TrafficLightTokenEntry {
-  Eigen::Vector3d position; ///< Mean of the line string points, map frame.
-  Eigen::Vector2d facing; ///< Unit vector the light faces, map frame (after the
-                          ///< flip check).
-  bool is_pedestrian{false}; ///< All groups of the light belong to a crosswalk.
-  std::vector<int64_t>
-      group_ids; ///< Traffic light regulatory elements that refer to it.
+  Eigen::Vector3d position;       ///< Mean of its points, map frame.
+  Eigen::Vector2d facing;         ///< Unit facing, map frame.
+  bool is_pedestrian{false};      ///< Every group has a crosswalk lanelet.
+  std::vector<int64_t> group_ids; ///< Groups that refer to it.
 };
 
 /// All physical lights of one map, sorted by id.
@@ -72,43 +65,25 @@ struct TrafficLightTokenTable {
   std::vector<TrafficLightTokenEntry> lights;
 };
 
-/// The tokens of one frame.
+/// Tokens of one frame: lights (N, 5) in metres, past (N, T_past, 7) and
+/// recorded future (N, T_future, 7) states as 0 / 1.
 struct TrafficLightTokens {
-  /// (NUM_TRAFFIC_LIGHT_TOKENS, TRAFFIC_LIGHT_TOKEN_DIM), x and y in metres
-  /// (not normalized).
   xt::xarray<float> lights;
-  /// (NUM_TRAFFIC_LIGHT_TOKENS, num_past_steps, TRAFFIC_LIGHT_TOKEN_STATE_DIM),
-  /// 0 / 1.
   xt::xarray<float> past;
-  /// (NUM_TRAFFIC_LIGHT_TOKENS, num_future_steps,
-  /// TRAFFIC_LIGHT_TOKEN_STATE_DIM), 0 / 1: the recorded states after the frame
-  /// time.
   xt::xarray<float> future;
 };
 
-/**
- * @brief Read every physical traffic light of the map (once per map).
- */
+/** Read every physical traffic light of the map (once per map). */
 TrafficLightTokenTable build_traffic_light_token_table(
     const std::shared_ptr<const lanelet::LaneletMap> &lanelet_map_ptr);
 
 /**
  * @brief Build the tokens of one frame.
  *
- * Lights inside the map box of the ego frame (LANE_MASK_FORWARD_M ahead,
- * LANE_MASK_BACKWARD_M behind, LANE_MASK_RANGE_M to each side), nearest first,
- * at most NUM_TRAFFIC_LIGHT_TOKENS, no height filter. The state of a light at
- * each grid time is merged from the reports of its groups: all known reports
- * equal -> that state, otherwise unknown. A report is valid at a grid time when
- * it is the newest one at or before it and not older than timeout_s.
- *
  * Past grid: current_time - (num_past_steps - 1 - t) * time_step_s, so the last
- * step is the frame time. Future grid: current_time + (t + 1) * time_step_s,
- * read from the messages after the frame time (the recorded future, a training
- * label that is also a model input).
- *
- * @param traffic_signals_msgs Messages from timeout_s before the first past
- * grid time to the last future grid time.
+ * step is the frame time. Future grid: current_time + (t + 1) * time_step_s.
+ * traffic_signals_msgs must cover timeout_s before the first past grid time to
+ * the last future grid time.
  */
 TrafficLightTokens create_traffic_light_tokens(
     const TrafficLightTokenTable &table,

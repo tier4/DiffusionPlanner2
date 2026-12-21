@@ -80,13 +80,12 @@ struct LaneSegment
   }
 };
 
-/// One physical traffic light: a line string or polygon that traffic light regulatory elements
-/// refer to.
+/// A physical traffic light: a line string or polygon that light groups refer to.
 struct TrafficLight
 {
   LanePoint position;         ///< Mean of its points.
   Eigen::Vector2d facing;     ///< Unit vector the light faces, after the flip check of old maps.
-  bool is_pedestrian{false};  ///< All its groups belong to crosswalks.
+  bool is_pedestrian{false};  ///< Every group has a crosswalk lanelet.
   std::vector<lanelet::Id> group_ids;  ///< Traffic light regulatory elements that refer to it.
 };
 
@@ -172,10 +171,7 @@ public:
     const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
 
   /**
-   * @brief Select traffic lights whose position lies in the lane box of the ego frame.
-   *
-   * Lights have no same-level check. The nearest lights come first; lights at the same distance
-   * keep the order of their map IDs.
+   * @brief Select lights in the map box, nearest first (ties by map ID); no same-level check.
    *
    * @param transform_matrix Map-to-ego transform.
    * @param max_lights Nonnegative maximum number of lights to select.
@@ -185,8 +181,7 @@ public:
     const Eigen::Matrix4d & transform_matrix, const int64_t max_lights) const;
 
   /**
-   * @brief Create the traffic light tensor (max_lights, TRAFFIC_LIGHT_TOKEN_DIM) of selected
-   * lights.
+   * @brief Create the (max_lights, TRAFFIC_LIGHT_TOKEN_DIM) tensor of the selected lights.
    *
    * @param transform_matrix Map-to-ego transform.
    * @param light_indices Traffic light indices from select_traffic_light_indices.

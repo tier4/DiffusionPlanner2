@@ -102,7 +102,7 @@ std::vector<double> arc_length(const Points & points)
   return s;
 }
 
-// numpy.interp of one value on (xp, fp)
+// Linear interpolation, clamped at the ends.
 Eigen::Vector3d interpolate(const std::vector<double> & xp, const Points & fp, const double x)
 {
   if (x <= xp.front()) {
