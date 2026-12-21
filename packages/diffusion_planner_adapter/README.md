@@ -226,8 +226,25 @@ context. It does not compare the resource with the geometry, so the caller suppl
 both from the same map entry.
 
 Use `builder.build_batch(windows, normalize=True)` to process several windows that share this
-map. It returns one result per window in input order. The native converter
-assembles the batch with the Python GIL released.
+map. It returns the batch in input order: every tensor as one `(B, ...)` array,
+`ego_to_map` as `(B, 4, 4)` and the selected track ids as one list per window. The
+native converter validates and builds the windows with the Python GIL released, on
+`threads` native threads (default 1). Each window is built on its own, so the result
+does not depend on `threads`; when windows fail, the first failing one in input order
+raises.
+
+A caller that combines windows of several maps into one batch can pass its own
+arrays: `out` maps every tensor name of the builder to a writable C-contiguous
+`float32` array whose rows have the tensor's shape, no two of them sharing memory, and
+`rows` gives the row of `out` for each window. The converter then writes window `i` into row `rows[i]` of each
+array and returns those arrays as the tensors. Every value written is checked to be
+finite.
+
+```python
+batch = {name: np.empty((len(windows), *shape), np.float32) for name, shape in shapes.items()}
+for builder, indices in groups:  # one builder per map
+    builder.build_batch([windows[i] for i in indices], normalize=True, out=batch, rows=indices)
+```
 
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
@@ -237,7 +254,9 @@ masked arrays, or anything else `numpy.asarray` accepts. This includes CPU Torch
 tensors of a NumPy dtype, but not tensors that require grad or use `bfloat16`:
 call `detach()` or convert the dtype first. As in the SDK encoder, a column of
 another dtype is cast only when the cast is exact, and masked elements are stored
-as zero. Other values raise `ValueError`.
+as zero. Other values raise `ValueError`. A NumPy array, or the data of a masked
+array, that already has the field's dtype is copied without a Python call, and so is
+a `float32` array for a `float64` field; other columns go through the SDK's exact cast.
 
 The native side reads only the fields that the converter or the SDK's C++
 validation uses: the timestamps, current index, goal and registration, ego,
