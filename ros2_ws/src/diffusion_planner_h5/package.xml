@@ -12,7 +12,7 @@
   <depend>diffusion_planner_adapter</depend>
   <depend>lanelet2_io</depend>
   <depend>lanelet2_projection</depend>
-  <depend>libpugixml-dev</depend>
+  <depend>pugixml-dev</depend>
   <depend>yaml_cpp_vendor</depend>
   <depend>t4scene_generation</depend>
   <build_depend>pybind11_vendor</build_depend>
