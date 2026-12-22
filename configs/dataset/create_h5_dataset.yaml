@@ -40,9 +40,9 @@ neighbor_observation_timeout_s: 0.3
 # "ego_start" (ego position). Match the ml_planner node's route_type parameter.
 route_type: segment_start
 # true enlarges the tracked car, truck and bus boxes of every bag under root to Perception's Big
-# Bounding Box, which covers the mirrors (ml_planner_data.BIG_BOUNDING_BOX). Give it only when all
-# the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
-# recorded.
+# Bounding Box, which covers the mirrors (ml_planner_data.BIG_BOUNDING_BOX). Give it only when no
+# bag's boxes already cover the mirrors (those would grow twice); when only some do, use
+# agent_box_offsets_json. false leaves the boxes as recorded.
 big_bounding_box: false
 # Optional, instead of big_bounding_box: a json of each bag's enlargement, keyed by the bag's path
 # relative to root, with the fields of ml_planner_data.BIG_BOUNDING_BOX (metres, not negative):
