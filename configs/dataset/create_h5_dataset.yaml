@@ -44,6 +44,14 @@ route_type: segment_start
 # the bags were recorded before that change, or their boxes grow twice. false leaves the boxes as
 # recorded.
 big_bounding_box: false
+# Optional, instead of big_bounding_box: a json of each bag's enlargement, keyed by the bag's path
+# relative to root, with the fields of ml_planner_data.BIG_BOUNDING_BOX (metres, not negative):
+# {"<bag>": {"agent_width_offsets": {"car": m, "truck": m, "bus": m},
+#            "agent_front_extensions": {"car": m, "truck": m, "bus": m}}}.
+# Every bag converted (after limit) needs an entry; others are ignored. A root that is one bag is
+# keyed by the bag's directory name. A reused H5 keeps the values it was made with (overwrite=true
+# applies new ones).
+agent_box_offsets_json: null
 
 topic_drop_thresholds:
   kinematic_state: 0.1
