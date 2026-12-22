@@ -41,7 +41,7 @@ struct DatasetBuilderParam {
   TopicDropThresholds topic_drop_thresholds{};
   double traffic_light_timeout_s{0.2};
   // Where the route waypoints start along the route centerline.
-  preprocess::RouteType route_type{preprocess::RouteType::SegmentStart};
+  preprocess::RouteType route_type{preprocess::RouteType::EgoStart};
   double neighbor_observation_timeout_s{0.3};
   int64_t num_future_steps{autoware::ml_planner::OUTPUT_T};
   // CAR, TRUCK and BUS, as in BagFrameReader.
