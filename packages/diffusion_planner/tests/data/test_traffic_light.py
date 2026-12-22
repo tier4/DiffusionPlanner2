@@ -26,12 +26,14 @@ def _states(*indices: int) -> np.ndarray:
 class FillUnknownTrafficLightFuturesTest(unittest.TestCase):
     def _fill(self, past: np.ndarray, future: np.ndarray) -> np.ndarray:
         frame = {
-            "traffic_light_past": past[None],
-            "traffic_light_future": future[None],
+            "traffic_light_states_past": past[None],
+            "traffic_light_states_future": future[None],
         }
         filled = fill_unknown_traffic_light_futures(frame)
-        self.assertIs(filled["traffic_light_past"], frame["traffic_light_past"])
-        result = filled["traffic_light_future"]
+        self.assertIs(
+            filled["traffic_light_states_past"], frame["traffic_light_states_past"]
+        )
+        result = filled["traffic_light_states_future"]
         self.assertEqual(result.shape, future[None].shape)
         self.assertEqual(result.dtype, future.dtype)
         return result[0]
@@ -67,14 +69,14 @@ class FillUnknownTrafficLightFuturesTest(unittest.TestCase):
             )
         )
         frame = {
-            "traffic_light_past": past,
-            "traffic_light_future": future,
+            "traffic_light_states_past": past,
+            "traffic_light_states_future": future,
         }
 
         filled = fill_unknown_traffic_light_futures(frame)
 
         np.testing.assert_array_equal(
-            filled["traffic_light_future"],
+            filled["traffic_light_states_future"],
             np.stack(
                 (
                     _states(GREEN_INDEX, RED_INDEX),

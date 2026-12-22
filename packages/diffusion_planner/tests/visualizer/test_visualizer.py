@@ -40,8 +40,8 @@ def make_frame() -> dict[str, np.ndarray]:
     road_borders[0] = [[-2.0, -5.0], [0.0, -5.0], [2.0, -5.0]]
 
     # One red light that faces the ego; the second slot is unused.
-    traffic_lights = np.zeros((2, 5), dtype=np.float32)
-    traffic_lights[0] = [8.0, 3.0, -1.0, 0.0, 0.0]
+    traffic_light_poses = np.zeros((2, 5), dtype=np.float32)
+    traffic_light_poses[0] = [8.0, 3.0, -1.0, 0.0, 0.0]
     traffic = np.zeros((2, 3, 7), dtype=np.float32)
     traffic[0, -1, 2] = 1.0
 
@@ -63,8 +63,8 @@ def make_frame() -> dict[str, np.ndarray]:
             ],
             dtype=np.float32,
         ),
-        "traffic_lights": traffic_lights,
-        "traffic_light_past": traffic,
+        "traffic_light_poses": traffic_light_poses,
+        "traffic_light_states_past": traffic,
         "intersection_area": intersection_area,
         "stop_lines": stop_lines,
         "road_borders": road_borders,

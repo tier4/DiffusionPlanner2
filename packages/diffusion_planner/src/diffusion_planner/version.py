@@ -15,8 +15,8 @@ DATASET_FORMAT_VERSION = 8
 # changes their shapes, so older shards do not load. Version 7 stores the lane points as the left
 # and right boundary points (4 values) instead of the centerline and the boundary offsets (6
 # values), and the route as route_waypoints instead of the route lanelet tensors.
-# Version 8 stores the traffic lights as one token per physical light (traffic_lights,
-# traffic_light_past, traffic_light_future) instead of the lanes' light states.
+# Version 8 stores the traffic lights as one token per physical light (traffic_light_poses,
+# traffic_light_states_past, traffic_light_states_future) instead of the lanes' light states.
 SUPPORTED_DATASET_FORMAT_VERSIONS = frozenset({8})
 
 # Model interface version. Bump the major version on changes that break consumers of the

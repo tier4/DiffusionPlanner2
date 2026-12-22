@@ -26,7 +26,7 @@ class LightTokensMoveWithTheSceneTest(unittest.TestCase):
         lanes[0, :, 2:4] = (20.0, 3.0)
         return {
             "ego_agent_past": ego_past,
-            "traffic_lights": lights,
+            "traffic_light_poses": lights,
             "lanes": lanes,
             "stop_lines": np.array([[[20.0, 3.0], [20.0, 3.0]]], dtype=np.float32),
         }
@@ -42,15 +42,15 @@ class LightTokensMoveWithTheSceneTest(unittest.TestCase):
         # Seen from an ego 10 m further and turned 90 degrees to the left, the light is
         # 3 m ahead and 10 m to the right and faces the ego's left (+y).
         np.testing.assert_allclose(
-            moved["traffic_lights"][0], [3.0, -10.0, 0.0, 1.0, 1.0], atol=1e-5
+            moved["traffic_light_poses"][0], [3.0, -10.0, 0.0, 1.0, 1.0], atol=1e-5
         )
-        np.testing.assert_array_equal(moved["traffic_lights"][1], np.zeros(5))
+        np.testing.assert_array_equal(moved["traffic_light_poses"][1], np.zeros(5))
         # The light stays on the lane point and the stop line it started on.
         np.testing.assert_allclose(
-            moved["traffic_lights"][0, :2], moved["lanes"][0, 0, :2], atol=1e-5
+            moved["traffic_light_poses"][0, :2], moved["lanes"][0, 0, :2], atol=1e-5
         )
         np.testing.assert_allclose(
-            moved["traffic_lights"][0, :2], moved["stop_lines"][0, 0], atol=1e-5
+            moved["traffic_light_poses"][0, :2], moved["stop_lines"][0, 0], atol=1e-5
         )
 
 

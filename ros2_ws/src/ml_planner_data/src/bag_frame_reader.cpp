@@ -206,9 +206,9 @@ preprocess::TensorMapResult BagFrameReader::create_traffic_light_token_data(
       constants::PREDICTION_TIME_STEP_S, timeout_s);
 
   preprocess::TensorMap token_data_map;
-  token_data_map["traffic_lights"] = std::move(tokens.lights);
-  token_data_map["traffic_light_past"] = std::move(tokens.past);
-  token_data_map["traffic_light_future"] = std::move(tokens.future);
+  token_data_map["traffic_light_poses"] = std::move(tokens.lights);
+  token_data_map["traffic_light_states_past"] = std::move(tokens.past);
+  token_data_map["traffic_light_states_future"] = std::move(tokens.future);
   return token_data_map;
 }
 

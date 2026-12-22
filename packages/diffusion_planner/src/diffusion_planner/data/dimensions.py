@@ -61,13 +61,13 @@ PLANNER_INPUT_SHAPES: dict[str, tuple[int, ...]] = {
     "lanes": (NUM_LANE_SEGMENTS, LANE_LENGTH, LANE_GEOMETRY_DIM),
     "lane_types": (NUM_LANE_SEGMENTS, LANE_TYPE_DIM),
     "lanes_speed_limit": (NUM_LANE_SEGMENTS, 1),
-    "traffic_lights": (NUM_TRAFFIC_LIGHT_TOKENS, TRAFFIC_LIGHT_TOKEN_DIM),
-    "traffic_light_past": (
+    "traffic_light_poses": (NUM_TRAFFIC_LIGHT_TOKENS, TRAFFIC_LIGHT_TOKEN_DIM),
+    "traffic_light_states_past": (
         NUM_TRAFFIC_LIGHT_TOKENS,
         TRAFFIC_LIGHT_PAST_LENGTH,
         TRAFFIC_LIGHT_DIM,
     ),
-    "traffic_light_future": (
+    "traffic_light_states_future": (
         NUM_TRAFFIC_LIGHT_TOKENS,
         TRAFFIC_LIGHT_FUTURE_LENGTH,
         TRAFFIC_LIGHT_DIM,

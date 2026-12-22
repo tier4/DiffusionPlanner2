@@ -183,8 +183,8 @@ def _create_speed_limit_trace(
 
 def _create_traffic_light_traces(frame: FrameData) -> list[BaseTraceType]:
     """Draw each traffic-light token at its position, colored by its current state."""
-    lights = frame.get("traffic_lights")
-    traffic = frame.get("traffic_light_past")
+    lights = frame.get("traffic_light_poses")
+    traffic = frame.get("traffic_light_states_past")
     if lights is None or traffic is None:
         return []
 
@@ -216,7 +216,7 @@ def _create_traffic_light_traces(frame: FrameData) -> list[BaseTraceType]:
                 name=name,
                 legendgroup="lanes-traffic",
                 hovertemplate=(
-                    f"{name}<br>traffic_lights index=%{{customdata}}"
+                    f"{name}<br>traffic_light_poses index=%{{customdata}}"
                     "<br>x=%{x:.2f} m<br>y=%{y:.2f} m<extra></extra>"
                 ),
             )

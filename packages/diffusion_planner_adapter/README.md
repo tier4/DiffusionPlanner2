@@ -307,7 +307,7 @@ ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
 node defaults to `"ego_start"`.
 
 Supply a T4Scene window whose observations have already been resampled onto the
-model's 0.1 s grid. `traffic_lights` holds the 64 nearest physical lights of the
+model's 0.1 s grid. `traffic_light_poses` holds the 64 nearest physical lights of the
 map inside the map box (the line strings or polygons that traffic light
 regulatory elements refer to): x, y and the direction the light faces in the ego
 frame, and whether it is a pedestrian light. In each row, a light's state comes

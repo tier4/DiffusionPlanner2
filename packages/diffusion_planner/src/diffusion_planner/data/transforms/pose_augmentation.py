@@ -142,7 +142,7 @@ def recenter_frame_to_pose(
         # after a shift the first one is no longer exactly at the new ego's projection.
         "route_waypoints",
         # Traffic-light tokens: x, y and the facing move; the pedestrian flag stays.
-        "traffic_lights",
+        "traffic_light_poses",
     ):
         if key in input_data:
             output[key] = _transform_pose_tensor(input_data[key], position, heading)

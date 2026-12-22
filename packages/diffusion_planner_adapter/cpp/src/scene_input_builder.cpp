@@ -687,15 +687,15 @@ SceneInputBuilderResult build_scene_input(
     const auto lights =
       map_context.select_traffic_light_indices(map_to_ego, NUM_TRAFFIC_LIGHT_TOKENS);
     tensors.emplace(
-      "traffic_lights",
+      "traffic_light_poses",
       map_context.create_traffic_light_tensor(map_to_ego, lights, NUM_TRAFFIC_LIGHT_TOKENS));
     const auto light_groups = map_context.get_traffic_light_group_ids(lights);
     const auto past = traffic_light_states(scene, light_groups, current - INPUT_T, kInputRows);
     const auto future = traffic_light_future == TrafficLightFuture::Recorded
                           ? traffic_light_states(scene, light_groups, current + 1, kOutputRows)
                           : infer_traffic_light_future(past, kInputRows, kOutputRows);
-    tensors.emplace("traffic_light_past", traffic_light_state_tensor(past, kInputRows));
-    tensors.emplace("traffic_light_future", traffic_light_state_tensor(future, kOutputRows));
+    tensors.emplace("traffic_light_states_past", traffic_light_state_tensor(past, kInputRows));
+    tensors.emplace("traffic_light_states_future", traffic_light_state_tensor(future, kOutputRows));
 
     const auto route = current_route_lane_ids(scene);
     const auto route_segments = map_context.select_route_segment_indices(

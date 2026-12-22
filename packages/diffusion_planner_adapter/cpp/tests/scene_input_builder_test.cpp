@@ -517,16 +517,16 @@ TEST(SceneInputBuilder, RecordedSignalsRetainObservationAcrossAnchor)
 
   auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
-  const auto & future = result->tensors.at("traffic_light_future");
+  const auto & future = result->tensors.at("traffic_light_states_future");
   EXPECT_FLOAT_EQ(future(0, 0, 2), 1.0F);
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);
 
   // The light is the lane's left bound, from (0, 2) to (30, 2); the ego is at x = 1.
   const xt::xarray<float> expected_light{14.0F, 2.0F, 0.0F, -1.0F, 0.0F};
-  EXPECT_TRUE(xt::allclose(xt::view(result->tensors.at("traffic_lights"), 0), expected_light));
+  EXPECT_TRUE(xt::allclose(xt::view(result->tensors.at("traffic_light_poses"), 0), expected_light));
   normalize_input_data(result->tensors);
-  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 0), 14.0F / POSITION_SCALE);
-  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 3), -1.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_poses")(0, 0), 14.0F / POSITION_SCALE);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_poses")(0, 3), -1.0F);
 }
 
 TEST(SceneInputBuilder, UsesSampledSignalGroupsForEachRow)
@@ -567,8 +567,8 @@ TEST(SceneInputBuilder, UsesSampledSignalGroupsForEachRow)
 
   const auto result = build_scene_input(scene, *context, {TrafficLightFuture::Recorded});
   ASSERT_TRUE(result.has_value()) << result.error();
-  const auto & past = result->tensors.at("traffic_light_past");
-  const auto & future = result->tensors.at("traffic_light_future");
+  const auto & past = result->tensors.at("traffic_light_states_past");
+  const auto & future = result->tensors.at("traffic_light_states_future");
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 2), 1.0F);  // Red was visible at the decision.
   EXPECT_FLOAT_EQ(future(0, 0, 0), 1.0F);      // A sampled group may be older than 200 ms.
   EXPECT_FLOAT_EQ(future(0, 1, 3), 1.0F);      // A group omitted by the producer stays unknown.
@@ -593,13 +593,13 @@ TEST(SceneInputBuilder, MergesTheGroupsOfOneLight)
 
   const auto result = build_scene_input(scene, *context);
   ASSERT_TRUE(result.has_value()) << result.error();
-  const auto & past = result->tensors.at("traffic_light_past");
+  const auto & past = result->tensors.at("traffic_light_states_past");
   EXPECT_FLOAT_EQ(past(0, INPUT_T - 3, 3), 1.0F);  // No group was sampled.
   EXPECT_FLOAT_EQ(past(0, INPUT_T - 2, 2), 1.0F);  // Both groups agree.
   EXPECT_FLOAT_EQ(past(0, INPUT_T - 1, 3), 1.0F);  // The groups disagree.
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 0), 1.0F);      // An unknown group does not count.
   EXPECT_FLOAT_EQ(xt::sum(xt::view(past, 0, INPUT_T))(), 1.0F);
-  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_future")(0, OUTPUT_T - 1, 0), 1.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_states_future")(0, OUTPUT_T - 1, 0), 1.0F);
 }
 
 TEST(SceneInputBuilder, InfersAmberThenRedAndHoldsGreenArrows)
@@ -622,10 +622,10 @@ TEST(SceneInputBuilder, InfersAmberThenRedAndHoldsGreenArrows)
 
   const auto result = build_scene_input(scene, *context);
   ASSERT_TRUE(result.has_value()) << result.error();
-  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(0, 0), 19.0F);
-  EXPECT_FLOAT_EQ(result->tensors.at("traffic_lights")(1, 0), 39.0F);
-  const auto & past = result->tensors.at("traffic_light_past");
-  const auto & future = result->tensors.at("traffic_light_future");
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_poses")(0, 0), 19.0F);
+  EXPECT_FLOAT_EQ(result->tensors.at("traffic_light_poses")(1, 0), 39.0F);
+  const auto & past = result->tensors.at("traffic_light_states_past");
+  const auto & future = result->tensors.at("traffic_light_states_future");
   EXPECT_FLOAT_EQ(past(0, INPUT_T, 1), 1.0F);
   // The amber circle has lasted 0.5 s, so it stays amber for 2.5 s and then turns red.
   EXPECT_FLOAT_EQ(future(0, 24, 1), 1.0F);

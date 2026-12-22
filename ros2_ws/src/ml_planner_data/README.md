@@ -44,9 +44,9 @@ print(generator.failed_frames, generator.warnings)
 Each chunk contains:
 
 - `frames`: every input and label tensor of the chunk, stacked as `(num_frames, ...)`.
-  The traffic lights are one token per physical light of the map (`traffic_lights`:
-  x, y, facing cos, sin, pedestrian flag; `traffic_light_past` and the recorded
-  `traffic_light_future`: green, amber, red or unknown circle, then the green left,
+  The traffic lights are one token per physical light of the map (`traffic_light_poses`:
+  x, y, facing cos, sin, pedestrian flag; `traffic_light_states_past` and the recorded
+  `traffic_light_states_future`: green, amber, red or unknown circle, then the green left,
   up and right arrows), built in `src/traffic_light_tokens.cpp`. The lanes' light
   states of the shared input builder (`lane_traffic_light_past`,
   `lane_traffic_light_future`) are not written.

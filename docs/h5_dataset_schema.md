@@ -90,9 +90,9 @@ rejects any other shard.
 | `lanes` | `(N, 140, 20, 4)` | Lane geometry; see below |
 | `lane_types` | `(N, 140, 20)` | Left and right boundary line types; see below |
 | `lanes_speed_limit` | `(N, 140, 1)` | Speed limit in m/s; zero means unavailable |
-| `traffic_lights` | `(N, 64, 5)` | One token per physical traffic light; see below |
-| `traffic_light_past` | `(N, 64, 31, 7)` | State history of each traffic-light token |
-| `traffic_light_future` | `(N, 64, 80, 7)` | Recorded future states of each traffic-light token (also a model input) |
+| `traffic_light_poses` | `(N, 64, 5)` | One token per physical traffic light; see below |
+| `traffic_light_states_past` | `(N, 64, 31, 7)` | State history of each traffic-light token |
+| `traffic_light_states_future` | `(N, 64, 80, 7)` | Recorded future states of each traffic-light token (also a model input) |
 | `route_waypoints` | `(N, 25, 4)` | `[x, y, cos_yaw, sin_yaw]` of the route direction at points 5 m apart along the route, from the ego's projection on it; all-zero past the route end |
 | `intersection_area` | `(N, 10, 40, 2)` | `[x, y]` |
 | `stop_lines` | `(N, 30, 2, 2)` | Two `[x, y]` points per stop line |
@@ -145,13 +145,13 @@ regulatory element refers to), for vehicles and for pedestrians. A frame holds t
 lights inside the planner's map box in the ego frame (150 m ahead, 50 m behind, 100 m
 to each side), nearest first, at most 64; unused slots are all-zero.
 
-`traffic_lights` is `[x, y, cos, sin, pedestrian]`: the position in the ego frame in
+`traffic_light_poses` is `[x, y, cos, sin, pedestrian]`: the position in the ego frame in
 metres, the direction the light faces, and 1 when every group that refers to the light
 has a crosswalk lanelet. The facing comes from the point order of the light line
 (start = left end seen from the front); a light that faces away from all its lanelets
 is flipped.
 
-The final dimension of `traffic_light_past` and `traffic_light_future` is:
+The final dimension of `traffic_light_states_past` and `traffic_light_states_future` is:
 
 | Index | Field |
 |---:|---|
@@ -216,7 +216,7 @@ Each Parquet row addresses exactly one H5 frame.
 ## Compatibility
 
 Format version 8 stores the traffic lights as one token per physical light
-(`traffic_lights`, `traffic_light_past`, `traffic_light_future`) and no longer
+(`traffic_light_poses`, `traffic_light_states_past`, `traffic_light_states_future`) and no longer
 stores the lanes' light states (`lane_traffic_light_past`,
 `lane_traffic_light_future`). The training dataset only reads version 8 shards.
 

@@ -62,7 +62,7 @@ def fill_unknown_traffic_light_futures(
     off silently.
     """
     result = dict(frame)
-    past_key, future_key = "traffic_light_past", "traffic_light_future"
+    past_key, future_key = "traffic_light_states_past", "traffic_light_states_future"
     result[future_key] = _forward_fill_unknown(
         np.asarray(result[past_key]), np.asarray(result[future_key])
     )

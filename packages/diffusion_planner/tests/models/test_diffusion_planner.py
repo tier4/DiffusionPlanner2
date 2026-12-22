@@ -49,11 +49,11 @@ def make_input_data() -> dict[str, torch.Tensor]:
         "lanes": torch.zeros(batch, 2, LANE_LENGTH, LANE_GEOMETRY_DIM),
         "lane_types": torch.zeros(batch, 2, 20),
         "lanes_speed_limit": torch.zeros(batch, 2, 1),
-        "traffic_lights": torch.zeros(batch, 2, TRAFFIC_LIGHT_TOKEN_DIM),
-        "traffic_light_past": torch.zeros(
+        "traffic_light_poses": torch.zeros(batch, 2, TRAFFIC_LIGHT_TOKEN_DIM),
+        "traffic_light_states_past": torch.zeros(
             batch, 2, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM
         ),
-        "traffic_light_future": torch.zeros(
+        "traffic_light_states_future": torch.zeros(
             batch, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM
         ),
         "route_waypoints": torch.zeros(batch, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_DIM),
@@ -73,9 +73,9 @@ def make_input_data() -> dict[str, torch.Tensor]:
     data["agent_shape"][:, 0] = torch.tensor([2.0, 4.5])
     data["agent_label"][:, 0, 0] = 1.0
     # One red light ahead that faces the ego and turns green.
-    data["traffic_lights"][:, 0] = torch.tensor([0.2, 0.03, -1.0, 0.0, 0.0])
-    data["traffic_light_past"][:, 0, :, 2] = 1.0
-    data["traffic_light_future"][:, 0, :, 0] = 1.0
+    data["traffic_light_poses"][:, 0] = torch.tensor([0.2, 0.03, -1.0, 0.0, 0.0])
+    data["traffic_light_states_past"][:, 0, :, 2] = 1.0
+    data["traffic_light_states_future"][:, 0, :, 0] = 1.0
     data["ego_agent_future"][..., 2] = 1.0
     return data
 

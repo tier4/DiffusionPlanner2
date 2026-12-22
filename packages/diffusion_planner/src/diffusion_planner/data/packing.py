@@ -44,9 +44,9 @@ SLOT_GROUPS: dict[str, tuple[tuple[str, ...], int]] = {
     # One token per physical traffic light of the map.
     "traffic_lights": (
         (
-            "traffic_lights",
-            "traffic_light_past",
-            "traffic_light_future",
+            "traffic_light_poses",
+            "traffic_light_states_past",
+            "traffic_light_states_future",
         ),
         NUM_TRAFFIC_LIGHT_TOKENS,
     ),
@@ -67,8 +67,8 @@ SCENE_FRAME_TOKEN_ROWS = "scene_rows/frame_tokens"
 SCENE_FRAME = "scene_rows/frame"
 SCENE_OFFSETS = "scene_rows/offsets"
 TRAFFIC_LIGHT_KEYS = (
-    "traffic_light_past",
-    "traffic_light_future",
+    "traffic_light_states_past",
+    "traffic_light_states_future",
 )
 
 

@@ -101,11 +101,11 @@ class SceneEncoderTest(unittest.TestCase):
             "lanes": torch.zeros(2, 2, LANE_LENGTH, LANE_GEOMETRY_DIM),
             "lane_types": torch.zeros(2, 2, 20),
             "lanes_speed_limit": torch.zeros(2, 2, 1),
-            "traffic_lights": torch.zeros(2, 2, TRAFFIC_LIGHT_TOKEN_DIM),
-            "traffic_light_past": torch.zeros(
+            "traffic_light_poses": torch.zeros(2, 2, TRAFFIC_LIGHT_TOKEN_DIM),
+            "traffic_light_states_past": torch.zeros(
                 2, 2, TRAFFIC_LIGHT_PAST_LENGTH, TRAFFIC_LIGHT_DIM
             ),
-            "traffic_light_future": torch.zeros(
+            "traffic_light_states_future": torch.zeros(
                 2, 2, TRAFFIC_LIGHT_FUTURE_LENGTH, TRAFFIC_LIGHT_DIM
             ),
             "route_waypoints": torch.zeros(2, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_DIM),
@@ -118,8 +118,8 @@ class SceneEncoderTest(unittest.TestCase):
         input_data["neighbor_agents_past"][:, 0, :, 2] = 1.0
         input_data["lanes"][:, 0, :, 0] = 1.0
         # One red traffic light that faces along +x; the second slot is unused.
-        input_data["traffic_lights"][:, 0, 2] = 1.0
-        input_data["traffic_light_past"][:, 0, :, 2] = 1.0
+        input_data["traffic_light_poses"][:, 0, 2] = 1.0
+        input_data["traffic_light_states_past"][:, 0, :, 2] = 1.0
         # The route ends after 7 points: 2 of the 5 route tokens hold points.
         input_data["route_waypoints"][:, :7, 2] = 1.0
         input_data["intersection_area"][:, 0, :, 0] = 1.0

@@ -440,39 +440,41 @@ class TrafficLightEncoder(nn.Module):
 
     def forward(
         self,
-        traffic_lights: torch.Tensor,
-        traffic_light_past: torch.Tensor | DistinctSequences,
-        traffic_light_future: torch.Tensor | DistinctSequences,
+        traffic_light_poses: torch.Tensor,
+        traffic_light_states_past: torch.Tensor | DistinctSequences,
+        traffic_light_states_future: torch.Tensor | DistinctSequences,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Encode traffic lights.
 
         Args:
-            traffic_lights: Normalized poses and pedestrian flags `(B, N, 5)`.
-            traffic_light_past: Past states with shape `(B, N, T_past, 7)`, or
+            traffic_light_poses: Normalized poses and pedestrian flags `(B, N, 5)`.
+            traffic_light_states_past: Past states with shape `(B, N, T_past, 7)`, or
                 `DistinctSequences` (values `(U, T_past, 7)`, row_index `(N,)`).
-            traffic_light_future: Future states with shape `(B, N, T_future, 7)`,
+            traffic_light_states_future: Future states with shape `(B, N, T_future, 7)`,
                 or `DistinctSequences` (values `(U, T_future, 7)`, row_index `(N,)`).
 
         Returns:
             Tokens with shape `(B, N, H)` and masks with shape `(B, N)`.
         """
-        distinct = isinstance(traffic_light_past, DistinctSequences) or isinstance(
-            traffic_light_future, DistinctSequences
-        )
+        distinct = isinstance(
+            traffic_light_states_past, DistinctSequences
+        ) or isinstance(traffic_light_states_future, DistinctSequences)
         if distinct and self.training and self.drop_path_rate > 0:
             raise ValueError(
                 "distinct traffic-light sequences share one drop-path draw per "
                 "sequence instead of one per row; train with drop_path_rate 0"
             )
-        invalid_mask = traffic_lights.abs().sum(dim=-1) == 0
-        pedestrian = traffic_lights[..., TRAFFIC_LIGHT_PEDESTRIAN_INDEX]
-        features = self.pose_encoder(traffic_lights[..., :TRAFFIC_LIGHT_POSE_DIM])
+        invalid_mask = traffic_light_poses.abs().sum(dim=-1) == 0
+        pedestrian = traffic_light_poses[..., TRAFFIC_LIGHT_PEDESTRIAN_INDEX]
+        features = self.pose_encoder(traffic_light_poses[..., :TRAFFIC_LIGHT_POSE_DIM])
         features = features + self.pedestrian_flag_encoder(
             torch.stack((1 - pedestrian, pedestrian), dim=-1)
         )
-        features = features + _encode_sequences(self.past_encoder, traffic_light_past)
         features = features + _encode_sequences(
-            self.future_encoder, traffic_light_future
+            self.past_encoder, traffic_light_states_past
+        )
+        features = features + _encode_sequences(
+            self.future_encoder, traffic_light_states_future
         )
         features = features + self.element_embedding
         return _mask_invalid(features, invalid_mask)
@@ -803,9 +805,9 @@ class SceneEncoder(nn.Module):
                 values("lanes_speed_limit"),
             ),
             "traffic_lights": self.traffic_light_encoder(
-                values("traffic_lights"),
-                sequences("traffic_light_past"),
-                sequences("traffic_light_future"),
+                values("traffic_light_poses"),
+                sequences("traffic_light_states_past"),
+                sequences("traffic_light_states_future"),
             ),
             "intersection_area": self.intersection_area_encoder(
                 values("intersection_area")

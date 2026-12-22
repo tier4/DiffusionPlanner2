@@ -40,9 +40,9 @@ SHAPES = {
     "lanes": (140, 20, 4),
     "lane_types": (140, 20),
     "lanes_speed_limit": (140, 1),
-    "traffic_lights": (64, 5),
-    "traffic_light_past": (64, 31, 7),
-    "traffic_light_future": (64, 80, 7),
+    "traffic_light_poses": (64, 5),
+    "traffic_light_states_past": (64, 31, 7),
+    "traffic_light_states_future": (64, 80, 7),
     "route_waypoints": (25, 4),
     "intersection_area": (10, 40, 2),
     "stop_lines": (30, 2, 2),
@@ -156,15 +156,21 @@ def test_traffic_light_tokens(scene):
     tensors = builder.build(window, normalize=False)["tensors"]
     # The ego is at x = 13.
     np.testing.assert_allclose(
-        tensors["traffic_lights"][0], [27, 2, -1, 0, 0], atol=1e-6
+        tensors["traffic_light_poses"][0], [27, 2, -1, 0, 0], atol=1e-6
     )
-    np.testing.assert_array_equal(tensors["traffic_lights"][1:], 0)
+    np.testing.assert_array_equal(tensors["traffic_light_poses"][1:], 0)
     red_state = [0, 0, 1, 0, 0, 0, 0]
-    np.testing.assert_array_equal(tensors["traffic_light_past"][0], [red_state] * 31)
-    np.testing.assert_array_equal(tensors["traffic_light_future"][0], [red_state] * 80)
-    np.testing.assert_array_equal(tensors["traffic_light_past"][1:], 0)
+    np.testing.assert_array_equal(
+        tensors["traffic_light_states_past"][0], [red_state] * 31
+    )
+    np.testing.assert_array_equal(
+        tensors["traffic_light_states_future"][0], [red_state] * 80
+    )
+    np.testing.assert_array_equal(tensors["traffic_light_states_past"][1:], 0)
     normalized = builder.build(window, normalize=True)["tensors"]
-    np.testing.assert_allclose(normalized["traffic_lights"][0, :2], [27 / 50, 2 / 50])
+    np.testing.assert_allclose(
+        normalized["traffic_light_poses"][0, :2], [27 / 50, 2 / 50]
+    )
 
 
 def test_denormalizes_sampler_trajectory_without_mutating_input():
