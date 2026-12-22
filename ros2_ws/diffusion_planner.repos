@@ -41,7 +41,7 @@ repositories:
   deps/pilot_auto_planning:
     type: git
     url: https://github.com/tier4/pilot_auto_planning.git
-    version: 037895243f1e0a32c80d13e7aad0a41075ab29eb
+    version: 2c5de278f4e14affab4517d9b903884aaf5ffd18
   deps/pilot_auto_sensing_perception: # autoware_cuda_utils, autoware_tensorrt_common
     type: git
     url: https://github.com/tier4/pilot_auto_sensing_perception.git

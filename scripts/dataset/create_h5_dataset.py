@@ -76,6 +76,7 @@ class WorkerConfig:
     topic_drop_thresholds: dict[str, float]
     traffic_light_timeout_s: float
     neighbor_observation_timeout_s: float
+    route_type: str
     agent_width_offsets: dict[str, float]
     agent_front_extensions: dict[str, float]
     compression: str | None
@@ -146,6 +147,7 @@ def build_builder_param(config: WorkerConfig) -> Any:
     param.topic_drop_thresholds = thresholds
     param.traffic_light_timeout_s = config.traffic_light_timeout_s
     param.neighbor_observation_timeout_s = config.neighbor_observation_timeout_s
+    param.route_type = config.route_type
     for name in ("agent_width_offsets", "agent_front_extensions"):
         values = getattr(config, name)
         setattr(param, name, [values[label] for label in VEHICLE_LABELS])
@@ -240,6 +242,7 @@ def _open_h5(
     file.attrs["frame_interval_s"] = config.frame_interval_s
     file.attrs["traffic_light_timeout_s"] = config.traffic_light_timeout_s
     file.attrs["neighbor_observation_timeout_s"] = config.neighbor_observation_timeout_s
+    file.attrs["route_type"] = config.route_type
     file.attrs["agent_width_offsets"] = json.dumps(config.agent_width_offsets)
     file.attrs["agent_front_extensions"] = json.dumps(config.agent_front_extensions)
     compression = (
@@ -541,6 +544,7 @@ def main(config: DictConfig) -> None:
             },
             traffic_light_timeout_s=float(config.traffic_light_timeout_s),
             neighbor_observation_timeout_s=float(config.neighbor_observation_timeout_s),
+            route_type=str(config.route_type),
             agent_width_offsets=enlargement["agent_width_offsets"],
             agent_front_extensions=enlargement["agent_front_extensions"],
             compression=None if config.compression is None else str(config.compression),
