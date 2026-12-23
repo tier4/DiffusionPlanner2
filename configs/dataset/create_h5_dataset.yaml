@@ -20,13 +20,17 @@ frame_interval:
   sft_train: ${.train}
   sft_valid: ${.valid}
 jobs: 200
+# Use t4scene to export through the standalone adapter.
+backend: legacy
 # Optional cap on the number of bags processed per split.
 limit: null
 
 # Existing complete H5 shards can be reused to reconstruct a new Parquet index.
 resume: true
-# Regenerate existing H5 shards and replace an existing index.
+# Start a new shard generation and replace the index after the new shards are ready.
+# To continue an interrupted overwrite, set overwrite=false and resume=true.
 overwrite: false
+# The training dataloader reads only zstd-compressed shards. `null` is for tests.
 compression: zstd
 
 # Ego dimensions per project id, as a json of {"<project_id>": {"ego_wheel_base": m,
@@ -34,7 +38,12 @@ compression: zstd
 # keys beyond these four, are ignored.
 vehicles_json: ???
 
-traffic_light_timeout_s: 0.2
+# Legacy exporter only. Defaults to 0.3 s.
+traffic_light_timeout_s: null
+t4scene:
+  # Use the adapter's installed window.yaml unless a complete profile is provided.
+  window_profile: null
+# Maximum observation age for future neighbor labels. History uses the last known pose.
 neighbor_observation_timeout_s: 0.3
 # Where the route waypoints start: "segment_start" (start of the route segment ego is on) or
 # "ego_start" (ego position). Match the ml_planner node's route_type parameter.
@@ -45,6 +54,7 @@ route_type: segment_start
 # recorded.
 big_bounding_box: false
 
+# Reject entire training windows that overlap a publication gap (seconds).
 topic_drop_thresholds:
   kinematic_state: 0.1
   tracked_objects: 0.2

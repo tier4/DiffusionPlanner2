@@ -308,10 +308,11 @@ model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
 each row to model features and encodes missing groups as Unknown.
 
 The bundled online and offline ROS generation profiles use `previous_per_group`
-with `resampling.traffic_lights.max_age_ns: 200000000`. At each grid time, the
-generator selects each group's latest observation within 200 ms and preserves
-its source timestamp. For example, if group A was red 100 ms earlier and group
-B is updated to green now, the generated row contains both A red and B green.
+with `resampling.traffic_lights.max_age_ns: 300000000`. At each grid time, the
+generator keeps each group's latest eligible observation for up to 300 ms.
+For example, a green observation from 250 ms ago remains available if the
+next report has yet to arrive. A newer explicit Unknown takes precedence.
+The decision cutoff and the observation's source timestamp stay unchanged.
 Prepare input Scenes with the sampling policy used to train the model.
 
 `neighbor_observation_timeout_s` limits how long a previously observed track

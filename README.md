@@ -107,10 +107,102 @@ uv run --package diffusion-planner python scripts/dataset/check_dataset.py \
 
 The dataset format is documented in `docs/h5_dataset_schema.md`.
 
+### Generate with T4Scene
+
+Use `backend=t4scene` to generate H5 through the standalone adapter. Both
+exporters accept `route_type=segment_start` (the default) or
+`route_type=ego_start` (the ego projection). Set the same option for training
+and inference, and use separate output directories when comparing exporters.
+
+Use the ROS distribution's Python. The following commands use Jazzy, Python 3.12 and the
+released T4Scene v1.0.0 pinned in the ROS manifest, with its
+[generation prerequisites](https://github.com/tier4/T4Scene/tree/v1.0.0/ros2/t4scene_generation)
+installed.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+uv sync --python /usr/bin/python3
+uv pip install "pybind11>=2.12"
+mkdir -p ros2_ws/src
+vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
+(
+  cd ros2_ws
+  colcon build --base-paths src ../packages/diffusion_planner_adapter \
+    --packages-up-to diffusion_planner_h5 \
+    --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+    -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
+    -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
+    "-Dpybind11_DIR=$(../.venv/bin/python -m pybind11 --cmakedir)" \
+    -DPython3_EXECUTABLE=/usr/bin/python3
+)
+source ros2_ws/install/setup.bash
+source .venv/bin/activate
+uv pip install ros2_ws/src/deps/T4Scene
+```
+
+The ROS workspace installs the native rosbag binding alongside the adapter.
+Run the H5 writer from the active environment.
+
+```bash
+uv run --no-sync python scripts/dataset/create_h5_dataset.py \
+  backend=t4scene route_type=ego_start \
+  root=/data/rosbags output_root=/data/diffusion_planner_t4scene_h5 \
+  vehicles_json=/path/to/vehicles.json
+```
+
+The T4Scene generator samples a 3.6-second history grid. The model receives
+30 history rows and the anchor at 10 Hz. The existing tracking resampling
+profile lets an observation before the start of the grid support an early
+tensor row. The adapter carries forward the last observed pose through
+history gaps for tracks selected at the anchor. The recorded-window SDK keeps
+its existing anchor selection, receipt cutoff for inputs, and future-label
+sampling.
+
+The dataset config selects a T4Scene window profile. By default,
+`t4scene.window_profile=null` uses the adapter's installed
+[`window.yaml`](packages/diffusion_planner_adapter/config/window.yaml).
+To change a sampling limit, copy that file and pass
+`t4scene.window_profile=/path/to/window.yaml`. Keep the DP2 grid, coordinate
+frames, observation policy and route sampling unchanged. Resume checks the
+file contents, so use a separate output directory for a different profile.
+
+T4Scene applies the traffic-light age limit once (300 ms by default).
+The H5 attribute `traffic_light_timeout_s` records that limit in seconds.
+The CLI option `traffic_light_timeout_s` applies only to `backend=legacy`.
+`neighbor_observation_timeout_s` limits how long a future label may reuse
+a neighbor's pose. It does not constrain neighbor history. Independently,
+`topic_drop_thresholds` rejects entire training windows with publication gaps.
+
+T4Scene export writes `<split>.failed-bags.json` next to the Parquet index.
+It skips recordings that cannot be read (missing required inputs, an incompatible
+topic type or serialization format, or a truncated or inconsistent file) and
+records their paths and failure reasons. Failed bags are omitted from the new
+index. Any other error stops the export at once: queued bags are cancelled, the
+running workers are stopped, and the failures seen so far go to
+`<split>.failed-bags.partial.json`. Resume checks complete shards against the
+producer and settings. A shard whose bag, map or map projector configuration
+changed in size or modification time since it was written is generated again.
+The warnings of an export go to a log named `<date>-<pid>.log` in the index
+directory.
+
+If one split produces no valid frames, the other splits are published, the export
+closes, and the command exits with an error. Run the failed split on its own.
+
+An export started with `overwrite=true` writes replacement shards to a new
+directory under `.h5-generations/`. The old index can still be used during the
+export, and its shards are retained after publication. Nothing deletes older
+generations, so remove a generation directory yourself once no index refers to
+it. A killed worker can leave a `*.frames.h5.incomplete` file, which the next run
+of that bag replaces. To resume an interrupted
+export, use the same inputs and settings with `overwrite=false resume=true`.
+Each worker holds the configured observations for one bag.
+Set `jobs` according to available memory and recording length.
+
 ### Validation data generation
 
 Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
 metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
+The corresponding T4Scene API is `RosbagFrameReader.create_frame_record()`.
 Validation selection, route windows and H5 publication are managed outside this repository.
 
 ## Training
