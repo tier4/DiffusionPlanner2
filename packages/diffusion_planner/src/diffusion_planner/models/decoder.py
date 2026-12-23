@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import cast
 
 import torch
+import torch.nn.functional as F
 from timm.layers.mlp import Mlp
 from timm.models.mlp_mixer import MixerBlock
 from torch import nn
@@ -53,13 +56,22 @@ class AdaptiveLayerNorm(nn.Module):
         nn.init.zeros_(self.modulation.weight)
         nn.init.zeros_(self.modulation.bias)
 
-    def forward(self, values: torch.Tensor, time: torch.Tensor) -> torch.Tensor:
-        """Modulate values `(..., H)` using time features `(B, H)`."""
-        scale, shift = self.modulation(time).chunk(2, dim=-1)
+    def forward(self, values: torch.Tensor, modulation: torch.Tensor) -> torch.Tensor:
+        """Modulate values `(..., H)` with this layer's `modulations` `(B, 2 H)`."""
+        scale, shift = modulation.chunk(2, dim=-1)
         while scale.ndim < values.ndim:
             scale = scale.unsqueeze(1)
             shift = shift.unsqueeze(1)
         return self.norm(values) * (1 + scale) + shift
+
+
+def modulations(
+    norms: Sequence[AdaptiveLayerNorm], time: torch.Tensor
+) -> tuple[torch.Tensor, ...]:
+    """The modulation `(B, 2 H)` of each of `norms` for the time features `(B, H)`, in one matrix product."""
+    weight = torch.cat([norm.modulation.weight for norm in norms])
+    bias = torch.cat([norm.modulation.bias for norm in norms])
+    return F.linear(time, weight, bias).chunk(len(norms), dim=-1)
 
 
 class TrajectoryEncoder(nn.Module):
@@ -131,12 +143,13 @@ class TrajectoryDecoderBlock(nn.Module):
         self,
         x: torch.Tensor,
         scene: torch.Tensor,
-        time: torch.Tensor,
+        cross_modulation: torch.Tensor,
+        feedforward_modulation: torch.Tensor,
         scene_mask: torch.Tensor,
         scene_keys: FrameKeys | None = None,
     ) -> torch.Tensor:
-        """Decode ego tokens `(B, H)` using masked scene memory and flow time `(B, H)`; with `scene_keys`, `scene` holds scene rows."""
-        query = self.cross_norm(x, time)
+        """Decode ego tokens `(B, H)` using masked scene memory and the flow-time `modulations` of its two norms; with `scene_keys`, `scene` holds scene rows."""
+        query = self.cross_norm(x, cross_modulation)
         memory = self.scene_norm(scene)
         if scene_keys is None:
             cross = self.cross_attention(
@@ -152,7 +165,9 @@ class TrajectoryDecoderBlock(nn.Module):
                 self.cross_attention, query, frames, memory, scene_keys
             )
         x = x + self.dropout(cross)
-        return x + self.dropout(self.feedforward(self.feedforward_norm(x, time)))
+        return x + self.dropout(
+            self.feedforward(self.feedforward_norm(x, feedforward_modulation))
+        )
 
 
 class TrajectoryDecoder(nn.Module):
@@ -218,7 +233,12 @@ class TrajectoryDecoder(nn.Module):
         # carries no information.
         features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
-        for block in self.blocks:
-            features = block(features, scene, time_features, scene_mask, scene_keys)
+        blocks = [cast(TrajectoryDecoderBlock, block) for block in self.blocks]
+        cross = modulations([block.cross_norm for block in blocks], time_features)
+        feedforward = modulations(
+            [block.feedforward_norm for block in blocks], time_features
+        )
+        for block, *modulation in zip(blocks, cross, feedforward, strict=True):
+            features = block(features, scene, *modulation, scene_mask, scene_keys)
         output = self.output_projection(self.output_norm(features))
         return output.unflatten(-1, (self.trajectory_len, TRAJECTORY_DIM))
