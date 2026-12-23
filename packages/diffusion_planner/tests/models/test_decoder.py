@@ -8,7 +8,7 @@ import torch
 
 from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
-from diffusion_planner.models.packed_attention import FrameKeys, Rows
+from diffusion_planner.models.packed_attention import FrameMemory
 
 
 class TrajectoryEncoderTest(unittest.TestCase):
@@ -79,13 +79,13 @@ class TrajectoryDecoderTest(unittest.TestCase):
 
         self.assertEqual(output.shape, (1, TRAJECTORY_LENGTH, 4))
 
-    def test_scene_rows_match_padded_decoding(self) -> None:
+    def test_frame_memory_matches_padded_decoding(self) -> None:
         devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
         for device in devices:
             with self.subTest(device=device):
-                self._check_scene_rows_match_padded_decoding(device)
+                self._check_frame_memory_matches_padded_decoding(device)
 
-    def _check_scene_rows_match_padded_decoding(self, device: str) -> None:
+    def _check_frame_memory_matches_padded_decoding(self, device: str) -> None:
         torch.manual_seed(0)
         batch = 3
         decoder = TrajectoryDecoder(
@@ -98,24 +98,16 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene_mask[:, 0] = False
         time = torch.rand(batch, device=device)
 
-        scene_rows = Rows(
-            torch.arange(batch, device=device).repeat_interleave(7),
-            (torch.arange(batch + 1, device=device) * 7).int(),
-            7,
-        )
-        scene_keys = FrameKeys.of(scene_rows, scene_mask.flatten())
+        for block in decoder.blocks:
+            torch.nn.init.normal_(block.scene_norm.weight, mean=1.0, std=0.2)
+            torch.nn.init.normal_(block.scene_norm.bias, std=0.2)
+            torch.nn.init.normal_(block.cross_attention.in_proj_bias, std=0.2)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded = decoder(x, scene, scene_mask, time)
-            from_rows = decoder(
-                x,
-                scene.flatten(0, 1),
-                scene_mask.flatten(),
-                time,
-                scene_keys,
-            )
+            from_memory = decoder(x, FrameMemory(scene, scene_mask), None, time)
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
-        torch.testing.assert_close(from_rows, padded, atol=tolerance, rtol=tolerance)
+        torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)
 
     def test_decoder_has_no_agent_self_attention(self) -> None:
         decoder = TrajectoryDecoder(
