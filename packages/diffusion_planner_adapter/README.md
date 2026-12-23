@@ -1,8 +1,9 @@
 # Diffusion Planner input adapter
 
-Convert a T4Scene decision window to the 16 unbatched `float32` features for the
-Diffusion Planner 7.0 vehicle model, including `route_waypoints` and four-value lane
-boundary points. Use a 0.1 s grid with the current ego pose and at least 30
+Convert a T4Scene decision window to the 17 unbatched `float32` features for the
+Diffusion Planner 7.0 vehicle model, including `route_waypoints`, four-value lane
+boundary points and one token per physical traffic light. Use a 0.1 s grid with
+the current ego pose and at least 30
 history grid rows, steering and turn-indicator samples, current longitudinal velocity
 and yaw rate, vehicle dimensions, a loaded Lanelet2 map, a preferred route and a
 goal. The prepared map must contain usable geometry for at least one preferred
@@ -289,11 +290,13 @@ Both interfaces take `traffic_light_future`, `neighbor_observation_timeout_s`
 and `route_type` in a `BuilderParam`. Match the route mode and the sampling
 profile to the dataset the model was trained with.
 
-Both interfaces infer future traffic-light features from observations through
-the decision anchor by default. Set `traffic_light_future` to
-`TrafficLightFuture::Recorded` in C++ or `TrafficLightFuture.RECORDED` in Python
-to use 80 recorded future rows for traffic lights. Other inputs do not read
-those future rows. Training samples always use the recorded rows.
+Both interfaces infer future traffic-light states from observations through
+the decision anchor by default: each light keeps its current state, and an amber
+circle lasts 3 s in total from its start and then turns red. Set
+`traffic_light_future` to `TrafficLightFuture::Recorded` in C++ or
+`TrafficLightFuture.RECORDED` in Python to use 80 recorded future rows for
+traffic lights. Other inputs do not read those future rows. Training samples
+always use the recorded rows.
 
 `route_type` sets where `route_waypoints` start: `RouteType::SegmentStart`
 (the default) at the start of the ego's route segment, or `RouteType::EgoStart`
@@ -304,8 +307,14 @@ ml_planner node. The default follows `create_h5_dataset.yaml`; the ml_planner
 node defaults to `"ego_start"`.
 
 Supply a T4Scene window whose observations have already been resampled onto the
-model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
-each row to model features and encodes missing groups as Unknown.
+model's 0.1 s grid. `traffic_light_poses` holds the 64 nearest physical lights of the
+map inside the map box (the line strings or polygons that traffic light
+regulatory elements refer to): x, y and the direction the light faces in the ego
+frame, and whether it is a pedestrian light. In each row, a light's state comes
+from the traffic-light groups that refer to it: the known group states when they
+all agree, otherwise Unknown. A group missing from a row counts as Unknown. The
+states are the green, amber, red or unknown circle plus the green left, up and
+right arrows. These rules follow the dataset generator `ml_planner_data`.
 
 The bundled online and offline ROS generation profiles use `previous_per_group`
 with `resampling.traffic_lights.max_age_ns: 200000000`. At each grid time, the

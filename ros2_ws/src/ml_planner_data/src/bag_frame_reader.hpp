@@ -18,6 +18,7 @@
 #include "frame_data.hpp"
 #include "label_builder.hpp"
 #include "topic_config.hpp"
+#include "traffic_light_tokens.hpp"
 
 #include "autoware/ml_planner/constants.hpp"
 #include "autoware/ml_planner/dimensions.hpp"
@@ -84,10 +85,14 @@ public:
    * future) for the given frame time.
    */
   preprocess::TensorMapResult create_label_data(
-      const rclcpp::Time &frame_time,
-      const preprocess::LaneSegmentContext &map_context,
-      const LabelBuilderParams &params,
+      const rclcpp::Time &frame_time, const LabelBuilderParams &params,
       const std::vector<preprocess::SelectedAgent> &selected_agents);
+
+  /** Traffic-light tokens of one frame (see create_traffic_light_tokens). */
+  preprocess::TensorMapResult
+  create_traffic_light_token_data(const rclcpp::Time &frame_time,
+                                  const TrafficLightTokenTable &light_table,
+                                  int64_t num_future_steps, double timeout_s);
 
   /** Return metadata at the latest odometry stamp <= the requested time.
    * frame_time_ns in the result is the selected odometry stamp.

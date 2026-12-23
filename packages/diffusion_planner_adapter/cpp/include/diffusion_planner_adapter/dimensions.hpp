@@ -28,11 +28,11 @@ inline constexpr int64_t POINTS_PER_SEGMENT = 20;
 inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
 inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
 inline constexpr int64_t POINTS_PER_ROAD_BORDER = 20;
-// Traffic light state encoding:
-// [GREEN, AMBER, RED, UNKNOWN/no-data, WHITE or no light, is-arrow flag]
-// The first five slots are a one-hot color encoding; the last slot is set
-// when the decisive element is an arrow (e.g. green arrow vs. green circle).
-inline constexpr int64_t TRAFFIC_LIGHT_ONE_HOT_DIM = 6;
+inline constexpr int64_t NUM_TRAFFIC_LIGHT_TOKENS = 64;
+// x, y, cos, sin of the facing, pedestrian flag
+inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_DIM = 5;
+// green, amber, red, unknown circle, then green left, up, right arrows
+inline constexpr int64_t TRAFFIC_LIGHT_DIM = 7;
 
 inline constexpr int64_t EGO_AGENT_PAST_IDX_X = 0;
 inline constexpr int64_t EGO_AGENT_PAST_IDX_Y = 1;
