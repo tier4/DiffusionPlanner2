@@ -62,7 +62,9 @@ class _LinearReLU(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor):
-        out = torch._addmm_activation(bias, x, weight.t(), use_gelu=False)
+        out = torch._addmm_activation(  # pyright: ignore[reportPrivateImportUsage]
+            bias, x, weight.t(), use_gelu=False
+        )
         ctx.save_for_backward(x, weight, out)
         return out
 
