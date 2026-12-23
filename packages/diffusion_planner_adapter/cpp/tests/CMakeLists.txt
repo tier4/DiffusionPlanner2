@@ -11,6 +11,7 @@ add_executable(test_diffusion_planner_adapter
   lanelet_edge_case_test.cpp
   lanelet_test.cpp
   map_level_selection_test.cpp
+  parallel_for_test.cpp
   road_border_split_test.cpp
   route_segment_selection_test.cpp
   route_waypoints_test.cpp

@@ -24,7 +24,8 @@ class DiffusionPlanner(nn.Module):
         num_heads: int = 8,
         scene_fusion_depth: int = 4,
         element_encoder_depth: int = 2,
-        decoder_depth: int = 6,
+        trajectory_decoder_depth: int = 6,
+        turn_indicator_decoder_depth: int = 3,
         trajectory_encoder_depth: int = 2,
         trajectory_mixer_hidden_dim: int = 128,
         feedforward_dim: int = 1024,
@@ -50,7 +51,7 @@ class DiffusionPlanner(nn.Module):
         self.trajectory_decoder = TrajectoryDecoder(
             hidden_dim=hidden_dim,
             num_heads=num_heads,
-            depth=decoder_depth,
+            depth=trajectory_decoder_depth,
             feedforward_dim=feedforward_dim,
             dropout=dropout,
             trajectory_encoder_depth=trajectory_encoder_depth,
@@ -60,6 +61,7 @@ class DiffusionPlanner(nn.Module):
             hidden_dim=hidden_dim,
             num_heads=num_heads,
             dropout=dropout,
+            depth=turn_indicator_decoder_depth,
             trajectory_encoder_depth=trajectory_encoder_depth,
             trajectory_mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
@@ -75,7 +77,7 @@ class DiffusionPlanner(nn.Module):
         return self.turn_indicator_decoder(
             scene.detach(),
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             trajectory,
         )
 
@@ -114,7 +116,7 @@ class DiffusionPlanner(nn.Module):
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
             scene_keys,
         )
@@ -158,7 +160,7 @@ class DiffusionPlanner(nn.Module):
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
-            input_data["turn_indicators"][:, -1],
+            input_data["turn_indicators"],
             trajectory[:, 0],
         )
         return trajectory, turn_indicator_logits

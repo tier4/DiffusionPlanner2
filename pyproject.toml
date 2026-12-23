@@ -3,7 +3,7 @@ name = "diffusion-planner-workspace"
 version = "0.1.0"
 description = "Workspace for diffusion planner development tools"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "diffusion-planner",
     "wandb>=0.28.2",
@@ -41,7 +41,7 @@ members = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 extend-exclude = ["ros2_ws"]
 
 [tool.ruff.lint]
@@ -76,7 +76,7 @@ exclude = [
     "**/.*",
     ".venv",
 ]
-pythonVersion = "3.10"
+pythonVersion = "3.12"
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "basic"
@@ -86,5 +86,5 @@ reportUnusedImport = "warning"
 reportUnusedVariable = "warning"
 
 extraPaths = [
-    "ros2_ws/install/ml_planner_data/local/lib/python3.10/dist-packages",
+    "ros2_ws/install/ml_planner_data/lib/python3.12/site-packages",
 ]

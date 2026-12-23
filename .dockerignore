@@ -1,0 +1,5 @@
+# The image needs only the install script and the package manifests; the repository is mounted
+# at run time.
+*
+!docker/install_dependencies.sh
+!ros2_ws/src/**/package.xml

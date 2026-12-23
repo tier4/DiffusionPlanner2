@@ -108,7 +108,7 @@ BagFrameReader::BagFrameReader(
       rclcpp::SerializedMessage raw(*bag_msg->serialized_data);
       LaneletRoute route;
       serializer.deserialize_message(&raw, &route);
-      routes_.emplace_back(static_cast<double>(bag_msg->time_stamp) * 1e-9,
+      routes_.emplace_back(static_cast<double>(bag_msg->recv_timestamp) * 1e-9,
                            route);
     }
     std::stable_sort(routes_.begin(), routes_.end(),
@@ -223,7 +223,8 @@ void BagFrameReader::ensure_read_until(const double target_sec) {
     const auto bag_msg = pending_message_ != nullptr
                              ? std::exchange(pending_message_, nullptr)
                              : reader_->read_next();
-    const double receive_sec = static_cast<double>(bag_msg->time_stamp) * 1e-9;
+    const double receive_sec =
+        static_cast<double>(bag_msg->recv_timestamp) * 1e-9;
     if (receive_sec > receive_time_limit) {
       pending_message_ = bag_msg;
       break;

@@ -17,6 +17,7 @@ __all__ = [
     "BuilderParam",
     "RouteType",
     "SceneInput",
+    "SceneInputBatch",
     "SceneInputBuilder",
     "TrafficLightFuture",
     "denormalize_trajectory",
@@ -45,6 +46,23 @@ class SceneInput(TypedDict):
     ego_to_map: np.ndarray
 
 
+class SceneInputBatch(TypedDict):
+    """The inputs of a batch of windows: each tensor (B, ...), ego_to_map (B, 4, 4), and the
+    selected track ids of each window."""
+
+    tensors: dict[str, np.ndarray]
+    selected_track_ids: list[list[str]]
+    ego_to_map: np.ndarray
+
+
+def _window(batch: SceneInputBatch, index: int) -> SceneInput:
+    return {
+        "tensors": {name: tensor[index] for name, tensor in batch["tensors"].items()},
+        "selected_track_ids": batch["selected_track_ids"][index],
+        "ego_to_map": batch["ego_to_map"][index],
+    }
+
+
 class SceneInputBuilder:
     """Reuse one native map context for windows that share the same immutable geometry."""
 
@@ -67,7 +85,7 @@ class SceneInputBuilder:
         normalize: bool,
     ) -> SceneInput:
         """Build raw or normalized window features as requested by the caller."""
-        return self.build_batch([scene], param=param, normalize=normalize)[0]
+        return _window(self.build_batch([scene], param=param, normalize=normalize), 0)
 
     def build_batch(
         self,
@@ -75,15 +93,26 @@ class SceneInputBuilder:
         *,
         param: BuilderParam | None = None,
         normalize: bool,
-    ) -> list[SceneInput]:
-        """Build features in input order using the shared map geometry."""
-        return self._build(scenes, param, normalize=normalize)
+        threads: int = 1,
+        out: dict[str, np.ndarray] | None = None,
+        rows: Sequence[int] | None = None,
+    ) -> SceneInputBatch:
+        """Build the features of every window in input order, stacked along a leading batch axis.
+
+        `threads` native threads build the windows in parallel; the result does not depend on it.
+        With `out`, a float32 array for each of the builder's tensors whose rows have the tensor's
+        shape, window i is written into row `rows[i]` of `out` instead of new arrays, and the
+        returned tensors are the arrays of `out`.
+        """
+        return self._build(
+            scenes, param, normalize=normalize, threads=threads, out=out, rows=rows
+        )
 
     def build_training(
         self, scene: T4Scene, *, param: BuilderParam | None = None
     ) -> SceneInput:
         """Build raw model inputs and recorded 80-step labels in anchor ego coordinates."""
-        return self._build([scene], param, normalize=False, training=True)[0]
+        return _window(self._build([scene], param, normalize=False, training=True), 0)
 
     def _build(
         self,
@@ -92,7 +121,10 @@ class SceneInputBuilder:
         *,
         normalize: bool,
         training: bool = False,
-    ) -> list[SceneInput]:
+        threads: int = 1,
+        out: dict[str, np.ndarray] | None = None,
+        rows: Sequence[int] | None = None,
+    ) -> SceneInputBatch:
         scenes = list(scenes)
         for scene in scenes:
             if (
@@ -106,4 +138,7 @@ class SceneInputBuilder:
             param=param or BuilderParam(),
             normalize=normalize,
             training=training,
+            threads=threads,
+            out=out,
+            rows=None if rows is None else [int(row) for row in rows],
         )

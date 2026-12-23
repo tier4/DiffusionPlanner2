@@ -10,6 +10,12 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake_auto REQUIRED)
+# Found before the Lanelet2 packages put mrt_cmake_modules' Find modules first on the module path:
+# its FindTinyXML2 sets TinyXML2_FOUND without the library path that Jazzy's tinyxml2_vendor
+# (through rosbag2_cpp and pluginlib) needs, and its FindTBB, which xtensor calls, does not know
+# the oneTBB of Ubuntu 24.04.
+find_package(rosbag2_cpp REQUIRED)
+find_package(xtensor REQUIRED)
 ament_auto_find_build_dependencies()
 
 # Non-ament dependencies

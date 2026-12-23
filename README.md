@@ -31,12 +31,31 @@ uv sync
 The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer and a Turing
 (sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
 
+The workspace targets Ubuntu 24.04, ROS 2 Jazzy and Python 3.12.
+
 Dataset generation also requires a built ROS 2 workspace. Import the repositories
 listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
 source it before running ROS-dependent commands:
 
 ```bash
+# pilot_auto_sensing_perception is private: import with an account that can read it.
+vcs import ros2_ws/src < ros2_ws/diffusion_planner.repos
+source /opt/ros/jazzy/setup.bash
+# GCC 13 warns inside Boost.Geometry headers, which Autoware packages would otherwise treat as errors.
+(cd ros2_ws && colcon build --packages-up-to ml_planner_data \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF)
 source ros2_ws/install/setup.bash
+```
+
+### Container
+
+`docker/Dockerfile` adds the build dependencies and uv to Autoware's ROS 2 Jazzy image with
+CUDA and TensorRT, so that the workspace builds and trains on hosts that are not Ubuntu 24.04. The
+repository is mounted at run time. Import `ros2_ws/src` first, since the image installs the ROS
+dependencies of the imported packages:
+
+```bash
+docker build -f docker/Dockerfile -t diffusion_planner2:jazzy .
 ```
 
 ## Dataset
@@ -95,13 +114,13 @@ exporters accept `route_type=segment_start` (the default) or
 `route_type=ego_start` (the ego projection). Set the same option for training
 and inference, and use separate output directories when comparing exporters.
 
-Use the ROS distribution's Python. The following commands use Humble and the
+Use the ROS distribution's Python. The following commands use Jazzy, Python 3.12 and the
 released T4Scene v1.0.0 pinned in the ROS manifest, with its
 [generation prerequisites](https://github.com/tier4/T4Scene/tree/v1.0.0/ros2/t4scene_generation)
 installed.
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 uv sync --python /usr/bin/python3
 uv pip install "pybind11>=2.12"
 mkdir -p ros2_ws/src
@@ -111,7 +130,7 @@ vcs import ros2_ws/src --input ros2_ws/diffusion_planner.repos
   colcon build --base-paths src ../packages/diffusion_planner_adapter \
     --packages-up-to diffusion_planner_h5 \
     --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
+    -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF -DT4SCENE_WITH_MAPS=ON -DT4SCENE_GENERATION_PYTHON=ON \
     -DDIFFUSION_PLANNER_ADAPTER_WITH_PYTHON=ON \
     "-Dpybind11_DIR=$(../.venv/bin/python -m pybind11 --cmakedir)" \
     -DPython3_EXECUTABLE=/usr/bin/python3
