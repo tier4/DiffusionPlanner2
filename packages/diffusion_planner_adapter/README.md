@@ -300,8 +300,9 @@ those future rows. Training samples always use the recorded rows.
 at the ego's projection on the route (`RouteType.SEGMENT_START` and
 `RouteType.EGO_START` in Python). They correspond to `"segment_start"` and
 `"ego_start"` of the `route_type` parameter of the Autoware inference node
-(`autoware_ml_planner` in pilot_auto_planning). The default follows
-`create_h5_dataset.yaml`; the inference node defaults to `"ego_start"`.
+(`autoware_ml_planner` in pilot_auto_planning). The exporter defaults to
+`"segment_start"`. Set the node to the same route type used for training,
+especially when loading a model trained with `"ego_start"`.
 
 Supply a T4Scene window whose observations have already been resampled onto the
 model's 0.1 s grid. The adapter converts the traffic-light groups supplied in
