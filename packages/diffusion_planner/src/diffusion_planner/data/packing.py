@@ -213,7 +213,7 @@ def collate_packed_batch(frames: Sequence[Mapping[str, torch.Tensor]]) -> Packed
 ROW_KEYS = (SCENE_FRAME,)
 ROW_CAPACITY_HEADROOM = 0.05
 ROW_CAPACITY_QUANTUM = 256
-FUSED_ROW_QUANTUM = 1024
+FUSED_ROW_QUANTUM = 2048
 
 
 class RowCapacity:
