@@ -213,10 +213,11 @@ def collate_packed_batch(frames: Sequence[Mapping[str, torch.Tensor]]) -> Packed
 ROW_KEYS = (SCENE_FRAME,)
 ROW_CAPACITY_HEADROOM = 0.05
 ROW_CAPACITY_QUANTUM = 256
+FUSED_ROW_QUANTUM = 1024
 
 
 class RowCapacity:
-    """Pads each row set of collated batches with empty rows to a capacity that only grows (needed rows plus `ROW_CAPACITY_HEADROOM`, in whole `ROW_CAPACITY_QUANTUM`s), so CUDA graphs recorded per row count are replayed."""
+    """Pads each row set of collated batches with empty rows to a capacity that only grows (needed rows plus `ROW_CAPACITY_HEADROOM`, in whole `ROW_CAPACITY_QUANTUM`s), so CUDA graphs recorded per row count are replayed. The scene rows, which the scene fusion runs on, are padded to the next whole `FUSED_ROW_QUANTUM` instead: their total varies by a few quanta only."""
 
     def __init__(self) -> None:
         self._capacity: dict[str, int] = {}
@@ -242,11 +243,19 @@ class RowCapacity:
         """`batch` with each of its row sets padded with empty rows to that set's capacity."""
         capacities = dict(self._capacity)
         output = dict(batch)
+        extra_rows = {
+            group: self._rows_to_add(group, len(batch[group + SCENE_ROW_SUFFIX]))
+            for group in SLOT_GROUPS
+        }
         scene_rows = len(batch[SCENE_FRAME])
-        next_row = scene_rows
+        # More scene rows than used ones, so that the last one can stand for every empty slot.
+        fused_rows = min(
+            (scene_rows // FUSED_ROW_QUANTUM + 1) * FUSED_ROW_QUANTUM,
+            scene_rows + sum(extra_rows.values()),
+        )
         for group, (keys, _) in SLOT_GROUPS.items():
             row_key = group + SCENE_ROW_SUFFIX
-            extra = self._rows_to_add(group, len(batch[row_key]))
+            extra = extra_rows[group]
             for key in keys:
                 if key in TRAFFIC_LIGHT_KEYS:
                     distinct = batch[key + PACKED_SUFFIX]
@@ -260,16 +269,8 @@ class RowCapacity:
                     output[key + PACKED_SUFFIX] = _pad_rows(
                         batch[key + PACKED_SUFFIX], extra, 0
                     )
-            output[row_key] = torch.cat(
-                (
-                    batch[row_key],
-                    torch.arange(
-                        next_row, next_row + extra, device=batch[row_key].device
-                    ),
-                )
-            )
-            next_row += extra
-        output[SCENE_FRAME] = _pad_rows(batch[SCENE_FRAME], next_row - scene_rows, 0)
+            output[row_key] = _pad_rows(batch[row_key], extra, fused_rows - 1)
+        output[SCENE_FRAME] = _pad_rows(batch[SCENE_FRAME], fused_rows - scene_rows, 0)
         self._growths += self._capacity != capacities
         return output
 
