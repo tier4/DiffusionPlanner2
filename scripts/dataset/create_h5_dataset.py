@@ -7,7 +7,7 @@ import math
 import os
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -119,6 +119,40 @@ def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
         for project, values in entries.items()
         if all(key in values for key in needed)
     }
+
+
+def load_agent_box_offsets(path: str, entries: Sequence[BagEntry]) -> dict[str, dict]:
+    """Each bag's box enlargements from the json at path, which must give them for every bag."""
+    offsets_by_bag = json.loads(Path(path).expanduser().read_text())
+    if not isinstance(offsets_by_bag, dict):
+        raise ValueError(f"{path}: expected an object keyed by bag path")
+    per_bag = {}
+    for bag in (entry.relative_bag_path for entry in entries):
+        if bag not in offsets_by_bag:
+            raise ValueError(f"{path}: no entry for {bag}")
+        offsets = offsets_by_bag[bag]
+        if not (
+            isinstance(offsets, dict)
+            and set(offsets) == set(mpd.BIG_BOUNDING_BOX)
+            and all(
+                isinstance(values, dict)
+                and set(values) == set(VEHICLE_LABELS)
+                and all(
+                    type(v) in (int, float) and math.isfinite(v) and v >= 0
+                    for v in values.values()
+                )
+                for values in offsets.values()
+            )
+        ):
+            raise ValueError(
+                f"{path}: {bag}: expected exactly {', '.join(mpd.BIG_BOUNDING_BOX)}, each giving"
+                f" exactly {', '.join(VEHICLE_LABELS)} as finite non-negative numbers: {offsets!r}"
+            )
+        per_bag[bag] = {
+            name: {label: float(offsets[name][label]) for label in VEHICLE_LABELS}
+            for name in mpd.BIG_BOUNDING_BOX
+        }
+    return per_bag
 
 
 def build_builder_param(config: WorkerConfig) -> Any:
@@ -557,6 +591,14 @@ def main(config: DictConfig) -> None:
         (entry, vehicles[entry.project_id], worker_configs[entry.split])
         for entry in entries
     ]
+    if config.agent_box_offsets_json is not None:
+        if config.big_bounding_box:
+            raise ValueError("use big_bounding_box or agent_box_offsets_json, not both")
+        per_bag = load_agent_box_offsets(str(config.agent_box_offsets_json), entries)
+        packed = [
+            (entry, vehicle, replace(worker, **per_bag[entry.relative_bag_path]))
+            for entry, vehicle, worker in packed
+        ]
 
     output_root.mkdir(parents=True, exist_ok=True)
     index_root.mkdir(parents=True, exist_ok=True)
