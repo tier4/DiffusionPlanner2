@@ -3,3 +3,4 @@
 *
 !docker/install_dependencies.sh
 !ros2_ws/src/**/package.xml
+!packages/diffusion_planner_adapter/package.xml

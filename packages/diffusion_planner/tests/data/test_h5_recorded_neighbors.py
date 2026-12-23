@@ -30,7 +30,6 @@ def test_recorded_window_sampling(
     monkeypatch.syspath_prepend(str(repo))
     generator = import_module("scripts.dataset.create_h5_dataset")
     config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
-    config.backend = "t4scene"
     if profile_age_ms != 300:
         adapter = import_module("diffusion_planner_adapter")
         profile = OmegaConf.load(adapter.window_profile())

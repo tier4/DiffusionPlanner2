@@ -2,7 +2,8 @@
 
 Diffusion Planner is an Autoware trajectory planner built with diffusion and flow
 matching models. This repository contains the training pipeline, dataset tools,
-ONNX export tools, and the ROS 2 inference node.
+and ONNX export tools. The Autoware ROS 2 inference node is maintained
+separately in [Pilot.Auto Planning](https://github.com/tier4/pilot_auto_planning/tree/dev/universe/autoware_ml_planner).
 
 ## Components
 
@@ -13,11 +14,11 @@ ONNX export tools, and the ROS 2 inference node.
 | `scripts/train/` | Hydra-based training |
 | `scripts/export/` | ONNX export and validation |
 | `configs/` | Dataset and training configuration |
-| `ros2_ws/src/ml_planner_data/` | Rosbag preprocessing and label generation |
-| `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/` | Autoware ROS 2 inference node |
+| `ros2_ws/src/diffusion_planner_h5/` | Native T4Scene rosbag input for H5 generation |
+| `packages/diffusion_planner_adapter/` | DP2 feature and label generation from T4Scene windows |
 
-The dataset tools and ROS 2 node share their C++ preprocessing implementation so
-that training and inference use the same model inputs.
+The H5 exporter uses the standalone adapter to build DP2 model inputs and labels
+from recorded T4Scene windows.
 
 ## Setup
 
@@ -32,20 +33,7 @@ The locked torch is the CUDA 13 build. It needs an NVIDIA driver 580 or newer an
 (sm_75) or newer GPU; Maxwell, Pascal and Volta (e.g. V100) are not supported.
 
 The workspace targets Ubuntu 24.04, ROS 2 Jazzy and Python 3.12.
-
-Dataset generation also requires a built ROS 2 workspace. Import the repositories
-listed in `ros2_ws/diffusion_planner.repos`, build the workspace with `colcon`, and
-source it before running ROS-dependent commands:
-
-```bash
-# pilot_auto_sensing_perception is private: import with an account that can read it.
-vcs import ros2_ws/src < ros2_ws/diffusion_planner.repos
-source /opt/ros/jazzy/setup.bash
-# GCC 13 warns inside Boost.Geometry headers, which Autoware packages would otherwise treat as errors.
-(cd ros2_ws && colcon build --packages-up-to ml_planner_data \
-  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF)
-source ros2_ws/install/setup.bash
-```
+Dataset generation also requires the [ROS 2 exporter build](#build-the-t4scene-exporter).
 
 ### Container
 
@@ -66,7 +54,7 @@ split (written to `indexes/<split>.parquet`). `splits` selects any of `train`,
 
 ```bash
 source ros2_ws/install/setup.bash
-uv run python scripts/dataset/create_h5_dataset.py \
+uv run --no-sync python scripts/dataset/create_h5_dataset.py \
   root=/data/rosbags \
   output_root=/data/diffusion_planner_h5 \
   vehicles_json=/path/to/vehicles.json
@@ -107,12 +95,11 @@ uv run --package diffusion-planner python scripts/dataset/check_dataset.py \
 
 The dataset format is documented in `docs/h5_dataset_schema.md`.
 
-### Generate with T4Scene
+### Build the T4Scene exporter
 
-Use `backend=t4scene` to generate H5 through the standalone adapter. Both
-exporters accept `route_type=segment_start` (the default) or
-`route_type=ego_start` (the ego projection). Set the same option for training
-and inference, and use separate output directories when comparing exporters.
+Use `route_type=segment_start` (the default) or `route_type=ego_start` (the
+ego projection). Match the route option used by inference for the model you
+are training.
 
 Use the ROS distribution's Python. The following commands use Jazzy, Python 3.12 and the
 released T4Scene v1.0.0 pinned in the ROS manifest, with its
@@ -141,14 +128,9 @@ uv pip install ros2_ws/src/deps/T4Scene
 ```
 
 The ROS workspace installs the native rosbag binding alongside the adapter.
-Run the H5 writer from the active environment.
-
-```bash
-uv run --no-sync python scripts/dataset/create_h5_dataset.py \
-  backend=t4scene route_type=ego_start \
-  root=/data/rosbags output_root=/data/diffusion_planner_t4scene_h5 \
-  vehicles_json=/path/to/vehicles.json
-```
+The manifest imports only the repositories needed for H5 export. Run the H5
+writer from the active environment. Existing format-7 datasets remain readable
+for training.
 
 The T4Scene generator samples a 3.6-second history grid. The model receives
 30 history rows and the anchor at 10 Hz. The existing tracking resampling
@@ -168,7 +150,6 @@ file contents, so use a separate output directory for a different profile.
 
 T4Scene applies the traffic-light age limit once (300 ms by default).
 The H5 attribute `traffic_light_timeout_s` records that limit in seconds.
-The CLI option `traffic_light_timeout_s` applies only to `backend=legacy`.
 `neighbor_observation_timeout_s` limits how long a future label may reuse
 a neighbor's pose. It does not constrain neighbor history. Independently,
 `topic_drop_thresholds` rejects entire training windows with publication gaps.
@@ -200,9 +181,8 @@ Set `jobs` according to available memory and recording length.
 
 ### Validation data generation
 
-Use `ml_planner_data.FrameReader` to construct native inputs, labels and pose
-metadata at selected timestamps. See the [selected-frame API](ros2_ws/src/ml_planner_data/README.md#selected-frame-export).
-The corresponding T4Scene API is `RosbagFrameReader.create_frame_record()`.
+Use `RosbagFrameReader.create_frame_record()` to construct native inputs, labels
+and pose metadata at a selected timestamp.
 Validation selection, route windows and H5 publication are managed outside this repository.
 
 ## Training
@@ -231,5 +211,5 @@ uv run --package diffusion-planner python scripts/export/export_onnx.py \
 ```
 
 The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
-parameters, topics, model compatibility, and launch instructions, see
-`ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/README.md`.
+parameters, topics, model compatibility, and launch instructions, see the
+[Autoware inference node README](https://github.com/tier4/pilot_auto_planning/blob/dev/universe/autoware_ml_planner/README.md).

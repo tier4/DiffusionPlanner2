@@ -20,9 +20,7 @@ def test_t4scene_rejects_unknown_route_mode(monkeypatch):
     monkeypatch.syspath_prepend(str(repo))
     generator = import_module("scripts.dataset.create_h5_dataset")
     config = OmegaConf.load(repo / "configs/dataset/create_h5_dataset.yaml")
-    assert config.backend == "legacy"
     assert config.route_type == "segment_start"
-    config.backend = "t4scene"
     config.route_type = "unknown"
     with pytest.raises(ValueError, match="invalid route_type"):
         generator.main.__wrapped__(config)
@@ -47,8 +45,6 @@ def export(tmp_path, monkeypatch):
     config.output_root = str(tmp_path / "shards")
     config.index_root = str(tmp_path / "indexes")
     config.vehicles_json = str(tmp_path / "vehicles.json")
-    config.backend = "t4scene"
-    config.route_type = "ego_start"
     config.compression = None
     config.jobs = 1
     Path(config.vehicles_json).write_text(
@@ -381,14 +377,4 @@ def test_split_without_frames_closes_the_export(export):
 def test_compression_must_be_readable_by_the_dataloader(export):
     export.config.compression = "gzip"
     with pytest.raises(ValueError, match="compression must be zstd or null"):
-        export.run()
-
-
-def test_reject_mixed_backend_options(export):
-    export.config.traffic_light_timeout_s = 0.2
-    with pytest.raises(ValueError, match="legacy-only"):
-        export.run()
-    export.config.backend = "legacy"
-    export.config.t4scene.window_profile = "window.yaml"
-    with pytest.raises(ValueError, match="requires backend=t4scene"):
         export.run()
