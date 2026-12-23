@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import torch
 
 from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
-from diffusion_planner.models.packed_attention import FrameMemory
+from diffusion_planner.models.packed_attention import FrameMemory, query_attention
 
 
 class TrajectoryEncoderTest(unittest.TestCase):
@@ -108,6 +109,23 @@ class TrajectoryDecoderTest(unittest.TestCase):
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
         torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)
+
+    def test_query_attention_scales_biases_with_the_dropped_weights(self) -> None:
+        torch.manual_seed(0)
+        attention = torch.nn.MultiheadAttention(32, 2, dropout=0.5, batch_first=True)
+        norm = torch.nn.LayerNorm(32)
+        for bias in (attention.in_proj_bias, attention.out_proj.bias, norm.bias):
+            torch.nn.init.normal_(bias)
+        query, scene = torch.randn(3, 32), torch.randn(3, 7, 32)
+        scene_mask = torch.zeros(3, 7, dtype=torch.bool)
+
+        # Weights that sum to 0.6 for both implementations, whatever their layout.
+        with mock.patch("torch.nn.functional.dropout", lambda x, *_, **__: x * 0.6):
+            expected = attention(query[:, None], norm(scene), norm(scene))[0][:, 0]
+            memory = FrameMemory(scene, scene_mask).normalized(norm.eps)
+            actual = query_attention(attention, query, memory, norm)
+
+        torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
 
     def test_decoder_has_no_agent_self_attention(self) -> None:
         decoder = TrajectoryDecoder(

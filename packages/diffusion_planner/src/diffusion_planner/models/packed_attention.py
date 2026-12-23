@@ -150,7 +150,8 @@ def query_attention(
     With one query, the key and value matrices (and `norm`'s affine part) act on the query and on
     the attended tokens instead of on every token, with the same result: `q · (W t) = (Wᵀ q) · t`
     and `Σ a (W t) = W (Σ a t)`. The key bias adds one value to all scores of a query, which the
-    softmax cancels, so it is left out.
+    softmax cancels, so it is left out. Dropout changes the sum of a query's weights, by which the
+    biases of the attended tokens are scaled.
     """
     heads = attention.num_heads
     head_dim = query.shape[-1] // heads
@@ -163,10 +164,14 @@ def query_attention(
     scores = (memory.tokens @ token_query.permute(1, 2, 0)).float()
     scores = scores.masked_fill(memory.invalid[..., None], -torch.inf)
     attended = (scores / math.sqrt(head_dim)).softmax(dim=1)
-    attended = F.dropout(attended, attention.dropout, attention.training)
+    weight_sum: torch.Tensor | float = 1.0
+    if attention.training and attention.dropout > 0:
+        attended = F.dropout(attended, attention.dropout)
+        weight_sum = attended.sum(1)[..., None]
     pooled = attended.transpose(1, 2) @ memory.tokens
     if norm is not None:
-        pooled = pooled * norm.weight + norm.bias
+        pooled = pooled * norm.weight + norm.bias * weight_sum
     head_weight_v = weight_v.unflatten(0, (heads, head_dim))
-    values = pooled.transpose(0, 1) @ head_weight_v.transpose(1, 2)
-    return attention.out_proj(values.transpose(0, 1).flatten(1) + bias_v)
+    values = (pooled.transpose(0, 1) @ head_weight_v.transpose(1, 2)).transpose(0, 1)
+    values = values + bias_v.unflatten(0, (heads, head_dim)) * weight_sum
+    return attention.out_proj(values.flatten(1))
