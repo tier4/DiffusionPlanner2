@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import cast
 
 import torch
 from timm.layers.mlp import Mlp
@@ -215,7 +216,13 @@ class TrajectoryDecoder(nn.Module):
         if isinstance(scene, FrameMemory):
             # `scene_norm` of every block, but for its affine part.
             scene = scene.normalized(self.output_norm.eps)
-        for block in self.blocks:
-            features = block(features, scene, time_features, scene_mask)
+        blocks = [cast(TrajectoryDecoderBlock, block) for block in self.blocks]
+        scenes = (
+            scene.reads(len(blocks), blocks[0].cross_attention.num_heads)
+            if isinstance(scene, FrameMemory)
+            else [scene] * len(blocks)
+        )
+        for block, memory in zip(blocks, scenes, strict=True):
+            features = block(features, memory, time_features, scene_mask)
         output = self.output_projection(self.output_norm(features))
         return output.unflatten(-1, (self.trajectory_len, TRAJECTORY_DIM))

@@ -194,7 +194,8 @@ class SceneEncoderTest(unittest.TestCase):
 
         tolerance = 3e-2 if device == "cuda" else 1e-5
         self.assertEqual(
-            (~memory.invalid).sum(1).tolist(), (~padded_mask).sum(1).tolist()
+            memory.sum((~memory.invalid).sum(1), len(padded_mask)).tolist(),
+            (~padded_mask).sum(1).tolist(),
         )
         self.assertLess(int((~padded_mask[0]).sum()), 3 * 4 + 4 + SCENE_FRAME_TOKENS)
         torch.testing.assert_close(

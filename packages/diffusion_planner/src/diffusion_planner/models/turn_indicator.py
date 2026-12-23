@@ -79,11 +79,16 @@ class TurnIndicatorDecoder(nn.Module):
             Next-state logits with shape ``(B, 3)``.
         """
 
+        reads = None
+        if isinstance(scene, FrameMemory):
+            heads = self.trajectory_scene_attention.num_heads
+            reads = iter(scene.reads(1 + len(self.blocks), heads))
+
         def attend(
             attention: nn.MultiheadAttention, query: torch.Tensor
         ) -> torch.Tensor:
-            if isinstance(scene, FrameMemory):
-                return query_attention(attention, query[:, 0], scene)[:, None]
+            if reads is not None:
+                return query_attention(attention, query[:, 0], next(reads))[:, None]
             return attention(
                 query, scene, scene, key_padding_mask=scene_mask, need_weights=False
             )[0]
