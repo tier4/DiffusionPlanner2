@@ -11,7 +11,7 @@ from torch import nn
 
 from diffusion_planner.data.dimensions import TRAJECTORY_DIM, TRAJECTORY_LENGTH
 
-from .packed_attention import FrameKeys, Rows, frame_attention
+from .packed_attention import FrameRows, frame_attention
 
 
 class SinusoidalTimeEmbedding(nn.Module):
@@ -133,12 +133,12 @@ class TrajectoryDecoderBlock(nn.Module):
         scene: torch.Tensor,
         time: torch.Tensor,
         scene_mask: torch.Tensor,
-        scene_keys: FrameKeys | None = None,
+        scene_rows: FrameRows | None = None,
     ) -> torch.Tensor:
-        """Decode ego tokens `(B, H)` using masked scene memory and flow time `(B, H)`; with `scene_keys`, `scene` holds scene rows."""
+        """Decode ego tokens `(B, H)` using masked scene memory and flow time `(B, H)`; with `scene_rows`, `scene` holds scene rows."""
         query = self.cross_norm(x, time)
         memory = self.scene_norm(scene)
-        if scene_keys is None:
+        if scene_rows is None:
             cross = self.cross_attention(
                 query[:, None],
                 memory,
@@ -147,9 +147,9 @@ class TrajectoryDecoderBlock(nn.Module):
                 need_weights=False,
             )[0][:, 0]
         else:
-            frames = Rows.one_per_frame(len(query), query.device)
+            frames = FrameRows.one_per_frame(len(query), query.device)
             cross = frame_attention(
-                self.cross_attention, query, frames, memory, scene_keys
+                self.cross_attention, query, frames, memory, scene_rows
             )
         x = x + self.dropout(cross)
         return x + self.dropout(self.feedforward(self.feedforward_norm(x, time)))
@@ -198,7 +198,7 @@ class TrajectoryDecoder(nn.Module):
         scene: torch.Tensor,
         scene_mask: torch.Tensor,
         time: torch.Tensor,
-        scene_keys: FrameKeys | None = None,
+        scene_rows: FrameRows | None = None,
     ) -> torch.Tensor:
         """Predict the clean ego trajectory from a noisy flow state.
 
@@ -206,10 +206,10 @@ class TrajectoryDecoder(nn.Module):
             x: Normalized ego target flow state `(B, T, 4)`; the complete
                 trajectory is encoded into one token before attention.
             scene: Scene tokens with shape `(B, S, H)`, or scene rows `(M, H)`
-                with `scene_keys`.
+                with `scene_rows`.
             scene_mask: Invalid-scene-token mask with shape `(B, S)` or `(M,)`.
             time: Flow times with shape `(B,)` or `(B, 1)`.
-            scene_keys: Each frame's valid scene rows, when `scene` holds rows.
+            scene_rows: Each frame's valid scene rows, when `scene` holds rows.
 
         Returns:
             Predicted clean ego target `(B, T, 4)`.
@@ -219,6 +219,6 @@ class TrajectoryDecoder(nn.Module):
         features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
         for block in self.blocks:
-            features = block(features, scene, time_features, scene_mask, scene_keys)
+            features = block(features, scene, time_features, scene_mask, scene_rows)
         output = self.output_projection(self.output_norm(features))
         return output.unflatten(-1, (self.trajectory_len, TRAJECTORY_DIM))

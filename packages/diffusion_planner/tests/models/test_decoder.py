@@ -8,7 +8,7 @@ import torch
 
 from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
-from diffusion_planner.models.packed_attention import FrameKeys, Rows
+from diffusion_planner.models.packed_attention import FrameRows
 
 
 class TrajectoryEncoderTest(unittest.TestCase):
@@ -98,20 +98,17 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene_mask[:, 0] = False
         time = torch.rand(batch, device=device)
 
-        scene_rows = Rows(
-            torch.arange(batch, device=device).repeat_interleave(7),
-            (torch.arange(batch + 1, device=device) * 7).int(),
-            7,
-        )
-        scene_keys = FrameKeys.of(scene_rows, scene_mask.flatten())
+        valid = ~scene_mask
+        rows = torch.cat((scene[valid], scene[scene_mask]))
+        scene_rows = FrameRows.of(valid.sum(1), len(rows), 7)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded = decoder(x, scene, scene_mask, time)
             from_rows = decoder(
                 x,
-                scene.flatten(0, 1),
-                scene_mask.flatten(),
+                rows,
+                scene_rows.padding,
                 time,
-                scene_keys,
+                scene_rows,
             )
 
         tolerance = 2e-2 if device == "cuda" else 1e-5

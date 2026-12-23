@@ -29,10 +29,6 @@ from diffusion_planner.data.dimensions import (
     TRAJECTORY_LENGTH,
 )
 from diffusion_planner.data.packing import (
-    MAX_SCENE_ROWS,
-    SCENE_FRAME_TOKEN_ROWS,
-    SCENE_FRAME_TOKENS,
-    SCENE_ROW_SUFFIX,
     SLOT_GROUPS,
     TRAFFIC_LIGHT_KEYS,
 )
@@ -193,36 +189,17 @@ class SceneEncoderTest(unittest.TestCase):
         }
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded, padded_mask = encoder(padded_input)
-            rows, row_mask, _ = encoder.forward_rows(row_input)
+            rows, layout = encoder.forward_rows(row_input)
 
-        padded, padded_mask = padded.flatten(0, 1), padded_mask.flatten()
-        group_start = 0
-        expected_rows, padded_rows = [], []
-        for group, (_, num_slots) in SLOT_GROUPS.items():
-            expected_rows.append(row_input[group + SCENE_ROW_SUFFIX])
-            padded_rows += [
-                frame * MAX_SCENE_ROWS + group_start + slot
-                for frame in range(3)
-                for slot in range(counts[group][frame])
-            ]
-            group_start += num_slots
-        expected_rows.append(row_input[SCENE_FRAME_TOKEN_ROWS].flatten())
-        padded_rows += [
-            frame * MAX_SCENE_ROWS + group_start + token
-            for frame in range(3)
-            for token in range(SCENE_FRAME_TOKENS)
-        ]
-        row_index = torch.cat(expected_rows)
-        padded_index = torch.tensor(padded_rows, device=device)
+        valid = ~padded_mask
+        self.assertEqual(layout.offsets.diff().tolist(), valid.sum(1).tolist())
         tolerance = 3e-2 if device == "cuda" else 1e-5
         torch.testing.assert_close(
-            rows[row_index].float(),
-            padded[padded_index].float(),
+            rows[: layout.offsets[-1]].float(),
+            padded[valid].float(),
             atol=tolerance,
             rtol=tolerance,
         )
-        self.assertTrue(torch.equal(row_mask[row_index], padded_mask[padded_index]))
-        self.assertTrue(row_mask[row_index].any())
 
 
 class RouteWaypointEncoderTest(unittest.TestCase):
