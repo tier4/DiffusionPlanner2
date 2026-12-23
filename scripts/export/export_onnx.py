@@ -17,6 +17,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--opset-version", type=int, default=20)
     parser.add_argument(
+        "--no-ema",
+        action="store_true",
+        help="Export the trained weights even if the checkpoint has EMA weights",
+    )
+    parser.add_argument(
         "--skip-validation",
         action="store_true",
         help="Skip the ONNX/PyTorch error report",
@@ -27,7 +32,7 @@ def _parse_args() -> argparse.Namespace:
 def main() -> int:
     args = _parse_args()
     checkpoint_path = args.checkpoint.expanduser().resolve()
-    model = load_model(checkpoint_path, DiffusionPlanner)
+    model = load_model(checkpoint_path, DiffusionPlanner, ema=not args.no_ema)
     output_path = (
         checkpoint_path.parent / "onnx" / checkpoint_path.stem / "ml_planner.onnx"
     )
