@@ -16,10 +16,8 @@ RED_INDEX = 1
 
 
 def _states(*indices: int) -> np.ndarray:
-    """Build a one-hot traffic-light sequence with shape `(len(indices), 6)`."""
-    states = np.zeros((len(indices), 6), dtype=np.float32)
-    states[np.arange(len(indices)), list(indices)] = 1.0
-    return states
+    """Build a traffic-light sequence with one state bit set per step."""
+    return np.array([1 << index for index in indices], dtype=np.uint8)
 
 
 class FillUnknownTrafficLightFuturesTest(unittest.TestCase):
@@ -85,8 +83,8 @@ class FillUnknownTrafficLightFuturesTest(unittest.TestCase):
         )
 
     def test_keeps_padded_elements_zero(self) -> None:
-        past = np.zeros((3, 6), dtype=np.float32)
-        future = np.zeros((4, 6), dtype=np.float32)
+        past = np.zeros(3, dtype=np.uint8)
+        future = np.zeros(4, dtype=np.uint8)
 
         np.testing.assert_array_equal(self._fill(past, future), future)
 
