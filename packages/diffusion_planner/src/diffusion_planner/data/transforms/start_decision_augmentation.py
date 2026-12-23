@@ -13,7 +13,10 @@ from .pose_augmentation import recenter_frame_to_pose
 
 
 class PlannerStartDecisionAugmentation:
-    """Move a recent start transition from ego history to ego future."""
+    """Move a recent start transition from ego history to ego future.
+
+    The ego's turn-indicator reports move with it, so the indicator keeps its timing to the start.
+    """
 
     def __init__(
         self,
@@ -43,6 +46,14 @@ class PlannerStartDecisionAugmentation:
         shifted = self._shift_right(sequence, shift_steps)
         output["ego_agent_past"] = shifted[: len(past)]
         output["ego_agent_future"] = shifted[len(past) :]
+        indicator_past = input_data["turn_indicators"]
+        indicator_future = input_data["turn_indicators_future"]
+        assert len(indicator_past) == len(past), (len(indicator_past), len(past))
+        indicators = self._shift_right(
+            np.concatenate((indicator_past, indicator_future)), shift_steps
+        )
+        output["turn_indicators"] = indicators[: len(past)]
+        output["turn_indicators_future"] = indicators[len(past) :]
         current_pose = output["ego_agent_past"][-1, :4]
         heading = current_pose[2:4]
         heading = heading / max(float(np.linalg.norm(heading)), 1e-6)

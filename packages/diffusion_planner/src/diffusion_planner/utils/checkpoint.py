@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 import torch
 from accelerate import Accelerator
@@ -14,10 +14,8 @@ from torch.optim import Optimizer
 
 from ..version import MODEL_MAJOR_VERSION, model_version
 
-ModelT = TypeVar("ModelT", bound=nn.Module)
 
-
-def load_model(
+def load_model[ModelT: nn.Module](
     path: str | Path,
     model_factory: Callable[..., ModelT],
 ) -> ModelT:
