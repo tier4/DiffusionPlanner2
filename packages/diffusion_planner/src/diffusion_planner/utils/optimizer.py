@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 from dion import Muon
 from dion.cuda_graph import CudaGraphOptimizer
@@ -153,7 +154,7 @@ def build_optimizer(
     cuda_graph: bool = False,
     verbose: bool = False,
 ) -> torch.optim.Optimizer:
-    """Build one Dion Muon optimizer (Muon on hidden matrices, AdamW on output layers and scalars), its step optionally replayed as a CUDA graph."""
+    """Build one Dion Muon optimizer (Muon on hidden matrices, AdamW on output layers and scalars), its step optionally replayed as a CUDA graph. The data-parallel ranks share the orthogonalizations."""
     if muon_orthogonalization not in MUON_ORTHOGONALIZATIONS:
         raise ValueError(
             f"unknown muon_orthogonalization {muon_orthogonalization!r}, "
@@ -168,6 +169,7 @@ def build_optimizer(
             _param_group(groups["adamw_decay"], "adamw", weight_decay, adamw_eps),
             _param_group(groups["adamw_no_decay"], "adamw", 0.0, adamw_eps),
         ],
+        distributed_mesh=dist.group.WORLD if dist.is_initialized() else None,
         lr=learning_rate,
         mu=muon_momentum,
         betas=(adamw_betas[0], adamw_betas[1]),
