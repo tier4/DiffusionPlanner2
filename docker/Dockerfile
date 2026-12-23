@@ -5,7 +5,7 @@
 FROM ghcr.io/autowarefoundation/autoware:universe-devel-cuda-jazzy@sha256:fc572e15453feaab71ec996446fe2765c64180c6e4a4edba006b13b259f225b1
 
 COPY docker/install_dependencies.sh /tmp/dp2/docker/
-COPY packages/diffusion_planner_adapter/package.xml /tmp/dp2/ros2_ws/src/diffusion_planner_adapter/package.xml
+COPY packages/diffusion_planner_adapter/package.xml /tmp/dp2/packages/diffusion_planner_adapter/package.xml
 COPY ros2_ws/src /tmp/dp2/ros2_ws/src
 RUN /tmp/dp2/docker/install_dependencies.sh && rm -rf /tmp/dp2
 

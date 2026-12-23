@@ -16,11 +16,8 @@ apt-get install -y --no-install-recommends curl libssl-dev python3-dev
 
 # Include the standalone adapter, which lives outside ros2_ws in the source checkout.
 rosdep update --rosdistro jazzy
-paths=("${repo_root}/ros2_ws/src")
-if [[ -d "${repo_root}/packages/diffusion_planner_adapter" ]]; then
-  paths+=("${repo_root}/packages/diffusion_planner_adapter")
-fi
-package_paths=$(colcon list --base-paths "${paths[@]}" --packages-up-to diffusion_planner_h5 --paths-only)
+package_paths=$(colcon list --base-paths "${repo_root}/ros2_ws/src" \
+  "${repo_root}/packages/diffusion_planner_adapter" --packages-up-to diffusion_planner_h5 --paths-only)
 mapfile -t packages <<< "$package_paths"
 rosdep install -y --rosdistro jazzy --ignore-src --from-paths "${packages[@]}"
 
