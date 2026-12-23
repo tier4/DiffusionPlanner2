@@ -43,7 +43,13 @@ from diffusion_planner.data.packing import (
     traffic_light_from_bits,
 )
 
-from .packed_attention import FrameKeys, PackedLayout, Rows, frame_attention
+from .packed_attention import (
+    FrameKeys,
+    PackedLayout,
+    Rows,
+    feed_forward,
+    frame_attention,
+)
 
 
 class DistinctSequences(NamedTuple):
@@ -669,7 +675,7 @@ class FusionEncoder(nn.Module):
                     layer.self_attn, features, layout.query, features, layout.keys
                 )
                 features = layer.norm1(features + layer.dropout1(attended))
-                features = layer.norm2(features + layer._ff_block(features))
+                features = layer.norm2(features + feed_forward(layer, features))
             if self.transformer.norm is not None:
                 features = self.transformer.norm(features)
         return features.masked_fill(padding_mask.unsqueeze(-1), 0.0)
