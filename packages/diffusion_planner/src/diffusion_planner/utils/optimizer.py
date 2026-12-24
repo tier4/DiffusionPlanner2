@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Generator, Sequence
 
 import torch
 import torch.distributed as dist
 import torch.nn as nn
 from dion import Muon
 from dion.cuda_graph import CudaGraphOptimizer
+from dion.megabatch_base import adjust_lr_rms_norm
+from dion.muon import muon_update_post_orthogonalize, muon_update_pre_orthogonalize
+from dion.opt_utils import AsyncTask
 
 ParamEntry = tuple[str, nn.Parameter]
 ParamGroups = dict[str, list[ParamEntry]]
@@ -16,6 +20,10 @@ ParamGroups = dict[str, list[ParamEntry]]
 # Coefficients of the quintic Newton-Schulz iteration, from Keller Jordan's Muon.
 NS_COEFFICIENTS = (3.4445, -4.7750, 2.0315)
 NS_STEPS = 5
+
+# GPU time to launch the operations for one stack of equal shapes, however small, in the unit of
+# `balanced_shares` (short side squared times the sum of the sides): 45 us, as four 384 x 384 matrices take.
+STACK_WORK = 4 * 384**2 * 768
 
 # Affine normalization parameters and lookup tables are optimized without decay.
 NO_DECAY_MODULES = (
@@ -128,6 +136,114 @@ MUON_ORTHOGONALIZATIONS = {
 }
 
 
+def balanced_shares(shapes: Sequence[torch.Size], ranks: int) -> list[list[int]]:
+    """Indices of the matrices each rank orthogonalizes: the matrices in order of shape, cut into runs whose longest GPU time is as short as possible."""
+    order = sorted(range(len(shapes)), key=lambda i: tuple(shapes[i]))
+    work = [min(shape) ** 2 * sum(shape) for shape in shapes]
+
+    def fill(limit: int) -> list[list[int]]:
+        """Runs of at most `limit` work each."""
+        shares: list[list[int]] = [[]]
+        load = 0
+        for index in order:
+            same = bool(shares[-1]) and shapes[shares[-1][-1]] == shapes[index]
+            load += work[index] + (0 if same else STACK_WORK)
+            if load > limit and shares[-1]:
+                shares.append([])
+                load = work[index] + STACK_WORK
+            shares[-1].append(index)
+        return shares
+
+    low, high = max(work), sum(work) + len(work) * STACK_WORK
+    while low < high:
+        middle = (low + high) // 2
+        if len(fill(middle)) <= ranks:
+            high = middle
+        else:
+            low = middle + 1
+    shares = fill(high)
+    return shares + [[] for _ in range(ranks - len(shares))]
+
+
+class BalancedMuon(Muon):
+    """Dion's Muon with the orthogonalizations shared evenly between the data-parallel ranks and exchanged once per step, where Dion splits and exchanges every matrix shape on its own."""
+
+    def _create_ortho_tasks(
+        self, param_groups: list[dict]
+    ) -> Generator[AsyncTask, None, None]:
+        for group in param_groups:
+            yield AsyncTask(self._update(group))
+
+    def _update(self, group: dict) -> Generator[None, None, None]:
+        """One Muon step of a parameter group, with Dion's momentum and weight updates."""
+        params = [p for p in group["params"] if p.grad is not None]
+        by_shape = defaultdict(list)
+        for index, parameter in enumerate(params):
+            by_shape[parameter.shape].append(index)
+
+        updates: list[torch.Tensor] = [torch.empty(0)] * len(params)
+        for indices in by_shape.values():
+            inputs = muon_update_pre_orthogonalize(
+                G=[params[i].grad for i in indices],
+                M=[
+                    self._get_or_initialize_state(params[i], "muon", group)["momentum"]
+                    for i in indices
+                ],
+                momentum=torch.tensor(group["mu"]),
+                nesterov=group["nesterov"],
+            )
+            for index, value in zip(indices, inputs, strict=True):
+                updates[index] = value
+
+        shares = balanced_shares([p.shape for p in params], self._world_size)
+        width = max(sum(params[i].numel() for i in share) for share in shares)
+        mine = torch.zeros(width, dtype=torch.bfloat16, device=params[0].device)
+        offset = 0
+        for indices in _runs_of_equal_shape(shares[self._device_rank], params):
+            matrices = torch.stack([updates[i] for i in indices])
+            orthogonal = self._newton_schulz_func(matrices, epsilon=group["epsilon"])
+            mine[offset : offset + matrices.numel()] = orthogonal.reshape(-1)
+            offset += matrices.numel()
+
+        exchanged = mine
+        if self._process_group is not None:
+            exchanged = mine.new_empty(width * self._world_size)
+            work = dist.all_gather_into_tensor(
+                exchanged, mine, group=self._process_group, async_op=True
+            )
+            yield
+            assert work is not None
+            work.wait()
+        for rank, share in enumerate(shares):
+            offset = rank * width
+            for i in share:
+                end = offset + params[i].numel()
+                updates[i] = exchanged[offset:end].view(params[i].shape)
+                offset = end
+
+        for shape, indices in by_shape.items():
+            muon_update_post_orthogonalize(
+                X=[params[i] for i in indices],
+                U=[updates[i] for i in indices],
+                base_lr=group["lr"],
+                adjusted_lr=adjust_lr_rms_norm(group["lr"], shape, flatten=False),
+                weight_decay=torch.tensor(group["weight_decay"]),
+            )
+
+
+def _runs_of_equal_shape(
+    share: list[int], params: list[nn.Parameter]
+) -> list[list[int]]:
+    """Split a rank's share, sorted by shape, into its groups of one shape."""
+    runs: list[list[int]] = []
+    for index in share:
+        if runs and params[runs[-1][0]].shape == params[index].shape:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+    return runs
+
+
 def _param_group(
     entries: list[ParamEntry], algorithm: str, weight_decay: float, epsilon: float
 ) -> dict:
@@ -163,7 +279,7 @@ def build_optimizer(
     groups = classify_params(model, output_layers)
     shapes = {tuple(parameter.shape) for _, parameter in groups["muon"]}
     torch._dynamo.config.recompile_limit += len(shapes)
-    optimizer = Muon(
+    optimizer = BalancedMuon(
         [
             _param_group(groups["muon"], "muon", weight_decay, muon_eps),
             _param_group(groups["adamw_decay"], "adamw", weight_decay, adamw_eps),
