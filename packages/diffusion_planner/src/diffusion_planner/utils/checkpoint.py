@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from accelerate import Accelerator
 from timm.scheduler.scheduler import Scheduler
 from torch import nn
 from torch.optim import Optimizer
+from torch.utils._pytree import tree_map_only
 
 from ..version import MODEL_MAJOR_VERSION, model_version
 
@@ -52,7 +54,46 @@ def _check_model_version(checkpoint: Mapping[str, Any], path: Path) -> None:
         )
 
 
+class CheckpointWriter:
+    """Writes checkpoints one at a time in a background thread, so that training only waits for a copy of the state on its device."""
+
+    def __init__(self) -> None:
+        self._thread = ThreadPoolExecutor(1, thread_name_prefix="checkpoint")
+        self._pending: Future[None] | None = None
+
+    def write(self, state: Mapping[str, Any], path: Path) -> None:
+        """Copy `state` as it is now and write it to `path`, after the previous checkpoint is complete."""
+        self.wait()
+        copied = tree_map_only(torch.Tensor, torch.clone, dict(state))
+        ready = torch.cuda.Event() if torch.cuda.is_initialized() else None
+        if ready is not None:
+            ready.record()
+        self._pending = self._thread.submit(self._write, copied, path, ready)
+
+    def wait(self) -> None:
+        """Wait for the checkpoint in progress and raise its error, if any."""
+        if self._pending is not None:
+            pending, self._pending = self._pending, None
+            pending.result()
+
+    @staticmethod
+    def _write(
+        state: dict[str, Any], path: Path, ready: torch.cuda.Event | None
+    ) -> None:
+        """Atomically write one copied state, read from the GPU on a stream of its own so that training steps do not queue behind it."""
+        if ready is not None:
+            ready.synchronize()
+            with torch.cuda.stream(torch.cuda.Stream()):
+                state = tree_map_only(torch.Tensor, torch.Tensor.cpu, state)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(path.suffix + ".tmp")
+        torch.save(state, temporary_path)
+        temporary_path.replace(path)
+        print(f"saved checkpoint: {path}")
+
+
 def save_checkpoint(
+    writer: CheckpointWriter,
     accelerator: Accelerator,
     path: str | Path,
     model: nn.Module,
@@ -66,12 +107,9 @@ def save_checkpoint(
     steps_per_epoch: int,
     wandb_run_id: str | None,
 ) -> None:
-    """Atomically save model and training state from the main process."""
-    checkpoint_path = Path(path)
-    temporary_path = checkpoint_path.with_suffix(checkpoint_path.suffix + ".tmp")
-    model_state = model.state_dict()
+    """Save model and training state from the main process, through `writer`."""
     state = {
-        "model": model_state,
+        "model": model.state_dict(),
         "model_config": dict(model_config),
         "model_version": model_version(),
         "wandb_run_id": wandb_run_id,
@@ -83,11 +121,7 @@ def save_checkpoint(
         "steps_per_epoch": steps_per_epoch,
         "world_size": accelerator.num_processes,
     }
-
-    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(state, temporary_path)
-    temporary_path.replace(checkpoint_path)
-    print(f"saved checkpoint: {checkpoint_path}")
+    writer.write(state, Path(path))
 
 
 def load_checkpoint(

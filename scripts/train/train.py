@@ -21,6 +21,7 @@ from diffusion_planner.models.diffusion_planner import DiffusionPlanner
 from diffusion_planner.models.loss import compute_diffusion_planner_loss
 from diffusion_planner.models.onnx import export_checkpoint_onnx, validate_planner_onnx
 from diffusion_planner.utils.checkpoint import (
+    CheckpointWriter,
     load_checkpoint,
     load_wandb_run_id,
     save_checkpoint,
@@ -144,6 +145,7 @@ def main(config: DictConfig) -> None:
     gradients.release()
     log_interval = int(config.training.log_interval)
     checkpoint_interval = int(config.training.checkpoint_interval)
+    checkpoint_writer = CheckpointWriter()
     row_capacity = RowCapacity()
     max_steps_ahead = int(config.training.max_steps_ahead)
     steps_in_flight: deque[torch.cuda.Event] = deque()
@@ -241,6 +243,7 @@ def main(config: DictConfig) -> None:
                     )
             if accelerator.is_main_process and global_step % checkpoint_interval == 0:
                 save_checkpoint(
+                    checkpoint_writer,
                     accelerator,
                     checkpoint_dir / "latest.pth",
                     checkpoint_model,
@@ -255,6 +258,7 @@ def main(config: DictConfig) -> None:
                 )
         if accelerator.is_main_process:
             save_checkpoint(
+                checkpoint_writer,
                 accelerator,
                 checkpoint_dir / f"epoch_{epoch + 1:04d}.pth",
                 checkpoint_model,
@@ -267,6 +271,7 @@ def main(config: DictConfig) -> None:
                 steps_per_epoch=steps_per_epoch,
                 wandb_run_id=wandb.run.id,  # pyright: ignore[reportOptionalMemberAccess]
             )
+    checkpoint_writer.wait()
     accelerator.wait_for_everyone()
     if accelerator.is_main_process:
         output_path = (
