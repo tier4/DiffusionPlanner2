@@ -108,6 +108,29 @@ class SceneInputBuilder:
             scenes, param, normalize=normalize, threads=threads, out=out, rows=rows
         )
 
+    def build_fleet(
+        self,
+        fleet: dict[str, np.ndarray],
+        egos: Sequence[int],
+        *,
+        param: BuilderParam | None = None,
+        normalize: bool,
+        threads: int = 1,
+    ) -> SceneInputBatch:
+        """Build the features of many cars of one simulation from arrays, without a T4Scene for each.
+
+        `fleet` holds the arrays of the native FleetState by field name, as float64 or int64, in the
+        map frame of the builder's geometry. Window i of the result is that of car `egos[i]`; the
+        features are those build_batch gives for the same window as a T4Scene.
+        """
+        return self._builder.build_fleet(
+            fleet,
+            [int(ego) for ego in egos],
+            param=param or BuilderParam(),
+            normalize=normalize,
+            threads=threads,
+        )
+
     def build_training(
         self, scene: T4Scene, *, param: BuilderParam | None = None
     ) -> SceneInput:
