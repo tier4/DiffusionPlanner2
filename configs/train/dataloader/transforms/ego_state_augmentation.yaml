@@ -25,3 +25,15 @@ stopped_in_intersection:
   steering:
     offset_range: [-0.05, 0.05]
     probability: 0.5
+moved_in_intersection:
+  pose:
+    probability: 0.2
+    longitudinal_offset_range: [0.0, 0.0]
+    lateral_offset_range: [-0.7, 0.7]
+    yaw_offset_range: [-0.0872665, 0.0872665]
+  speed:
+    scale_range: [0.2, 2.0]
+    probability: 0.8
+  steering:
+    offset_range: [-0.05, 0.05]
+    probability: 0.5

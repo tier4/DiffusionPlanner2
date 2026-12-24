@@ -23,14 +23,17 @@ class PoseAugmentationCase(Enum):
 
     NORMAL = "normal_case"
     STOPPED_IN_INTERSECTION = "stopped_in_intersection"
+    MOVED_IN_INTERSECTION = "moved_in_intersection"
 
 
 class PlannerEgoStateAugmentation:
     """Move the ego pose, recenter the scene, then perturb the ego velocity and
     steering histories.
 
-    Each case (normal / stopped in an intersection) has its own pose, speed and
-    steering settings. The case is selected once from the input frame.
+    Each case (normal / stopped in an intersection / moving in an intersection)
+    has its own pose, speed and steering settings. The case is selected once from
+    the input frame. Without `moved_in_intersection`, a moving ego in an
+    intersection uses the normal case.
 
     The future is not refined here. Only a pose offset marks the frame for the
     refinement transform that runs afterwards, which reconnects the future from
@@ -42,12 +45,19 @@ class PlannerEgoStateAugmentation:
         self,
         normal_case: Mapping[str, Any],
         stopped_in_intersection: Mapping[str, Any],
+        moved_in_intersection: Mapping[str, Any] | None = None,
     ) -> None:
         self.normal_case = dict(normal_case)
         self.stopped_in_intersection = dict(stopped_in_intersection)
+        self.moved_in_intersection = (
+            self.normal_case
+            if moved_in_intersection is None
+            else dict(moved_in_intersection)
+        )
         self._case_configs = {
             PoseAugmentationCase.NORMAL: self.normal_case,
             PoseAugmentationCase.STOPPED_IN_INTERSECTION: self.stopped_in_intersection,
+            PoseAugmentationCase.MOVED_IN_INTERSECTION: self.moved_in_intersection,
         }
 
     def __call__(self, input_data: FrameLike) -> Frame:
@@ -115,9 +125,11 @@ class PlannerEgoStateAugmentation:
         is_stopped = current_state[EGO_VELOCITY_INDEX] <= float(
             self.stopped_in_intersection["stopped_speed_threshold"]
         )
-        if is_stopped and is_point_in_intersection(input_data, current_state[:2]):
+        if not is_point_in_intersection(input_data, current_state[:2]):
+            return PoseAugmentationCase.NORMAL
+        if is_stopped:
             return PoseAugmentationCase.STOPPED_IN_INTERSECTION
-        return PoseAugmentationCase.NORMAL
+        return PoseAugmentationCase.MOVED_IN_INTERSECTION
 
     @staticmethod
     def _sample(value_range: tuple[float, float]) -> float:
