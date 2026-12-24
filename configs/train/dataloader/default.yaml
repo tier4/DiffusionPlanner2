@@ -35,5 +35,6 @@ shuffle: true
 # Eight training processes create 96 workers in total.
 num_workers: 12
 prefetch_factor: 4
-pin_memory: true
+# The workers' reused buffers are page-locked by the training process (BatchReceiver).
+pin_memory: false
 drop_last: true

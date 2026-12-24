@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from ..version import DATASET_FORMAT_NAME, SUPPORTED_DATASET_FORMAT_VERSIONS
 from . import packing
+from .batch_buffers import ReusedBufferCollate
 from .h5_layout import (
     PackedChunks,
     PackedLayout,
@@ -183,13 +184,13 @@ def build_dataloader(
     num_workers: int = 8,
     **kwargs: Any,
 ) -> DataLoader:
-    """Wrap the H5 dataset in a standard PyTorch DataLoader whose batches are rows (see `pack_padded_slots`) packed into one buffer (`packing.PackedBatch`; `unpack()` gives the entries)."""
+    """Wrap the H5 dataset in a standard PyTorch DataLoader whose batches are rows (see `pack_padded_slots`) in reused shared buffers (`batch_buffers`); `BatchReceiver.to_device` brings them to the device."""
     return DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
         num_workers=num_workers,
         persistent_workers=num_workers > 0,
-        collate_fn=packing.collate_packed_batch,
+        collate_fn=ReusedBufferCollate(),
         **kwargs,
     )

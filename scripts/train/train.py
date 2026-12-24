@@ -16,6 +16,7 @@ from accelerate.utils import set_seed
 from omegaconf import DictConfig, OmegaConf
 from tqdm.auto import tqdm
 
+from diffusion_planner.data.batch_buffers import BatchReceiver
 from diffusion_planner.data.packing import RowCapacity, mark_slot_counts_dynamic
 from diffusion_planner.models.diffusion_planner import DiffusionPlanner
 from diffusion_planner.models.loss import compute_diffusion_planner_loss
@@ -98,7 +99,9 @@ def main(config: DictConfig) -> None:
     planner = cast(
         DiffusionPlanner, accelerator.prepare_model(planner, evaluation_mode=True)
     )
-    optimizer, loader = accelerator.prepare(optimizer, loader)
+    optimizer = accelerator.prepare(optimizer)
+    loader = accelerator.prepare(loader, device_placement=[False])
+    batch_receiver = BatchReceiver(accelerator.device)
     broadcast_parameters(checkpoint_model)
     gradients = FlatGradients(checkpoint_model.parameters())
     total_epochs = int(config.training.total_epochs)
@@ -157,7 +160,7 @@ def main(config: DictConfig) -> None:
             dynamic_ncols=True,
         )
         for step_in_epoch, batch in enumerate(progress, start=1):
-            batch = row_capacity.pad(batch.unpack())
+            batch = row_capacity.pad(batch_receiver.to_device(batch).unpack())
             mark_slot_counts_dynamic(batch)
             losses = compute_diffusion_planner_loss(
                 planner,
