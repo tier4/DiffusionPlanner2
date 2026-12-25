@@ -246,6 +246,14 @@ for builder, indices in groups:  # one builder per map
     builder.build_batch([windows[i] for i in indices], normalize=True, out=batch, rows=indices)
 ```
 
+A simulation in which many cars run the planner can skip the T4Scenes:
+`builder.build_fleet(fleet, egos, normalize=True)` takes the cars' histories, routes and
+goals and the traffic lights as arrays, and returns the batch of the cars `egos`, each as
+the ego of its own window with the cars that `neighbors` lists for it. The arrays and
+their shapes are the fields of
+[`FleetState`](cpp/include/diffusion_planner_adapter/fleet_scene.hpp), in the map frame. The
+features are those `build_batch` gives for the same windows.
+
 The installed Python binding reports the checkout commit selected at CMake
 configuration as `BUILD_REVISION`. Builds from source archives report `unknown`.
 

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "diffusion_planner_adapter/dimensions.hpp"
+#include "diffusion_planner_adapter/fleet_scene.hpp"
 #include "diffusion_planner_adapter/parallel_for.hpp"
 #include "diffusion_planner_adapter/scene_input_builder.hpp"
 
@@ -502,6 +503,90 @@ py::dict batch_to_python(
   return result;
 }
 
+/// A FleetState over the NumPy arrays of `arrays`, by field name, which it keeps alive.
+class FleetArrays
+{
+public:
+  explicit FleetArrays(const py::dict & arrays) : arrays_(arrays)
+  {
+    constexpr auto rows = static_cast<py::ssize_t>(INPUT_T_WITH_CURRENT);
+    const auto cars = length("poses", 0, 3);
+    const auto neighbors = length("neighbors", 1, 2);
+    const auto groups = length("light_colors", 0, 3);
+    const auto lights = length("light_ids", 0, 1);
+    const auto route_size = length("route_lanes", 0, 1);
+    state.cars = static_cast<size_t>(cars);
+    state.rows = static_cast<size_t>(rows);
+    state.max_neighbors = static_cast<size_t>(neighbors);
+    state.light_groups = static_cast<size_t>(groups);
+    state.lights = static_cast<size_t>(lights);
+    state.route_size = static_cast<size_t>(route_size);
+    state.poses = data<double>("poses", {cars, rows, 3});
+    state.velocities = data<double>("velocities", {cars, rows});
+    state.yaw_rates = data<double>("yaw_rates", {cars, rows});
+    state.steering = data<double>("steering", {cars, rows});
+    state.indicators = data<int64_t>("indicators", {cars, rows});
+    state.ego_shapes = data<double>("ego_shapes", {cars, 4});
+    state.dimensions = data<double>("dimensions", {cars, 3});
+    state.box_offsets = data<double>("box_offsets", {cars});
+    state.labels = data<int64_t>("labels", {cars});
+    state.track_ids = data<int64_t>("track_ids", {cars});
+    state.neighbors = data<int64_t>("neighbors", {cars, neighbors});
+    state.light_group = data<int64_t>("light_group", {cars});
+    state.light_ids = data<int64_t>("light_ids", {lights});
+    state.light_colors = data<int64_t>("light_colors", {groups, rows, lights});
+    state.route_offsets = data<int64_t>("route_offsets", {cars + 1});
+    state.route_lanes = data<int64_t>("route_lanes", {route_size});
+    state.goals = data<double>("goals", {cars, 3});
+    if (arrays_.size() != held_.size()) {
+      throw std::invalid_argument("the fleet has an array that no field reads");
+    }
+  }
+
+  FleetState state{};
+
+private:
+  py::array array(const char * name) const
+  {
+    if (!arrays_.contains(name)) {
+      throw std::invalid_argument(std::string("the fleet misses ") + name);
+    }
+    const py::object value = arrays_[name];
+    if (!py::isinstance<py::array>(value)) {
+      throw std::invalid_argument(std::string(name) + " must be a NumPy array");
+    }
+    return py::reinterpret_borrow<py::array>(value);
+  }
+
+  py::ssize_t length(const char * name, const py::ssize_t axis, const py::ssize_t ndim) const
+  {
+    const auto value = array(name);
+    if (value.ndim() != ndim) {
+      throw std::invalid_argument(std::string(name) + " has an unexpected shape");
+    }
+    return value.shape(axis);
+  }
+
+  template <typename T>
+  const T * data(const char * name, const std::vector<py::ssize_t> & shape)
+  {
+    const auto value = array(name);
+    if (!value.dtype().equal(py::dtype::of<T>())) {
+      throw std::invalid_argument(
+        std::string(name) + " must have dtype " +
+        (std::is_same_v<T, double> ? "float64" : "int64"));
+    }
+    if (!std::equal(shape.begin(), shape.end(), value.shape(), value.shape() + value.ndim())) {
+      throw std::invalid_argument(std::string(name) + " has an unexpected shape");
+    }
+    held_.push_back(py::array_t<T, py::array::c_style>::ensure(value));
+    return static_cast<const T *>(held_.back().data());
+  }
+
+  py::dict arrays_;
+  std::vector<py::array> held_;
+};
+
 class SceneInputBuilder
 {
 public:
@@ -531,28 +616,58 @@ public:
     for (const auto scene : scenes) {
       windows.push_back(reader_.read(scene, map_sha256_));
     }
-    std::vector<SceneInputBuilderOutput> outputs(windows.size());
-    {
-      const py::gil_scoped_release release;
-      // Windows are independent and each is built into its own slot, so the result does not
-      // depend on the number of threads.
-      parallel_for(windows.size(), threads, [&](const size_t i) {
-        windows[i].validate();
-        outputs[i] = build_input(windows[i], param, training);
-        if (normalize) {
-          normalize_input_data(outputs[i].tensors);
-        }
-      });
+    const auto outputs = build_windows(
+      windows.size(), [&](const size_t i) -> const t4scene::T4Scene & { return windows[i]; }, param,
+      normalize, training, threads);
+    return batch_to_python(outputs, out, rows ? *rows : in_order(outputs.size()), threads);
+  }
+
+  py::dict build_fleet(
+    const py::dict & arrays, const std::vector<size_t> & egos, const BuilderParam param,
+    bool normalize, size_t threads) const
+  {
+    if (threads == 0) {
+      throw std::invalid_argument("threads must be positive");
     }
-    if (rows) {
-      return batch_to_python(outputs, out, *rows, threads);
-    }
-    std::vector<int64_t> order(outputs.size());
-    std::iota(order.begin(), order.end(), int64_t{0});
-    return batch_to_python(outputs, out, order, threads);
+    const FleetArrays fleet(arrays);
+    const auto window_at = [&](const size_t i) {
+      auto window = fleet_window(fleet.state, egos[i]);
+      window.map->sha256 = map_sha256_;
+      return window;
+    };
+    const auto outputs = build_windows(egos.size(), window_at, param, normalize, false, threads);
+    return batch_to_python(outputs, py::none(), in_order(outputs.size()), threads);
   }
 
 private:
+  static std::vector<int64_t> in_order(const size_t count)
+  {
+    std::vector<int64_t> order(count);
+    std::iota(order.begin(), order.end(), int64_t{0});
+    return order;
+  }
+
+  /// The inputs of the windows window_at(0) to window_at(count - 1), built without the GIL.
+  template <typename WindowAt>
+  std::vector<SceneInputBuilderOutput> build_windows(
+    const size_t count, const WindowAt & window_at, const BuilderParam & param,
+    const bool normalize, const bool training, const size_t threads) const
+  {
+    std::vector<SceneInputBuilderOutput> outputs(count);
+    const py::gil_scoped_release release;
+    // Windows are independent and each is built into its own slot, so the result does not
+    // depend on the number of threads.
+    parallel_for(count, threads, [&](const size_t i) {
+      const auto & window = window_at(i);
+      window.validate();
+      outputs[i] = build_input(window, param, training);
+      if (normalize) {
+        normalize_input_data(outputs[i].tensors);
+      }
+    });
+    return outputs;
+  }
+
   SceneInputBuilderOutput build_input(
     const t4scene::T4Scene & window, const BuilderParam & param, bool training) const
   {
@@ -606,6 +721,9 @@ PYBIND11_MODULE(_native, module)
     .def(
       "build_batch", &SceneInputBuilder::build_batch, py::arg("scenes"), py::kw_only(),
       py::arg("param") = defaults, py::arg("normalize"), py::arg("training") = false,
-      py::arg("threads") = 1, py::arg("out") = py::none(), py::arg("rows") = py::none());
+      py::arg("threads") = 1, py::arg("out") = py::none(), py::arg("rows") = py::none())
+    .def(
+      "build_fleet", &SceneInputBuilder::build_fleet, py::arg("arrays"), py::arg("egos"),
+      py::kw_only(), py::arg("param") = defaults, py::arg("normalize"), py::arg("threads") = 1);
 }
 }  // namespace diffusion_planner::adapter

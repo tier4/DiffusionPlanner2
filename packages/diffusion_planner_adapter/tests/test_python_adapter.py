@@ -488,3 +488,43 @@ def test_reject_a_value_of_the_wrong_kind(scene):
     object.__setattr__(scene.routes.rows[0], "segments", [100])
     with pytest.raises(ValueError, match="malformed field"):
         builder.build(scene, normalize=False)
+
+
+def test_a_fleet_car_gets_the_inputs_of_its_scene_window(scene):
+    x = scene.ego.poses_3d[:, 0, 3]
+    along_x = np.stack([x, np.zeros_like(x), np.zeros_like(x)], axis=-1)
+    fleet = {
+        "poses": np.stack([along_x + [9.0, 0.0, 0.0], along_x]),
+        "velocities": np.ones((2, 31)),
+        "yaw_rates": np.zeros((2, 31)),
+        "steering": np.zeros((2, 31)),
+        "indicators": np.zeros((2, 31), np.int64),
+        "ego_shapes": np.tile([3.0, 4.0, 2.0, 2.5], (2, 1)),
+        "dimensions": np.tile([2.0, 4.0, 1.5], (2, 1)),
+        "box_offsets": np.ones(2),
+        "labels": np.full(2, int(ObjectCategory.CAR)),
+        "track_ids": np.array([7, 8]),
+        "neighbors": np.array([[1, -1], [0, -1]]),
+        "light_group": np.zeros(2, np.int64),
+        "light_ids": np.zeros(0, np.int64),
+        "light_colors": np.zeros((1, 31, 0), np.int64),
+        "route_offsets": np.array([0, 1, 2]),
+        "route_lanes": np.array([100, 100]),
+        "goals": np.array([[80.0, 0.0, 0.0], [80.0, 0.0, 0.0]]),
+    }
+    builder = SceneInputBuilder(scene.map)
+    built = builder.build_fleet(fleet, [1, 0], normalize=True, threads=2)
+
+    expected = builder.build(scene, normalize=True)
+    assert built["selected_track_ids"] == [["7"], ["8"]]
+    np.testing.assert_array_equal(built["ego_to_map"][0], expected["ego_to_map"])
+    for name, value in expected["tensors"].items():
+        np.testing.assert_array_equal(built["tensors"][name][0], value)
+
+    with pytest.raises(ValueError, match="egos must index cars"):
+        builder.build_fleet(fleet, [2], normalize=True)
+    neighbors = np.array([[1, -1], [2, -1]])
+    with pytest.raises(ValueError, match="neighbors must index cars"):
+        builder.build_fleet({**fleet, "neighbors": neighbors}, [1], normalize=True)
+    with pytest.raises(ValueError, match="light_group must have dtype int64"):
+        builder.build_fleet({**fleet, "light_group": np.zeros(2)}, [1], normalize=True)

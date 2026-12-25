@@ -26,6 +26,7 @@ add_library(${PROJECT_NAME} SHARED
   cpp/src/traffic_light_features.cpp
   cpp/src/tensor.cpp
   cpp/src/scene_input_builder.cpp
+  cpp/src/fleet_scene.cpp
 )
 add_library(diffusion_planner::adapter ALIAS ${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES EXPORT_NAME adapter)
