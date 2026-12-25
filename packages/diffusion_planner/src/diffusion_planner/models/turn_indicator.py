@@ -12,7 +12,7 @@ from diffusion_planner.data.dimensions import TURN_INDICATOR_HISTORY_LENGTH
 
 from .decoder import TrajectoryEncoder
 from .encoder import OneHotSequenceEncoder
-from .packed_attention import FrameKeys, Rows, frame_attention
+from .packed_attention import FrameMemory, query_attention
 
 
 class TurnIndicatorDecoder(nn.Module):
@@ -58,24 +58,22 @@ class TurnIndicatorDecoder(nn.Module):
 
     def forward(
         self,
-        scene: torch.Tensor,
-        scene_mask: torch.Tensor,
+        scene: torch.Tensor | FrameMemory,
+        scene_mask: torch.Tensor | None,
         turn_indicator_history: torch.Tensor,
         trajectory: torch.Tensor,
-        scene_keys: FrameKeys | None = None,
     ) -> torch.Tensor:
         """Return DISABLE/LEFT/RIGHT logits.
 
         Args:
-            scene: Scene tokens with shape ``(B, N, H)``, or scene rows
-                ``(M, H)`` with ``scene_keys``.
-            scene_mask: Invalid scene-token mask with shape ``(B, N)`` or ``(M,)``.
+            scene: Scene tokens with shape ``(B, N, H)``, or a ``FrameMemory``.
+            scene_mask: Invalid scene-token mask with shape ``(B, N)``; None with
+                a ``FrameMemory``, which holds its own.
             turn_indicator_history: Reports over the past three seconds with
                 shape ``(B, TURN_INDICATOR_HISTORY_LENGTH)``, the last one
                 current. Values 0, 1, 2, and 3 represent missing, disabled,
                 left, and right.
             trajectory: Normalized ego trajectory with shape ``(B, T, 4)``.
-            scene_keys: The valid scene rows by frame, when ``scene`` holds rows.
 
         Returns:
             Next-state logits with shape ``(B, 3)``.
@@ -84,17 +82,15 @@ class TurnIndicatorDecoder(nn.Module):
         def attend(
             attention: nn.MultiheadAttention, query: torch.Tensor
         ) -> torch.Tensor:
-            if scene_keys is None:
-                return attention(
-                    query, scene, scene, key_padding_mask=scene_mask, need_weights=False
-                )[0]
-            frames = Rows.one_per_frame(len(query), query.device)
-            return frame_attention(attention, query[:, 0], frames, scene, scene_keys)[
-                :, None
-            ]
+            if isinstance(scene, FrameMemory):
+                return query_attention(attention, query[:, 0], scene)[:, None]
+            return attention(
+                query, scene, scene, key_padding_mask=scene_mask, need_weights=False
+            )[0]
 
+        dtype = (scene.tokens if isinstance(scene, FrameMemory) else scene).dtype
         history = turn_indicator_history.to(torch.long).clamp(0, 3)
-        history_one_hot = F.one_hot(history, num_classes=4).to(scene.dtype)
+        history_one_hot = F.one_hot(history, num_classes=4).to(dtype)
         history_token = self.turn_indicator_history_encoder(history_one_hot).unsqueeze(
             1
         )

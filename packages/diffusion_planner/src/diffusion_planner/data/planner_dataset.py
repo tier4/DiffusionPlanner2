@@ -39,7 +39,7 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
         *,
         transforms: Sequence[Transform] = (),
     ) -> None:
-        """Load the lightweight index and defer shard reads to DataLoader workers; frames come without each slot group's unused trailing slots, read straight from the compressed chunks of packed shards (see `h5_layout.TrimmedFrameReader`)."""
+        """Load the lightweight index and defer shard reads to DataLoader workers; frames come without each slot group's unused trailing slots, and traffic lights as bits (channel c in bit c), read straight from the compressed chunks of packed shards (see `h5_layout.TrimmedFrameReader`)."""
         self._index_path = Path(parquet_path).expanduser().resolve()
         if not self._index_path.is_file():
             raise FileNotFoundError(f"Parquet index not found: {self._index_path}")
@@ -140,6 +140,7 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
                 layout,
                 (keys for keys, _ in packing.SLOT_GROUPS.values()),
                 skip_keys=UNUSED_KEYS,
+                bit_keys=packing.TRAFFIC_LIGHT_KEYS,
             )
             self._readers[layout] = reader
         shard = (int(num_frames), reader, chunks)

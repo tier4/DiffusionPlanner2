@@ -36,6 +36,7 @@ BITS_PER_BYTE = 8
 BYTE_BITS = 0xFF
 SIGN_BIT = 0x80
 WORD_BYTES = np.dtype(np.uint64).itemsize
+FLOAT32_ONE_BYTES = np.frombuffer(np.float32(1.0).tobytes(), np.uint8)
 BYTE_IN_EVERY_LANE = int.from_bytes(b"\x01" * WORD_BYTES, "little")
 
 # `read_frame` decompresses the zstd shards create_h5_dataset.py writes.
@@ -248,11 +249,15 @@ class TrimmedFrameReader:
         layout: PackedLayout,
         slot_groups: Iterable[Sequence[str]],
         skip_keys: Iterable[str] = (),
+        bit_keys: Iterable[str] = (),
     ) -> None:
-        """`skip_keys` are tensors left out of the frames (not unshuffled)."""
+        """`skip_keys` are tensors left out of the frames (not unshuffled). `bit_keys` are tensors of 0/1 values that come as uint8 without their last axis, channel c in bit c."""
         index = {key: i for i, key in enumerate(layout.keys)}
         self._layout = layout
         self._skipped = frozenset(index[key] for key in skip_keys if key in index)
+        self._bits = frozenset(index[key] for key in bit_keys if key in index)
+        if any(layout.shapes[i][-1] > BITS_PER_BYTE for i in self._bits):
+            raise ValueError(f"bit_keys tensors have at most {BITS_PER_BYTE} channels")
         self._groups = []
         for keys in slot_groups:
             missing = [key for key in keys if key not in index]
@@ -271,7 +276,7 @@ class TrimmedFrameReader:
 
     def read(
         self, path: str | os.PathLike[str], chunks: PackedChunks, frame_index: int
-    ) -> dict[str, NDArray[np.float32]]:
+    ) -> dict[str, NDArray[Any]]:
         """The trimmed tensors of one frame of the shard at `path`."""
         size = int(chunks.sizes[frame_index])
         fd = os.open(path, os.O_RDONLY)
@@ -306,20 +311,35 @@ class TrimmedFrameReader:
             )
             for i in group:
                 shapes[i] = (used, *shapes[i][1:])
-        for i in self._skipped:
+        bits = {}
+        for i in self._bits:
+            packed = np.empty(shapes[i][:-1], np.uint8)
+            if not _read_bits(
+                planes,
+                row_size,
+                int(self._starts[i]),
+                shapes[i][-1],
+                packed.reshape(-1),
+            ):
+                raise ValueError(
+                    f"'{self._layout.keys[i]}' of frame {frame_index} must hold 0 and 1 only: {path}"
+                )
+            bits[self._layout.keys[i]] = packed
+        for i in self._skipped | self._bits:
             shapes[i] = (0, *shapes[i][1:])
         lengths = np.asarray([math.prod(shape) for shape in shapes], np.int64)
         values = np.empty(int(lengths.sum()), np.uint32)
         _unshuffle_ranges(planes, row_size, self._starts, lengths, values)
         floats = values.view(np.float32)
         ends = np.cumsum(lengths)
-        return {
+        values_by_key = {
             key: floats[end - length : end].reshape(shape)
             for i, (key, shape, length, end) in enumerate(
                 zip(self._layout.keys, shapes, lengths, ends, strict=True)
             )
-            if i not in self._skipped
+            if i not in self._skipped and i not in self._bits
         }
+        return {**values_by_key, **bits}
 
 
 @njit(cache=True)
@@ -364,6 +384,34 @@ def _last_used_slot(
         if found >= base:
             last = max(last, found - base)
     return last // slot_size + 1 if last >= 0 else 0
+
+
+@njit(cache=True)
+def _read_bits(
+    planes: NDArray[np.uint8],
+    row_size: int,
+    start: int,
+    channels: int,
+    out: NDArray[np.uint8],
+) -> bool:
+    """Write each `channels` consecutive float32 values from `start` of a row's byte planes as one byte, channel c in bit c; False when a value is neither 0 nor 1."""
+    size = len(out) * channels
+    low, mid, high, top = planes.reshape(FLOAT32_BYTES, row_size)[
+        :, start : start + size
+    ]
+    # Of 0 and 1, only 1 has the top bit of its third byte set.
+    invalid = np.uint8(0)
+    for k in range(size):
+        one = np.uint8(high[k] >> (BITS_PER_BYTE - 1))
+        invalid |= low[k] | mid[k] | (high[k] ^ np.uint8(one * FLOAT32_ONE_BYTES[2]))
+        sign_of_zero = np.uint8(top[k] & SIGN_BIT) * np.uint8(1 - one)
+        invalid |= top[k] ^ np.uint8(one * FLOAT32_ONE_BYTES[3]) ^ sign_of_zero
+    out[:] = 0
+    for channel in range(channels):
+        for i in range(len(out)):
+            bit = high[i * channels + channel] >> (BITS_PER_BYTE - 1)
+            out[i] |= np.uint8(bit << channel)
+    return invalid == 0
 
 
 @njit(cache=True)

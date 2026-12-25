@@ -102,23 +102,20 @@ class DiffusionPlanner(nn.Module):
             Clean ego target `(B, T, 4)` and turn-indicator logits `(B, 3)`.
         """
         if packed:
-            scene, scene_mask, scene_keys = self.scene_encoder.forward_rows(input_data)
+            scene, scene_mask = self.scene_encoder.forward_rows(input_data), None
         else:
             scene, scene_mask = self.scene_encoder(input_data)
-            scene_keys = None
         trajectory = self.trajectory_decoder(
             x,
             scene,
             scene_mask,
             time,
-            scene_keys,
         )
         turn_indicator_logits = self.turn_indicator_decoder(
             scene,
             scene_mask,
             input_data["turn_indicators"],
             input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
-            scene_keys,
         )
         return trajectory, turn_indicator_logits
 
