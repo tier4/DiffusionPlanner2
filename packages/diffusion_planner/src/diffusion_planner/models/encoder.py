@@ -43,7 +43,7 @@ from diffusion_planner.data.packing import (
     traffic_light_from_bits,
 )
 
-from .packed_attention import FrameRows, self_attention
+from .packed_attention import FrameMemory, FrameRows, self_attention
 
 
 class DistinctSequences(NamedTuple):
@@ -810,15 +810,8 @@ class SceneEncoder(nn.Module):
         )
         return self.fusion_encoder(tokens, padding_mask), padding_mask
 
-    def forward_rows(
-        self, input_data: dict[str, torch.Tensor]
-    ) -> tuple[torch.Tensor, FrameRows]:
-        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`).
-
-        Returns:
-            Each frame's valid fused scene rows `(M, H)`, in the order of
-            `forward`, then padding rows, and their layout.
-        """
+    def forward_rows(self, input_data: dict[str, torch.Tensor]) -> FrameMemory:
+        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`) into each frame's valid fused scene tokens, in the order of `forward`."""
 
         def distinct(key: str) -> DistinctSequences:
             bits = input_data[key + PACKED_SUFFIX]
@@ -851,4 +844,4 @@ class SceneEncoder(nn.Module):
         )
         layout = FrameRows.of(counts, len(row), MAX_SCENE_ROWS)
         fused = self.fusion_encoder(tokens, layout.padding, layout)
-        return fused, layout
+        return FrameMemory.of(fused, layout)

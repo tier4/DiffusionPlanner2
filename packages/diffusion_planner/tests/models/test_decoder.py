@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import torch
 
 from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
-from diffusion_planner.models.packed_attention import FrameRows
+from diffusion_planner.models.packed_attention import FrameMemory, query_attention
 
 
 class TrajectoryEncoderTest(unittest.TestCase):
@@ -79,13 +80,13 @@ class TrajectoryDecoderTest(unittest.TestCase):
 
         self.assertEqual(output.shape, (1, TRAJECTORY_LENGTH, 4))
 
-    def test_scene_rows_match_padded_decoding(self) -> None:
+    def test_frame_memory_matches_padded_decoding(self) -> None:
         devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
         for device in devices:
             with self.subTest(device=device):
-                self._check_scene_rows_match_padded_decoding(device)
+                self._check_frame_memory_matches_padded_decoding(device)
 
-    def _check_scene_rows_match_padded_decoding(self, device: str) -> None:
+    def _check_frame_memory_matches_padded_decoding(self, device: str) -> None:
         torch.manual_seed(0)
         batch = 3
         decoder = TrajectoryDecoder(
@@ -98,21 +99,33 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene_mask[:, 0] = False
         time = torch.rand(batch, device=device)
 
-        valid = ~scene_mask
-        rows = torch.cat((scene[valid], scene[scene_mask]))
-        scene_rows = FrameRows.of(valid.sum(1), len(rows), 7)
+        for block in decoder.blocks:
+            torch.nn.init.normal_(block.scene_norm.weight, mean=1.0, std=0.2)
+            torch.nn.init.normal_(block.scene_norm.bias, std=0.2)
+            torch.nn.init.normal_(block.cross_attention.in_proj_bias, std=0.2)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded = decoder(x, scene, scene_mask, time)
-            from_rows = decoder(
-                x,
-                rows,
-                scene_rows.padding,
-                time,
-                scene_rows,
-            )
+            from_memory = decoder(x, FrameMemory(scene, scene_mask), None, time)
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
-        torch.testing.assert_close(from_rows, padded, atol=tolerance, rtol=tolerance)
+        torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)
+
+    def test_query_attention_scales_biases_with_the_dropped_weights(self) -> None:
+        torch.manual_seed(0)
+        attention = torch.nn.MultiheadAttention(32, 2, dropout=0.5, batch_first=True)
+        norm = torch.nn.LayerNorm(32)
+        for bias in (attention.in_proj_bias, attention.out_proj.bias, norm.bias):
+            torch.nn.init.normal_(bias)
+        query, scene = torch.randn(3, 32), torch.randn(3, 7, 32)
+        scene_mask = torch.zeros(3, 7, dtype=torch.bool)
+
+        # Weights that sum to 0.6 for both implementations, whatever their layout.
+        with mock.patch("torch.nn.functional.dropout", lambda x, *_, **__: x * 0.6):
+            expected = attention(query[:, None], norm(scene), norm(scene))[0][:, 0]
+            memory = FrameMemory(scene, scene_mask).normalized(norm.eps)
+            actual = query_attention(attention, query, memory, norm)
+
+        torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
 
     def test_decoder_has_no_agent_self_attention(self) -> None:
         decoder = TrajectoryDecoder(

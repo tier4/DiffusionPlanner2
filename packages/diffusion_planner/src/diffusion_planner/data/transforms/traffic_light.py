@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 from numba import njit
 from numpy.typing import NDArray
@@ -13,8 +11,11 @@ from .base import Frame, FrameLike
 UNKNOWN_INDEX = 3
 
 
-def _forward_fill_unknown(past: NDArray[Any], future: NDArray[Any]) -> NDArray[Any]:
-    """Replace future Unknown states with the preceding traffic-light state.
+@njit(cache=True)
+def _forward_fill_unknown(
+    past: NDArray[np.uint8], future: NDArray[np.uint8]
+) -> NDArray[np.uint8]:
+    """Replace the Unknown states of `(N, T)` futures (channel c in bit c) with the preceding traffic-light state.
 
     Every future step takes the most recent known state at or before it, falling
     back to the last past state when no earlier future step is known. A light whose
@@ -22,42 +23,21 @@ def _forward_fill_unknown(past: NDArray[Any], future: NDArray[Any]) -> NDArray[A
     inference: whether a light becomes visible later depends on where the ego drives,
     so a recorded Unknown-to-known future would leak the ego's own future motion.
     """
-    filled = np.empty(future.shape, dtype=future.dtype)
-    _forward_fill_rows(
-        np.ascontiguousarray(past[..., -1, :], dtype=future.dtype).reshape(
-            -1, future.shape[-1]
-        ),
-        np.ascontiguousarray(future).reshape(-1, *future.shape[-2:]),
-        filled.reshape(-1, *future.shape[-2:]),
-    )
-    return filled
-
-
-@njit(cache=True)
-def _forward_fill_rows(
-    last_past: NDArray[Any], future: NDArray[Any], out: NDArray[Any]
-) -> None:
-    """`_forward_fill_unknown` over `(N, T, C)` futures and their `(N, C)` last past states."""
+    filled = np.empty_like(future)
     for row in range(future.shape[0]):
-        if last_past[row, UNKNOWN_INDEX] > 0.5:
-            for step in range(future.shape[1]):
-                out[row, step] = last_past[row]
-            continue
+        state = past[row, -1]
+        stays_unknown = state >> UNKNOWN_INDEX & 1
         for step in range(future.shape[1]):
-            known = not future[row, step, UNKNOWN_INDEX] > 0.5
-            for channel in range(future.shape[2]):
-                if known:
-                    out[row, step, channel] = future[row, step, channel]
-                elif step == 0:
-                    out[row, step, channel] = last_past[row, channel]
-                else:
-                    out[row, step, channel] = out[row, step - 1, channel]
+            if not (stays_unknown or future[row, step] >> UNKNOWN_INDEX & 1):
+                state = future[row, step]
+            filled[row, step] = state
+    return filled
 
 
 def fill_unknown_traffic_light_futures(
     frame: FrameLike,
 ) -> Frame:
-    """Forward-fill Unknown lane future states without mutating input."""
+    """Forward-fill Unknown lane future states, given as bits, without mutating input."""
     result = dict(frame)
     past_key, future_key = "lane_traffic_light_past", "lane_traffic_light_future"
     if past_key in result and future_key in result:
