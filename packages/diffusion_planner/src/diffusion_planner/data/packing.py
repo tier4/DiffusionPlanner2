@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import default_collate, get_worker_info
+from torch.utils.data import default_collate
 
 from .dimensions import (
     MAX_NUM_NEIGHBORS,
@@ -132,39 +132,41 @@ def pack_padded_slots(frames: Sequence[Mapping[str, torch.Tensor]]) -> dict[str,
 
 
 PACKED_BATCH_ALIGNMENT = 64
+PackedLayout = tuple[tuple[str, torch.dtype, tuple[int, ...], int], ...]
 
 
 @dataclass(frozen=True)
 class PackedBatch:
-    """A collated batch as one contiguous byte buffer, so that it leaves a DataLoader worker, is pinned and reaches the device as one tensor instead of one per entry; `unpack` returns the entries as views into it."""
+    """A collated batch as one contiguous byte buffer, so that it reaches the device as one tensor instead of one per entry; `unpack` returns the entries as views into it."""
 
     buffer: torch.Tensor
-    layout: tuple[tuple[str, torch.dtype, tuple[int, ...], int], ...]
+    layout: PackedLayout
 
-    @classmethod
-    def from_tensors(cls, tensors: Mapping[str, torch.Tensor]) -> PackedBatch:
-        """Copy `tensors` into one byte buffer, each entry starting at a multiple of `PACKED_BATCH_ALIGNMENT` bytes; inside a DataLoader worker the buffer is in shared memory, so sending it to the main process copies nothing."""
+    @staticmethod
+    def layout_of(tensors: Mapping[str, torch.Tensor]) -> tuple[PackedLayout, int]:
+        """Where each entry goes, starting at multiples of `PACKED_BATCH_ALIGNMENT` bytes, and the bytes needed in all."""
         layout, size = [], 0
         for key, tensor in tensors.items():
             layout.append((key, tensor.dtype, tuple(tensor.shape), size))
             nbytes = tensor.numel() * tensor.element_size()
             size += -(-nbytes // PACKED_BATCH_ALIGNMENT) * PACKED_BATCH_ALIGNMENT
-        if get_worker_info() is None:
-            buffer = torch.empty(size, dtype=torch.uint8)
-        else:
-            shared = torch.UntypedStorage._new_shared(size)
-            buffer = torch.empty(0, dtype=torch.uint8).set_(shared)
-        batch = cls(buffer, tuple(layout))
-        for key, view in batch.unpack().items():
-            view.copy_(tensors[key])
+        return tuple(layout), size
+
+    @classmethod
+    def from_tensors(cls, tensors: Mapping[str, torch.Tensor]) -> PackedBatch:
+        """Copy `tensors` into one new byte buffer."""
+        layout, size = cls.layout_of(tensors)
+        batch = cls(torch.empty(size, dtype=torch.uint8), layout)
+        batch.fill(tensors)
         return batch
 
-    def pin_memory(self) -> PackedBatch:
-        """The batch in page-locked memory (what the DataLoader's pin thread calls)."""
-        return PackedBatch(self.buffer.pin_memory(), self.layout)
+    def fill(self, tensors: Mapping[str, torch.Tensor]) -> None:
+        """Copy `tensors` into the buffer."""
+        for key, view in self.unpack().items():
+            view.copy_(tensors[key])
 
     def to(self, device: torch.device | str, non_blocking: bool = False) -> PackedBatch:
-        """The batch on `device` (what `accelerate`'s device placement calls)."""
+        """The batch on `device`."""
         return PackedBatch(
             self.buffer.to(device, non_blocking=non_blocking), self.layout
         )
@@ -177,11 +179,6 @@ class PackedBatch:
             .view(shape)
             for key, dtype, shape, offset in self.layout
         }
-
-
-def collate_packed_batch(frames: Sequence[Mapping[str, torch.Tensor]]) -> PackedBatch:
-    """Collate training frames into rows (`pack_padded_slots`) and pack them into one buffer (DataLoader collate_fn)."""
-    return PackedBatch.from_tensors(pack_padded_slots(frames))
 
 
 ROW_KEYS = (SCENE_FRAME,)
