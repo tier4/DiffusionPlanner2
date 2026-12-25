@@ -43,7 +43,7 @@ from diffusion_planner.data.packing import (
     traffic_light_from_bits,
 )
 
-from .packed_attention import FrameKeys, PackedLayout, Rows, frame_attention
+from .packed_attention import FrameMemory, FrameRows, self_attention
 
 
 class DistinctSequences(NamedTuple):
@@ -643,7 +643,7 @@ class FusionEncoder(nn.Module):
         self,
         tokens: torch.Tensor,
         padding_mask: torch.Tensor,
-        layout: PackedLayout | None = None,
+        layout: FrameRows | None = None,
     ) -> torch.Tensor:
         """Fuse scene tokens with self-attention.
 
@@ -651,8 +651,8 @@ class FusionEncoder(nn.Module):
             tokens: Scene tokens with shape `(B, N, H)`, or scene rows `(M, H)`
                 with `layout`.
             padding_mask: Invalid-token mask with shape `(B, N)` or `(M,)`.
-            layout: The scene rows and their valid rows by frame; each row then
-                attends only to its own frame's valid rows.
+            layout: The frames' rows; each row then attends only to the rows of
+                its own frame.
 
         Returns:
             Fused tokens shaped like `tokens`.
@@ -665,9 +665,7 @@ class FusionEncoder(nn.Module):
             for layer in layers:
                 if layer.norm_first:
                     raise ValueError("the rows path implements post-norm layers only")
-                attended = frame_attention(
-                    layer.self_attn, features, layout.query, features, layout.keys
-                )
+                attended = self_attention(layer.self_attn, features, layout)
                 features = layer.norm1(features + layer.dropout1(attended))
                 features = layer.norm2(features + layer._ff_block(features))
             if self.transformer.norm is not None:
@@ -812,16 +810,8 @@ class SceneEncoder(nn.Module):
         )
         return self.fusion_encoder(tokens, padding_mask), padding_mask
 
-    def forward_rows(
-        self, input_data: dict[str, torch.Tensor]
-    ) -> tuple[torch.Tensor, torch.Tensor, FrameKeys]:
-        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`).
-
-        Returns:
-            Fused scene rows `(M, H)`, their invalid mask `(M,)` and the valid
-            rows by frame.
-        """
-        rows = Rows(input_data[SCENE_FRAME], input_data[SCENE_OFFSETS], MAX_SCENE_ROWS)
+    def forward_rows(self, input_data: dict[str, torch.Tensor]) -> FrameMemory:
+        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`) into each frame's valid fused scene tokens, in the order of `forward`."""
 
         def distinct(key: str) -> DistinctSequences:
             bits = input_data[key + PACKED_SUFFIX]
@@ -834,20 +824,24 @@ class SceneEncoder(nn.Module):
             lambda key: input_data[key + PACKED_SUFFIX], distinct
         )
         frame_tokens, frame_mask = self._encode_frame_tokens(input_data)
-        tokens = frame_tokens.new_zeros(len(rows.frame), frame_tokens.shape[-1])
-        invalid = torch.ones_like(rows.frame, dtype=torch.bool)
-        frame_rows = input_data[SCENE_FRAME_TOKEN_ROWS].flatten()
-        placed = [
-            (input_data[group + SCENE_ROW_SUFFIX], group_tokens, mask)
-            for group, (group_tokens, mask) in groups.items()
+        encoded = [
+            *groups.values(),
+            (frame_tokens.flatten(0, 1), frame_mask.flatten()),
         ]
-        placed.append((frame_rows, frame_tokens.flatten(0, 1), frame_mask.flatten()))
-        for row, group_tokens, mask in placed:
-            tokens = tokens.index_copy(0, row, group_tokens.to(tokens.dtype))
-            invalid = invalid.index_copy(0, row, mask)
-        invalid = invalid | (
-            torch.arange(len(invalid), device=invalid.device) >= rows.offsets[-1]
+        row = torch.cat(
+            [
+                *(input_data[group + SCENE_ROW_SUFFIX] for group in groups),
+                input_data[SCENE_FRAME_TOKEN_ROWS].flatten(),
+            ]
         )
-        keys = FrameKeys.of(rows, invalid)
-        fused = self.fusion_encoder(tokens, invalid, PackedLayout(rows, keys))
-        return fused, invalid, keys
+        invalid = torch.cat([mask for _, mask in encoded])
+        invalid = invalid | (row >= input_data[SCENE_OFFSETS][-1])
+        # The valid tokens in scene-row order, then the others.
+        order = torch.argsort(row + invalid * len(row))
+        tokens = torch.cat([tokens for tokens, _ in encoded])[order]
+        counts = torch.zeros_like(input_data[SCENE_OFFSETS][1:]).index_add(
+            0, input_data[SCENE_FRAME][row], (~invalid).int()
+        )
+        layout = FrameRows.of(counts, len(row), MAX_SCENE_ROWS)
+        fused = self.fusion_encoder(tokens, layout.padding, layout)
+        return FrameMemory.of(fused, layout)

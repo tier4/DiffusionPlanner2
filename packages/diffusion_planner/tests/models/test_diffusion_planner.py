@@ -25,6 +25,7 @@ from diffusion_planner.data.dimensions import (
 from diffusion_planner.data.packing import (
     SCENE_FRAME,
     SLOT_GROUPS,
+    TRAFFIC_LIGHT_KEYS,
     RowCapacity,
     pack_padded_slots,
 )
@@ -72,7 +73,7 @@ def make_input_data() -> dict[str, torch.Tensor]:
 
 
 def trim_unused_slots(frame: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    """`frame` with each slot group ending at its last used slot, as `PlannerDataset` reads it."""
+    """`frame` with each slot group ending at its last used slot and traffic lights as bits, as `PlannerDataset` reads it."""
     trimmed = dict(frame)
     for keys, _ in SLOT_GROUPS.values():
         used = torch.stack([frame[key].flatten(1).any(1) for key in keys]).any(0)
@@ -80,6 +81,9 @@ def trim_unused_slots(frame: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]
         count = int(positions[-1]) + 1 if len(positions) else 0
         for key in keys:
             trimmed[key] = frame[key][:count]
+    for key in TRAFFIC_LIGHT_KEYS:
+        channels = torch.arange(trimmed[key].shape[-1])
+        trimmed[key] = (trimmed[key].to(torch.uint8) << channels).sum(-1).byte()
     return trimmed
 
 

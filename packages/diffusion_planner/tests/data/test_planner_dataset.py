@@ -12,6 +12,7 @@ import hdf5plugin
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import torch
 
 from diffusion_planner.data import PlannerDataset
 from diffusion_planner.data.dimensions import (
@@ -20,7 +21,13 @@ from diffusion_planner.data.dimensions import (
     PLANNER_INPUT_SHAPES,
     TRAJECTORY_LENGTH,
 )
-from diffusion_planner.data.h5_layout import PackedLayout, create_packed_dataset
+from diffusion_planner.data.h5_layout import (
+    PACKED_DATASET,
+    PackedLayout,
+    create_packed_dataset,
+    read_frame,
+)
+from diffusion_planner.data.packing import TRAFFIC_LIGHT_KEYS, traffic_light_from_bits
 from diffusion_planner.data.planner_dataset import _combined_array
 from diffusion_planner.version import DATASET_FORMAT_VERSION
 
@@ -90,6 +97,30 @@ class PlannerDatasetTest(unittest.TestCase):
         self.assertEqual(len(dataset), 2)
         np.testing.assert_array_equal(dataset[1]["ego_agent_past"].numpy(), EGO_PAST[1])
         self.assertEqual(dataset[1]["neighbor_agents_past"].shape[0], 0)
+
+    def test_reads_traffic_lights_as_bits_and_rejects_other_values(self) -> None:
+        rng = np.random.default_rng(0)
+        with h5py.File(self.h5_path, "a") as file:
+            arrays = read_frame(file, 1)
+            for key in TRAFFIC_LIGHT_KEYS:
+                arrays[key][:7] = rng.integers(0, 2, arrays[key][:7].shape)
+            rows = {key: value[None] for key, value in arrays.items()}
+            layout = PackedLayout.from_arrays(rows)
+            file[PACKED_DATASET][1:] = layout.pack(rows)
+        frame = PlannerDataset(self.index_path)[1]
+        for key in TRAFFIC_LIGHT_KEYS:
+            states = traffic_light_from_bits(frame[key], torch.float32).numpy()
+            np.testing.assert_array_equal(states, arrays[key][:7])
+
+        for invalid in (0.5, -1.0, 2.0, np.nan):
+            rows[TRAFFIC_LIGHT_KEYS[0]][0, 3, 2, 1] = invalid
+            with h5py.File(self.h5_path, "a") as file:
+                file[PACKED_DATASET][1:] = layout.pack(rows)
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(ValueError, "0 and 1 only.*frames.h5"),
+            ):
+                PlannerDataset(self.index_path)[1]
 
     def test_frames_keep_one_key_order_whatever_the_transforms_insert(self) -> None:
         calls = iter(range(2))
