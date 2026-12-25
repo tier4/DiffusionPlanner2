@@ -54,6 +54,38 @@ class FrameMemory:
         return FrameMemory(tokens, self.invalid)
 
 
+class _LinearReLU(torch.autograd.Function):
+    """`relu(x @ weight.T + bias)` of rows `(M, H)`, with the ReLU inside the matrix product."""
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor):
+        out = torch._addmm_activation(  # pyright: ignore[reportPrivateImportUsage]
+            bias, x, weight.t(), use_gelu=False
+        )
+        ctx.save_for_backward(x, weight, out)
+        return out
+
+    @staticmethod
+    def backward(ctx, gradient: torch.Tensor):
+        x, weight, out = ctx.saved_tensors
+        gradient = torch.where(out > 0, gradient, 0.0)
+        return gradient @ weight, gradient.t() @ x, gradient.sum(0)
+
+
+def feed_forward(layer: nn.TransformerEncoderLayer, rows: torch.Tensor) -> torch.Tensor:
+    """The ReLU feed-forward block of `layer` on rows `(M, H)`."""
+    if layer.activation is not F.relu:
+        raise ValueError("the rows path implements ReLU layers only")
+    device, dtype = rows.device.type, rows.dtype
+    if torch.is_autocast_enabled(device):
+        dtype = torch.get_autocast_dtype(device)
+    first = layer.linear1
+    hidden = _LinearReLU.apply(
+        rows.to(dtype), first.weight.to(dtype), first.bias.to(dtype)
+    )
+    return layer.dropout2(layer.linear2(layer.dropout(hidden)))
+
+
 def self_attention(
     attention: nn.MultiheadAttention, rows: torch.Tensor, layout: FrameRows
 ) -> torch.Tensor:
