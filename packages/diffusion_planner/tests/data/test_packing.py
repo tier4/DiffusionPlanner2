@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import unittest
 
-import numpy as np
 import torch
 
 from diffusion_planner.data import pack_padded_slots
@@ -12,7 +11,6 @@ from diffusion_planner.data.constant import EGO_FUTURE_TARGET_KEY
 from diffusion_planner.data.dimensions import (
     EGO_STATE_DIM,
     PLANNER_INPUT_SHAPES,
-    TRAFFIC_LIGHT_DIM,
     TRAJECTORY_DIM,
     TRAJECTORY_LENGTH,
 )
@@ -27,8 +25,6 @@ from diffusion_planner.data.packing import (
     SLOT_GROUPS,
     TRAFFIC_LIGHT_KEYS,
     RowCapacity,
-    traffic_light_bits,
-    traffic_light_from_bits,
 )
 
 
@@ -57,6 +53,8 @@ def frame(
     for group, (keys, _) in SLOT_GROUPS.items():
         for key in keys:
             values[key] = values[key][: counts.get(group, 0)]
+            if key in TRAFFIC_LIGHT_KEYS:
+                values[key] = values[key][..., 0].to(torch.uint8)
     return values
 
 
@@ -64,19 +62,6 @@ FRAMES = (frame(5, 7, 1.0), frame(0, 3, 2.0), frame(12, 0, 3.0))
 
 
 class PackPaddedSlotsTest(unittest.TestCase):
-    def test_traffic_light_bits_round_trip_and_reject_other_values(self) -> None:
-        states = np.array(
-            [[(code >> c) & 1 for c in range(TRAFFIC_LIGHT_DIM)] for code in range(64)],
-            dtype=np.float32,
-        )
-        decoded = traffic_light_from_bits(
-            torch.from_numpy(traffic_light_bits(states)), torch.float32
-        )
-        torch.testing.assert_close(decoded, torch.from_numpy(states), rtol=0, atol=0)
-        states[3, 2] = 0.5
-        with self.assertRaises(ValueError):
-            traffic_light_bits(states)
-
     def test_traffic_lights_come_as_distinct_rows_and_each_rows_index(self) -> None:
         lane_counts = (7, 3, 0)
         lane_keys = [k for k in SLOT_GROUPS["lanes"][0] if k in TRAFFIC_LIGHT_KEYS]
@@ -85,7 +70,9 @@ class PackPaddedSlotsTest(unittest.TestCase):
         for values, count in zip(frames, lane_counts, strict=True):
             for key in lane_keys:
                 shape = values[key].shape[1:]
-                patterns = torch.randint(0, 2, (2, *shape), generator=generator)
+                patterns = torch.randint(
+                    0, 64, (2, *shape), generator=generator, dtype=torch.uint8
+                )
                 filled = torch.zeros_like(values[key])
                 filled[:count] = patterns[torch.arange(count) % 2]
                 values[key] = filled
@@ -96,8 +83,7 @@ class PackPaddedSlotsTest(unittest.TestCase):
             )
             table = batch[key + PACKED_SUFFIX]
             index = batch[key + DISTINCT_INDEX_SUFFIX]
-            expected = torch.from_numpy(traffic_light_bits(dense.numpy()))
-            torch.testing.assert_close(table[index], expected, rtol=0, atol=0)
+            torch.testing.assert_close(table[index], dense, rtol=0, atol=0)
             self.assertEqual(len(torch.unique(table.flatten(1), dim=0)), len(table))
             self.assertLess(len(table), len(index))
 
