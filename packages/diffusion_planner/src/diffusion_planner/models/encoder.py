@@ -836,12 +836,13 @@ class SceneEncoder(nn.Module):
         )
         invalid = torch.cat([mask for _, mask in encoded])
         invalid = invalid | (row >= input_data[SCENE_OFFSETS][-1])
-        # The valid tokens in scene-row order, then the others.
-        order = torch.argsort(row + invalid * len(row))
+        # The valid tokens in scene-row order, then others up to the batch's scene rows.
+        frame = input_data[SCENE_FRAME]
+        order = torch.argsort(row + invalid * len(frame))[: len(frame)]
         tokens = torch.cat([tokens for tokens, _ in encoded])[order]
         counts = torch.zeros_like(input_data[SCENE_OFFSETS][1:]).index_add(
-            0, input_data[SCENE_FRAME][row], (~invalid).int()
+            0, frame[row], (~invalid).int()
         )
-        layout = FrameRows.of(counts, len(row), MAX_SCENE_ROWS)
+        layout = FrameRows.of(counts, len(frame), MAX_SCENE_ROWS)
         fused = self.fusion_encoder(tokens, layout.padding, layout)
         return FrameMemory.of(fused, layout)
