@@ -235,7 +235,14 @@ class TrajectoryDecoder(nn.Module):
         feedforward = modulations(
             [block.feedforward_norm for block in blocks], time_features
         )
-        for block, *modulation in zip(blocks, cross, feedforward, strict=True):
-            features = block(features, scene, *modulation, scene_mask)
+        scenes = (
+            scene.reads(len(blocks), blocks[0].cross_attention.num_heads)
+            if isinstance(scene, FrameMemory)
+            else [scene] * len(blocks)
+        )
+        for block, memory, *modulation in zip(
+            blocks, scenes, cross, feedforward, strict=True
+        ):
+            features = block(features, memory, *modulation, scene_mask)
         output = self.output_projection(self.output_norm(features))
         return output.unflatten(-1, (self.trajectory_len, TRAJECTORY_DIM))

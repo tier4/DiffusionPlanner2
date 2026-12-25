@@ -9,7 +9,11 @@ import torch
 
 from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
-from diffusion_planner.models.packed_attention import FrameMemory, query_attention
+from diffusion_planner.models.packed_attention import (
+    FrameMemory,
+    FrameRows,
+    query_attention,
+)
 
 
 class TrajectoryEncoderTest(unittest.TestCase):
@@ -94,10 +98,17 @@ class TrajectoryDecoderTest(unittest.TestCase):
         ).to(device)
         torch.nn.init.normal_(decoder.output_projection.fc2.weight, std=0.02)
         x = torch.randn(batch, TRAJECTORY_LENGTH, 4, device=device)
-        scene = torch.randn(batch, 7, 32, device=device)
-        scene_mask = torch.rand(batch, 7, device=device) < 0.4
+        scene = torch.randn(batch, 8, 32, device=device)
+        scene_mask = torch.rand(batch, 8, device=device) < 0.4
         scene_mask[:, 0] = False
+        scene_mask[1, 4:] = True
         time = torch.rand(batch, device=device)
+        # Two segments per frame, the second one of frame 1 without a valid row.
+        memory = FrameMemory(
+            scene.reshape(2 * batch, 4, 32),
+            scene_mask.reshape(2 * batch, 4),
+            torch.arange(batch, device=device).repeat_interleave(2),
+        )
 
         for block in decoder.blocks:
             torch.nn.init.normal_(block.scene_norm.weight, mean=1.0, std=0.2)
@@ -105,7 +116,7 @@ class TrajectoryDecoderTest(unittest.TestCase):
             torch.nn.init.normal_(block.cross_attention.in_proj_bias, std=0.2)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded = decoder(x, scene, scene_mask, time)
-            from_memory = decoder(x, FrameMemory(scene, scene_mask), None, time)
+            from_memory = decoder(x, memory, None, time)
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
         torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)
@@ -117,13 +128,13 @@ class TrajectoryDecoderTest(unittest.TestCase):
         for bias in (attention.in_proj_bias, attention.out_proj.bias, norm.bias):
             torch.nn.init.normal_(bias)
         query, scene = torch.randn(3, 32), torch.randn(3, 7, 32)
-        scene_mask = torch.zeros(3, 7, dtype=torch.bool)
+        layout = FrameRows.of(torch.full((3,), 7), 21, 7)
 
         # Weights that sum to 0.6 for both implementations, whatever their layout.
         with mock.patch("torch.nn.functional.dropout", lambda x, *_, **__: x * 0.6):
             expected = attention(query[:, None], norm(scene), norm(scene))[0][:, 0]
-            memory = FrameMemory(scene, scene_mask).normalized(norm.eps)
-            actual = query_attention(attention, query, memory, norm)
+            memory = FrameMemory.of(scene.flatten(0, 1), layout).normalized(norm.eps)
+            actual = query_attention(attention, query, memory.reads(1, 2)[0], norm)
 
         torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
 

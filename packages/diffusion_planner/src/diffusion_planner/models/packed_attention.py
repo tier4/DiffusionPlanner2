@@ -35,23 +35,124 @@ class FrameRows:
         return slot.clamp(max=len(self.padding) - 1), slot >= self.offsets[1:, None]
 
 
+class _JoinFactors(torch.autograd.Function):
+    """Placeholders `(G, S, K)` and `(G, K, H)` for `reads` uses of the tokens `(G, S, H)`. Each use returns the two factors of its token gradient as their gradients, so the backward pass sums all uses in one matrix product instead of one product and one addition per use."""
+
+    @staticmethod
+    def forward(ctx, tokens: torch.Tensor, reads: int, width: int):
+        groups, rows, hidden = tokens.shape
+        shapes = ((groups, rows, width), (groups, width, hidden)) * reads
+        return tuple(tokens.new_zeros(()).expand(shape) for shape in shapes)
+
+    @staticmethod
+    def backward(ctx, *factors: torch.Tensor):
+        left, right = torch.cat(factors[::2], 2), torch.cat(factors[1::2], 1)
+        return left @ right, None, None
+
+
+class _ReadMemory(torch.autograd.Function):
+    """`tokens @ query`, whose token gradient goes to the placeholders of `_JoinFactors` as its factors."""
+
+    @staticmethod
+    def forward(ctx, tokens, query, left, right):
+        ctx.save_for_backward(tokens, query)
+        return tokens @ query
+
+    @staticmethod
+    def backward(ctx, gradient):
+        tokens, query = ctx.saved_tensors
+        return None, tokens.mT @ gradient, gradient, query.mT
+
+
+class _PoolMemory(torch.autograd.Function):
+    """`weights.mT @ tokens`, whose token gradient goes to the placeholders of `_JoinFactors` as its factors."""
+
+    @staticmethod
+    def forward(ctx, tokens, weights, left, right):
+        ctx.save_for_backward(tokens, weights)
+        return weights.mT @ tokens
+
+    @staticmethod
+    def backward(ctx, gradient):
+        tokens, weights = ctx.saved_tensors
+        return None, tokens @ gradient.mT, weights, gradient
+
+
+# Rows per segment of a `FrameMemory`: a frame's rows fill whole segments, so shorter segments
+# pad less and longer ones make fewer matrix products.
+SEGMENT_ROWS = 32
+
+
 @dataclass(frozen=True)
 class FrameMemory:
-    """Scene tokens `(B, S, H)` that one query per frame attends to, and the invalid ones `(B, S)`."""
+    """Scene tokens `(G, S, H)` that one query per frame attends to, in segments of `S` rows of one frame, with the invalid ones `(G, S)` and the frame of each segment `(G,)`."""
 
     tokens: torch.Tensor
     invalid: torch.Tensor
+    frame: torch.Tensor
+    factors: tuple[torch.Tensor, ...] = ()
+
+    def reads(self, count: int, heads: int) -> list[FrameMemory]:
+        """This memory for each of `count` attentions of `heads` heads, which share one backward pass into the tokens."""
+        device = self.tokens.device.type
+        tokens = self.tokens
+        if torch.is_autocast_enabled(device):
+            tokens = tokens.to(torch.get_autocast_dtype(device))
+        factors = _JoinFactors.apply(tokens, 2 * count, heads)
+        tokens = tokens.detach()
+        return [
+            FrameMemory(tokens, self.invalid, self.frame, factors[4 * i : 4 * i + 4])
+            for i in range(count)
+        ]
 
     @classmethod
     def of(cls, rows: torch.Tensor, layout: FrameRows) -> FrameMemory:
-        """The rows `(M, H)` of `layout`, padded per frame."""
-        slot, invalid = layout.slots()
-        return cls(rows[slot].masked_fill(invalid[..., None], 0.0), invalid)
+        """The rows `(M, H)` of `layout` in as many segments as any split of `M` rows among the frames can need."""
+        offsets = layout.offsets
+        frames = len(offsets) - 1
+        used = (offsets.diff() + SEGMENT_ROWS - 1) // SEGMENT_ROWS
+        first_segment = torch.cat((used.new_zeros(1), used.cumsum(0)))
+        segments = len(rows) // SEGMENT_ROWS + frames
+        segment = torch.arange(segments, device=rows.device)
+        frame = torch.searchsorted(first_segment[1:], segment, right=True)
+
+        row = torch.arange(len(rows), device=rows.device)
+        row_frame = torch.searchsorted(offsets[1:], row, right=True).clamp(
+            max=frames - 1
+        )
+        place = first_segment[row_frame] * SEGMENT_ROWS + row - offsets[row_frame]
+        # Padding rows go to one extra place that is cut off. Every other row has a place of its
+        # own, so the rows are written there: reading them by index instead would make the backward
+        # pass accumulate the gradient with atomic additions.
+        places = segments * SEGMENT_ROWS
+        place = torch.where(layout.padding, places, place)
+        tokens = rows.new_zeros(places + 1, rows.shape[1]).index_copy(0, place, rows)
+        valid = place.new_zeros(places + 1, dtype=torch.bool)
+        valid = valid.index_fill(0, place, True)
+        return cls(
+            tokens[:-1].unflatten(0, (segments, SEGMENT_ROWS)),
+            ~valid[:-1].unflatten(0, (segments, SEGMENT_ROWS)),
+            frame.clamp(max=frames - 1),
+        )
 
     def normalized(self, epsilon: float) -> FrameMemory:
         """The memory with layer-normalized tokens, without an affine part (see `query_attention`)."""
         tokens = F.layer_norm(self.tokens, self.tokens.shape[-1:], eps=epsilon)
-        return FrameMemory(tokens, self.invalid)
+        return FrameMemory(tokens, self.invalid, self.frame)
+
+    def softmax(self, scores: torch.Tensor, frames: int) -> torch.Tensor:
+        """The softmax of `scores` `(G, S, K)` over the valid rows of each frame."""
+        scores = scores.masked_fill(self.invalid[..., None], -torch.inf)
+        peak = scores.new_full((frames, scores.shape[-1]), -torch.inf).index_reduce(
+            0, self.frame, scores.detach().amax(1), "amax"
+        )
+        weights = (scores - peak[self.frame, None]).exp()
+        return weights / self.sum(weights.sum(1), frames)[self.frame, None]
+
+    def sum(self, values: torch.Tensor, frames: int) -> torch.Tensor:
+        """The sum of the segments' `values` `(G, ...)` over each frame."""
+        total = values.new_zeros(frames, *values.shape[1:])
+        return total.index_add(0, self.frame, values)
 
 
 def self_attention(
@@ -118,14 +219,22 @@ def query_attention(
     token_query = head_query.transpose(0, 1) @ weight_k.unflatten(0, (heads, head_dim))
     if norm is not None:
         token_query = token_query * norm.weight
-    scores = (memory.tokens @ token_query.permute(1, 2, 0)).float()
-    scores = scores.masked_fill(memory.invalid[..., None], -torch.inf)
-    attended = (scores / math.sqrt(head_dim)).softmax(dim=1)
+    segment_query = token_query.permute(1, 2, 0)[memory.frame]
+    tokens, (score_left, score_right, pool_left, pool_right) = (
+        memory.tokens,
+        memory.factors,
+    )
+    segment_query = segment_query.to(tokens.dtype)
+    scores = _ReadMemory.apply(tokens, segment_query, score_left, score_right)
+    scores = scores.float() / math.sqrt(head_dim)
+    attended = memory.softmax(scores, len(query))
     weight_sum: torch.Tensor | float = 1.0
     if attention.training and attention.dropout > 0:
         attended = F.dropout(attended, attention.dropout)
-        weight_sum = attended.sum(1)[..., None]
-    pooled = attended.transpose(1, 2) @ memory.tokens
+        weight_sum = memory.sum(attended.sum(1), len(query))[..., None]
+    attended = attended.to(tokens.dtype)
+    pooled = _PoolMemory.apply(tokens, attended, pool_left, pool_right)
+    pooled = memory.sum(pooled.float(), len(query))
     if norm is not None:
         pooled = pooled * norm.weight + norm.bias * weight_sum
     head_weight_v = weight_v.unflatten(0, (heads, head_dim))
