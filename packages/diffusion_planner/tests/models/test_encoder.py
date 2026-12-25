@@ -176,7 +176,7 @@ class SceneEncoderTest(unittest.TestCase):
         padded_input = {
             key: value.to(device) for key, value in default_collate(frames).items()
         }
-        # PlannerDataset reads each slot group up to its last used slot.
+        # PlannerDataset reads each slot group up to its last used slot, traffic lights as bits.
         trimmed = [
             {
                 **values,
@@ -188,6 +188,10 @@ class SceneEncoderTest(unittest.TestCase):
             }
             for index, values in enumerate(frames)
         ]
+        for values in trimmed:
+            for key in TRAFFIC_LIGHT_KEYS:
+                channels = torch.arange(values[key].shape[-1])
+                values[key] = (values[key].byte() << channels).sum(-1).byte()
         row_input = {
             key: value.to(device) for key, value in pack_padded_slots(trimmed).items()
         }

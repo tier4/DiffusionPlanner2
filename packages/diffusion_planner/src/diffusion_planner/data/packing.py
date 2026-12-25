@@ -10,7 +10,6 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn.functional as F
-from numba import njit
 from torch.utils.data import default_collate
 
 from .dimensions import (
@@ -64,33 +63,8 @@ TRAFFIC_LIGHT_KEYS = (
 )
 
 
-def traffic_light_bits(states: np.ndarray) -> np.ndarray:
-    """`(..., TRAFFIC_LIGHT_DIM)` 0/1 traffic-light states as `(...)` uint8, channel c in bit c."""
-    if states.shape[-1] != TRAFFIC_LIGHT_DIM:
-        raise ValueError(
-            f"traffic-light states need {TRAFFIC_LIGHT_DIM} channels, got {states.shape}"
-        )
-    bits = np.empty(states.shape[:-1], dtype=np.uint8)
-    _pack_bits(states.reshape(-1, states.shape[-1]), bits.reshape(-1))
-    return bits
-
-
-@njit(cache=True)
-def _pack_bits(states: np.ndarray, out: np.ndarray) -> None:
-    """Each row of 0/1 `states` as one byte, column c setting bit c."""
-    for row in range(states.shape[0]):
-        byte = 0
-        for column in range(states.shape[1]):
-            state = states[row, column]
-            if state == 1:
-                byte |= 1 << column
-            elif state != 0:
-                raise ValueError("traffic-light states must be 0 or 1")
-        out[row] = byte
-
-
 def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
-    """The `(..., TRAFFIC_LIGHT_DIM)` 0/1 states of `traffic_light_bits` output, as `dtype`."""
+    """The `(..., TRAFFIC_LIGHT_DIM)` 0/1 states of `(...)` uint8 traffic lights with channel c in bit c, as `dtype`."""
     channels = torch.arange(TRAFFIC_LIGHT_DIM, device=bits.device, dtype=torch.uint8)
     return ((bits[..., None] >> channels) & 1).to(dtype)
 
@@ -150,7 +124,7 @@ def pack_padded_slots(frames: Sequence[Mapping[str, torch.Tensor]]) -> dict[str,
         for key in keys:
             packed = np.concatenate([frame[key] for frame in arrays])
             if key in TRAFFIC_LIGHT_KEYS:
-                packed, index = _distinct_rows(traffic_light_bits(packed))
+                packed, index = _distinct_rows(packed)
                 batch[key + DISTINCT_INDEX_SUFFIX] = torch.from_numpy(index)
             batch[key + PACKED_SUFFIX] = torch.from_numpy(packed)
     batch.update(_scene_rows(group_counts))
