@@ -117,17 +117,18 @@ class DiffusionPlannerTest(unittest.TestCase):
 
     def test_compute_loss(self) -> None:
         self.input_data["ego_agent_future"][:, :, 0] = torch.arange(TRAJECTORY_LENGTH)
-        turn_indicator_trajectories: list[torch.Tensor] = []
+        self.input_data["turn_indicators_future"][:, :10] = 2.0
+        next_turn_indicators: list[torch.Tensor] = []
 
-        def capture_turn_indicator_trajectory(
+        def capture_next_turn_indicator(
             _module: torch.nn.Module,
             args: tuple[torch.Tensor, ...],
             _output: torch.Tensor,
         ) -> None:
-            turn_indicator_trajectories.append(args[3].detach().clone())
+            next_turn_indicators.append(args[5].detach().clone())
 
-        handle = self.model.turn_indicator_decoder.register_forward_hook(
-            capture_turn_indicator_trajectory
+        handle = self.model.trajectory_decoder.register_forward_hook(
+            capture_next_turn_indicator
         )
         losses = compute_diffusion_planner_loss(
             self.model,
@@ -141,9 +142,9 @@ class DiffusionPlannerTest(unittest.TestCase):
 
         self.assertEqual(losses["total"].ndim, 0)
         self.assertTrue(torch.isfinite(losses["total"]))
+        # The trajectory follows the labeled next turn indicator in training.
         torch.testing.assert_close(
-            turn_indicator_trajectories[0],
-            self.input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
+            next_turn_indicators[0], self.input_data["turn_indicators_future"][:, 0]
         )
         losses["total"].backward()
 
@@ -220,7 +221,9 @@ class DiffusionPlannerTest(unittest.TestCase):
             )
         )
         self.assertIsNotNone(
-            self.model.turn_indicator_decoder.trajectory_scene_attention.in_proj_weight.grad
+            self.model.turn_indicator_decoder.blocks[
+                0
+            ].cross_attention.in_proj_weight.grad
         )
 
     def test_turn_indicator_loss_weight_controls_total_loss(self) -> None:
@@ -278,7 +281,9 @@ class DiffusionPlannerTest(unittest.TestCase):
             self.input_data[TURN_INDICATORS_AUGMENTED_KEY],
         )
 
-    def test_trajectory_depends_on_the_turn_indicator_history(self) -> None:
+    def test_trajectory_depends_on_the_turn_indicator_history_and_next_state(
+        self,
+    ) -> None:
         torch.manual_seed(0)
         for parameter in self.model.trajectory_decoder.parameters():
             torch.nn.init.normal_(parameter, std=0.2)
@@ -288,12 +293,21 @@ class DiffusionPlannerTest(unittest.TestCase):
         disabled = torch.ones(1, TURN_INDICATOR_HISTORY_LENGTH)
         left = disabled.clone()
         left[:, -30:] = 2.0
+        next_disabled = torch.ones(1)
+        next_left = torch.full((1,), 2.0)
         with torch.no_grad():
-            outputs = [
-                self.model.trajectory_decoder(state, scene, scene_mask, time, history)
-                for history in (disabled, left)
-            ]
-        self.assertGreater((outputs[0] - outputs[1]).abs().max().item(), 1e-4)
+            base, by_history, by_next = (
+                self.model.trajectory_decoder(
+                    state, scene, scene_mask, time, history, next_state
+                )
+                for history, next_state in (
+                    (disabled, next_disabled),
+                    (left, next_disabled),
+                    (disabled, next_left),
+                )
+            )
+        self.assertGreater((base - by_history).abs().max().item(), 1e-4)
+        self.assertGreater((base - by_next).abs().max().item(), 1e-4)
 
     def test_logistic_normal_time_is_inside_unit_interval(self) -> None:
         time = sample_time(
@@ -310,7 +324,7 @@ class DiffusionPlannerTest(unittest.TestCase):
     def test_sample_encodes_scene_once_and_repeats_neighbor_poses(self) -> None:
         call_count = 0
         decoder_call_count = 0
-        turn_indicator_trajectories: list[torch.Tensor] = []
+        next_turn_indicators: list[torch.Tensor] = []
 
         def count_scene_calls(
             _module: torch.nn.Module,
@@ -327,20 +341,11 @@ class DiffusionPlannerTest(unittest.TestCase):
         ) -> None:
             nonlocal decoder_call_count
             decoder_call_count += 1
-
-        def capture_turn_indicator_trajectory(
-            _module: torch.nn.Module,
-            args: tuple[torch.Tensor, ...],
-            _output: torch.Tensor,
-        ) -> None:
-            turn_indicator_trajectories.append(args[3].detach().clone())
+            next_turn_indicators.append(_args[5].detach().clone())
 
         handle = self.model.scene_encoder.register_forward_hook(count_scene_calls)
         decoder_handle = self.model.trajectory_decoder.register_forward_hook(
             count_decoder_calls
-        )
-        turn_indicator_handle = self.model.turn_indicator_decoder.register_forward_hook(
-            capture_turn_indicator_trajectory
         )
         trajectories, turn_indicator_logits = self.model.sample(
             self.input_data,
@@ -349,7 +354,6 @@ class DiffusionPlannerTest(unittest.TestCase):
         )
         handle.remove()
         decoder_handle.remove()
-        turn_indicator_handle.remove()
 
         self.assertEqual(trajectories.shape, (1, 3, TRAJECTORY_LENGTH, 4))
         self.assertEqual(turn_indicator_logits.shape, (1, 3))
@@ -363,7 +367,10 @@ class DiffusionPlannerTest(unittest.TestCase):
         )
         self.assertEqual(call_count, 1)
         self.assertEqual(decoder_call_count, 3)
-        torch.testing.assert_close(turn_indicator_trajectories[0], trajectories[:, 0])
+        # Every flow step follows the predicted turn indicator.
+        predicted = turn_indicator_logits.argmax(dim=-1) + 1
+        for next_turn_indicator in next_turn_indicators:
+            torch.testing.assert_close(next_turn_indicator, predicted)
 
 
 if __name__ == "__main__":
