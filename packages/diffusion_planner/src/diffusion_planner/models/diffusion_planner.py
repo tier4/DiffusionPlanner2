@@ -69,21 +69,6 @@ class DiffusionPlanner(nn.Module):
             trajectory_mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
 
-    def predict_turn_indicator(
-        self,
-        input_data: dict[str, torch.Tensor],
-        trajectory: torch.Tensor,
-    ) -> torch.Tensor:
-        """Predict next-indicator logits from a predicted ego trajectory."""
-        with torch.no_grad():
-            scene, scene_mask = self.scene_encoder(input_data)
-        return self.turn_indicator_decoder(
-            scene.detach(),
-            scene_mask,
-            input_data["turn_indicators"],
-            trajectory,
-        )
-
     def forward(
         self,
         x: torch.Tensor,
@@ -91,7 +76,12 @@ class DiffusionPlanner(nn.Module):
         time: torch.Tensor,
         packed: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Predict a clean ego target and the next turn indicator.
+        """Predict the next turn indicator and a clean ego target.
+
+        The turn indicator is predicted first, from the scene and the indicator
+        history alone; the trajectory is conditioned on the labeled next turn
+        indicator (`turn_indicators_future[:, 0]`), the state that `sample`
+        replaces with the predicted one.
 
         Args:
             x: Normalized ego target flow state with shape `(B, T, 4)`.
@@ -110,18 +100,18 @@ class DiffusionPlanner(nn.Module):
             scene, scene_mask = self.scene_encoder.forward_rows(input_data), None
         else:
             scene, scene_mask = self.scene_encoder(input_data)
+        turn_indicator_logits = self.turn_indicator_decoder(
+            scene,
+            scene_mask,
+            input_data[TURN_INDICATORS_AUGMENTED_KEY],
+        )
         trajectory = self.trajectory_decoder(
             x,
             scene,
             scene_mask,
             time,
             input_data["turn_indicators"],
-        )
-        turn_indicator_logits = self.turn_indicator_decoder(
-            scene,
-            scene_mask,
-            input_data[TURN_INDICATORS_AUGMENTED_KEY],
-            input_data["ego_agent_future"][..., :TRAJECTORY_DIM],
+            input_data["turn_indicators_future"][:, 0],
         )
         return trajectory, turn_indicator_logits
 
@@ -133,7 +123,7 @@ class DiffusionPlanner(nn.Module):
         num_steps: int = 20,
         time_epsilon: float = 1e-5,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Generate the ego trajectory and predict the next turn indicator.
+        """Predict the next turn indicator, then generate the ego trajectory that follows it.
 
         `input_data` must already contain training ground-truth or inference-time
         heuristic traffic-light future tensors. `initial_noise` has shape
@@ -143,9 +133,19 @@ class DiffusionPlanner(nn.Module):
         (neighbors are not predicted).
         """
         scene, scene_mask = self.scene_encoder(input_data)
+        turn_indicator_logits = self.turn_indicator_decoder(
+            scene, scene_mask, input_data["turn_indicators"]
+        )
+        # Logit classes are disabled, left, right: the report values 1, 2, 3.
+        next_turn_indicator = turn_indicator_logits.argmax(dim=-1) + 1
         ego = sample(
             x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, time, input_data["turn_indicators"]
+                state,
+                scene,
+                scene_mask,
+                time,
+                input_data["turn_indicators"],
+                next_turn_indicator,
             ),
             initial_state=initial_noise[:, 0],
             num_steps=num_steps,
@@ -160,10 +160,4 @@ class DiffusionPlanner(nn.Module):
         yaw = trajectory[..., 2:4]
         yaw = yaw / torch.linalg.vector_norm(yaw, dim=-1, keepdim=True).clamp_min(1e-6)
         trajectory = torch.cat((trajectory[..., :2], yaw), dim=-1)
-        turn_indicator_logits = self.turn_indicator_decoder(
-            scene,
-            scene_mask,
-            input_data["turn_indicators"],
-            trajectory[:, 0],
-        )
         return trajectory, turn_indicator_logits

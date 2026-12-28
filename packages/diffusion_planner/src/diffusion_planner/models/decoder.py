@@ -191,6 +191,9 @@ class TrajectoryDecoder(nn.Module):
         self.turn_indicator_history_encoder = TurnIndicatorHistoryEncoder(
             hidden_dim, trajectory_mixer_hidden_dim, trajectory_encoder_depth
         )
+        # The decided next turn indicator (0 missing, 1 disabled, 2 left, 3 right), added to the
+        # flow-time conditioning of every block.
+        self.next_turn_indicator_embedding = nn.Embedding(4, hidden_dim)
         self.blocks = nn.ModuleList(
             TrajectoryDecoderBlock(hidden_dim, num_heads, feedforward_dim, dropout)
             for _ in range(depth)
@@ -214,8 +217,9 @@ class TrajectoryDecoder(nn.Module):
         scene_mask: torch.Tensor | None,
         time: torch.Tensor,
         turn_indicators: torch.Tensor,
+        next_turn_indicator: torch.Tensor,
     ) -> torch.Tensor:
-        """Predict the clean ego trajectory from a noisy flow state.
+        """Predict the clean ego trajectory from a noisy flow state and the decided turn indicator.
 
         Args:
             x: Normalized ego target flow state `(B, T, 4)`; the complete
@@ -228,6 +232,9 @@ class TrajectoryDecoder(nn.Module):
                 seconds `(B, TURN_INDICATOR_HISTORY_LENGTH)`, the last one current.
                 Their token is added to the time features, so every block's
                 AdaLN sees how long the indicator has been on before a lane change.
+            next_turn_indicator: The next turn indicator `(B,)` the trajectory
+                follows: the label in training, the predicted one in sampling.
+                Values 0, 1, 2, and 3 represent missing, disabled, left, and right.
 
         Returns:
             Predicted clean ego target `(B, T, 4)`.
@@ -239,6 +246,9 @@ class TrajectoryDecoder(nn.Module):
         time_features = time_features + self.turn_indicator_history_encoder(
             turn_indicators, features.dtype
         )
+        time_features = time_features + self.next_turn_indicator_embedding(
+            next_turn_indicator.to(torch.long).clamp(0, 3)
+        ).to(time_features.dtype)
         if isinstance(scene, FrameMemory):
             # `scene_norm` of every block, but for its affine part.
             scene = scene.normalized(self.output_norm.eps)

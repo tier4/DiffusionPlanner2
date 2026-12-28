@@ -1,13 +1,13 @@
-"""Turn-indicator prediction from scene tokens and the indicator history."""
+"""Turn-indicator prediction from scene tokens and the indicator history, before the trajectory."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import cast
 
 import torch
 from torch import nn
 
-from .decoder import TrajectoryEncoder
 from .encoder import TurnIndicatorHistoryEncoder
 from .packed_attention import FrameMemory, query_attention
 
@@ -17,6 +17,8 @@ class TurnIndicatorDecoder(nn.Module):
 
     The indicator history is encoded by `TurnIndicatorHistoryEncoder`, so the decoder
     sees when each state held: how long the indicator has been on, and when it went off.
+    It does not see the ego trajectory: the indicator is decided first, and the trajectory
+    decoder is conditioned on it.
     """
 
     def __init__(
@@ -32,15 +34,6 @@ class TurnIndicatorDecoder(nn.Module):
         self.turn_indicator_history_encoder = TurnIndicatorHistoryEncoder(
             hidden_dim, trajectory_mixer_hidden_dim, trajectory_encoder_depth
         )
-        self.trajectory_encoder = TrajectoryEncoder(
-            hidden_dim=hidden_dim,
-            depth=trajectory_encoder_depth,
-            mixer_hidden_dim=trajectory_mixer_hidden_dim,
-        )
-        self.trajectory_scene_attention = nn.MultiheadAttention(
-            hidden_dim, num_heads, dropout=dropout, batch_first=True
-        )
-        self.fusion_norm = nn.LayerNorm(hidden_dim)
         self.blocks = nn.ModuleList(
             TurnIndicatorBlock(hidden_dim, num_heads, dropout) for _ in range(depth)
         )
@@ -52,7 +45,6 @@ class TurnIndicatorDecoder(nn.Module):
         scene: torch.Tensor | FrameMemory,
         scene_mask: torch.Tensor | None,
         turn_indicator_history: torch.Tensor,
-        trajectory: torch.Tensor,
     ) -> torch.Tensor:
         """Return DISABLE/LEFT/RIGHT logits.
 
@@ -64,7 +56,6 @@ class TurnIndicatorDecoder(nn.Module):
                 shape ``(B, TURN_INDICATOR_HISTORY_LENGTH)``, the last one
                 current. Values 0, 1, 2, and 3 represent missing, disabled,
                 left, and right.
-            trajectory: Normalized ego trajectory with shape ``(B, T, 4)``.
 
         Returns:
             Next-state logits with shape ``(B, 3)``.
@@ -72,8 +63,8 @@ class TurnIndicatorDecoder(nn.Module):
 
         reads = None
         if isinstance(scene, FrameMemory):
-            heads = self.trajectory_scene_attention.num_heads
-            reads = iter(scene.reads(1 + len(self.blocks), heads))
+            heads = cast(TurnIndicatorBlock, self.blocks[0]).cross_attention.num_heads
+            reads = iter(scene.reads(len(self.blocks), heads))
 
         def attend(
             attention: nn.MultiheadAttention, query: torch.Tensor
@@ -85,13 +76,9 @@ class TurnIndicatorDecoder(nn.Module):
             )[0]
 
         dtype = (scene.tokens if isinstance(scene, FrameMemory) else scene).dtype
-        history_token = self.turn_indicator_history_encoder(
+        token = self.turn_indicator_history_encoder(
             turn_indicator_history, dtype
         ).unsqueeze(1)
-        trajectory_token = self.trajectory_encoder(trajectory.unsqueeze(1))
-        trajectory_context = attend(self.trajectory_scene_attention, trajectory_token)
-        trajectory_token = trajectory_token + trajectory_context
-        token = self.fusion_norm(history_token + trajectory_token)
         for block in self.blocks:
             token = block(token, attend)
         return self.classifier(self.output_norm(token[:, 0]))
