@@ -7,7 +7,10 @@ from typing import TypedDict
 import torch
 import torch.nn.functional as F
 
-from diffusion_planner.data.constant import EGO_FUTURE_TARGET_KEY
+from diffusion_planner.data.constant import (
+    EGO_FUTURE_TARGET_KEY,
+    TURN_INDICATORS_AUGMENTED_KEY,
+)
 
 from .diffusion_planner import DiffusionPlanner
 from .flow_matching import compute_x0_flow_matching_loss, x0_velocity_error
@@ -30,7 +33,8 @@ def compute_turn_indicator_loss(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return weighted loss, correct count, and valid-label count."""
     target = batch["turn_indicators_future"][:, 0].to(torch.long)
-    current = batch["turn_indicators"][:, -1].to(torch.long)
+    # The current state the turn-indicator decoder saw, so a rewritten history counts as a transition.
+    current = batch[TURN_INDICATORS_AUGMENTED_KEY][:, -1].to(torch.long)
     valid = (target >= 1) & (target <= 3)
     current_valid = (current >= 1) & (current <= 3)
     transition = valid & current_valid & (current != target)

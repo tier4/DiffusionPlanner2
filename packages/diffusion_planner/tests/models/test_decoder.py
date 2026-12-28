@@ -7,7 +7,10 @@ from unittest import mock
 
 import torch
 
-from diffusion_planner.data.dimensions import TRAJECTORY_LENGTH
+from diffusion_planner.data.dimensions import (
+    TRAJECTORY_LENGTH,
+    TURN_INDICATOR_HISTORY_LENGTH,
+)
 from diffusion_planner.models.decoder import TrajectoryDecoder, TrajectoryEncoder
 from diffusion_planner.models.packed_attention import (
     FrameMemory,
@@ -61,7 +64,9 @@ class TrajectoryDecoderTest(unittest.TestCase):
             [[False, False, False, True, True], [False, False, False, True, True]]
         )
 
-        output = decoder(x, scene, scene_mask, time)
+        history = torch.ones(2, TURN_INDICATOR_HISTORY_LENGTH)
+
+        output = decoder(x, scene, scene_mask, time, history)
 
         self.assertEqual(output.shape, x.shape)
         output.sum().backward()
@@ -80,6 +85,7 @@ class TrajectoryDecoderTest(unittest.TestCase):
             torch.ones(1, 3, 8),
             torch.tensor([[False, False, False]]),
             torch.tensor([[0.5]]),
+            torch.ones(1, TURN_INDICATOR_HISTORY_LENGTH),
         )
 
         self.assertEqual(output.shape, (1, TRAJECTORY_LENGTH, 4))
@@ -103,6 +109,9 @@ class TrajectoryDecoderTest(unittest.TestCase):
         scene_mask[:, 0] = False
         scene_mask[1, 4:] = True
         time = torch.rand(batch, device=device)
+        history = torch.randint(
+            0, 4, (batch, TURN_INDICATOR_HISTORY_LENGTH), device=device
+        ).float()
         # Two segments per frame, the second one of frame 1 without a valid row.
         memory = FrameMemory(
             scene.reshape(2 * batch, 4, 32),
@@ -115,8 +124,8 @@ class TrajectoryDecoderTest(unittest.TestCase):
             torch.nn.init.normal_(block.scene_norm.bias, std=0.2)
             torch.nn.init.normal_(block.cross_attention.in_proj_bias, std=0.2)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-            padded = decoder(x, scene, scene_mask, time)
-            from_memory = decoder(x, memory, None, time)
+            padded = decoder(x, scene, scene_mask, time, history)
+            from_memory = decoder(x, memory, None, time, history)
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
         torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)

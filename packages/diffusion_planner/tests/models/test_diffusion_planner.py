@@ -6,7 +6,10 @@ import unittest
 
 import torch
 
-from diffusion_planner.data.constant import EGO_FUTURE_TARGET_KEY
+from diffusion_planner.data.constant import (
+    EGO_FUTURE_TARGET_KEY,
+    TURN_INDICATORS_AUGMENTED_KEY,
+)
 from diffusion_planner.data.dimensions import (
     EGO_HISTORY_LENGTH,
     INTERSECTION_AREA_LENGTH,
@@ -62,6 +65,7 @@ def make_input_data() -> dict[str, torch.Tensor]:
         # What the normalizer writes: the normalized ego future.
         EGO_FUTURE_TARGET_KEY: torch.full((batch, TRAJECTORY_LENGTH, 4), 0.1),
         "turn_indicators": torch.ones(batch, TURN_INDICATOR_HISTORY_LENGTH),
+        TURN_INDICATORS_AUGMENTED_KEY: torch.ones(batch, TURN_INDICATOR_HISTORY_LENGTH),
         "turn_indicators_future": torch.ones(batch, TRAJECTORY_LENGTH),
     }
     data["ego_agent_past"][..., 2] = 1.0
@@ -240,6 +244,56 @@ class DiffusionPlannerTest(unittest.TestCase):
         loss = trajectory_huber_loss(prediction, target, torch.zeros(1), 1e-5)
 
         torch.testing.assert_close(loss, torch.tensor([[[0.0, 1.5, 0.125, 0.125]]]))
+
+    def test_trajectory_reads_the_recorded_history_and_turn_indicator_the_augmented(
+        self,
+    ) -> None:
+        self.input_data["turn_indicators"][:, -20:] = 2.0
+        trajectory_histories: list[torch.Tensor] = []
+        turn_indicator_histories: list[torch.Tensor] = []
+        trajectory_handle = self.model.trajectory_decoder.register_forward_hook(
+            lambda _module, args, _output: trajectory_histories.append(args[4].clone())
+        )
+        turn_indicator_handle = self.model.turn_indicator_decoder.register_forward_hook(
+            lambda _module, args, _output: turn_indicator_histories.append(
+                args[2].clone()
+            )
+        )
+        compute_diffusion_planner_loss(
+            self.model,
+            training_batch(self.input_data),
+            time_mean=-0.4,
+            time_std=1.0,
+            time_epsilon=1e-5,
+            noise_scale=1.0,
+        )
+        trajectory_handle.remove()
+        turn_indicator_handle.remove()
+
+        torch.testing.assert_close(
+            trajectory_histories[0], self.input_data["turn_indicators"]
+        )
+        torch.testing.assert_close(
+            turn_indicator_histories[0],
+            self.input_data[TURN_INDICATORS_AUGMENTED_KEY],
+        )
+
+    def test_trajectory_depends_on_the_turn_indicator_history(self) -> None:
+        torch.manual_seed(0)
+        for parameter in self.model.trajectory_decoder.parameters():
+            torch.nn.init.normal_(parameter, std=0.2)
+        scene, scene_mask = self.model.scene_encoder(self.input_data)
+        state = torch.randn(1, TRAJECTORY_LENGTH, TRAJECTORY_DIM)
+        time = torch.full((1,), 0.5)
+        disabled = torch.ones(1, TURN_INDICATOR_HISTORY_LENGTH)
+        left = disabled.clone()
+        left[:, -30:] = 2.0
+        with torch.no_grad():
+            outputs = [
+                self.model.trajectory_decoder(state, scene, scene_mask, time, history)
+                for history in (disabled, left)
+            ]
+        self.assertGreater((outputs[0] - outputs[1]).abs().max().item(), 1e-4)
 
     def test_logistic_normal_time_is_inside_unit_interval(self) -> None:
         time = sample_time(

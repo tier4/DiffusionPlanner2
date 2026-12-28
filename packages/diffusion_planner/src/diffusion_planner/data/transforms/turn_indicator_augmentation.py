@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..constant import TURN_INDICATORS_AUGMENTED_KEY
 from .base import Frame, FrameLike
 
 TURN_INDICATOR_DISABLED = 1
@@ -17,6 +18,10 @@ MIN_REWRITTEN_STEPS = 20
 class PlannerTurnIndicatorAugmentation:
     """Rewrite the last steps of the three-second indicator history, keeping the label.
 
+    The rewritten history goes to ``turn_indicators_augmented``, which only the turn-indicator
+    decoder reads; ``turn_indicators`` stays as recorded, so the trajectory decoder never sees an
+    indicator history that disagrees with the recorded ego future.
+
     With ``probability``, a uniformly drawn number of the last steps (two seconds up to the whole
     history) is set to another state, as if the indicator had switched that long ago:
     an active current indicator becomes disabled, and a disabled one becomes the most
@@ -29,11 +34,12 @@ class PlannerTurnIndicatorAugmentation:
         self.probability = probability
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        turn_indicators = input_data["turn_indicators"]
         output = dict(input_data)
+        output[TURN_INDICATORS_AUGMENTED_KEY] = turn_indicators.copy()
         if np.random.random() >= self.probability:
             return output
 
-        turn_indicators = input_data["turn_indicators"]
         current = turn_indicators[-1]
 
         if current in (TURN_INDICATOR_LEFT, TURN_INDICATOR_RIGHT):
@@ -52,6 +58,5 @@ class PlannerTurnIndicatorAugmentation:
             return output
 
         steps = np.random.randint(MIN_REWRITTEN_STEPS, len(turn_indicators) + 1)
-        output["turn_indicators"] = turn_indicators.copy()
-        output["turn_indicators"][-steps:] = augmented
+        output[TURN_INDICATORS_AUGMENTED_KEY][-steps:] = augmented
         return output

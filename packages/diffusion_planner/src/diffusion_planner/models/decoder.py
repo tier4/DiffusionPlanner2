@@ -14,6 +14,7 @@ from torch import nn
 
 from diffusion_planner.data.dimensions import TRAJECTORY_DIM, TRAJECTORY_LENGTH
 
+from .encoder import TurnIndicatorHistoryEncoder
 from .packed_attention import FrameMemory, query_attention
 
 
@@ -187,6 +188,9 @@ class TrajectoryDecoder(nn.Module):
             mixer_hidden_dim=trajectory_mixer_hidden_dim,
         )
         self.time_embedding = SinusoidalTimeEmbedding(hidden_dim)
+        self.turn_indicator_history_encoder = TurnIndicatorHistoryEncoder(
+            hidden_dim, trajectory_mixer_hidden_dim, trajectory_encoder_depth
+        )
         self.blocks = nn.ModuleList(
             TrajectoryDecoderBlock(hidden_dim, num_heads, feedforward_dim, dropout)
             for _ in range(depth)
@@ -209,6 +213,7 @@ class TrajectoryDecoder(nn.Module):
         scene: torch.Tensor | FrameMemory,
         scene_mask: torch.Tensor | None,
         time: torch.Tensor,
+        turn_indicators: torch.Tensor,
     ) -> torch.Tensor:
         """Predict the clean ego trajectory from a noisy flow state.
 
@@ -219,6 +224,10 @@ class TrajectoryDecoder(nn.Module):
             scene_mask: Invalid-scene-token mask with shape `(B, S)`; None with a
                 `FrameMemory`, which holds its own.
             time: Flow times with shape `(B,)` or `(B, 1)`.
+            turn_indicators: Recorded turn-indicator reports over the past three
+                seconds `(B, TURN_INDICATOR_HISTORY_LENGTH)`, the last one current.
+                Their token is added to the time features, so every block's
+                AdaLN sees how long the indicator has been on before a lane change.
 
         Returns:
             Predicted clean ego target `(B, T, 4)`.
@@ -227,6 +236,9 @@ class TrajectoryDecoder(nn.Module):
         # carries no information.
         features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
+        time_features = time_features + self.turn_indicator_history_encoder(
+            turn_indicators, features.dtype
+        )
         if isinstance(scene, FrameMemory):
             # `scene_norm` of every block, but for its affine part.
             scene = scene.normalized(self.output_norm.eps)

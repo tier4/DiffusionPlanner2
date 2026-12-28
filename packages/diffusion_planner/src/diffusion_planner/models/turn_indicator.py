@@ -5,22 +5,18 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import torch
-import torch.nn.functional as F
 from torch import nn
 
-from diffusion_planner.data.dimensions import TURN_INDICATOR_HISTORY_LENGTH
-
 from .decoder import TrajectoryEncoder
-from .encoder import OneHotSequenceEncoder
+from .encoder import TurnIndicatorHistoryEncoder
 from .packed_attention import FrameMemory, query_attention
 
 
 class TurnIndicatorDecoder(nn.Module):
     """Predict the next indicator state from a scene and its last three seconds.
 
-    The indicator history (one report per 0.1 s, the last one current) is one-hot
-    encoded step by step and mixed with per-position weights, so the encoder sees
-    when each state held: how long the indicator has been on, and when it went off.
+    The indicator history is encoded by `TurnIndicatorHistoryEncoder`, so the decoder
+    sees when each state held: how long the indicator has been on, and when it went off.
     """
 
     def __init__(
@@ -33,13 +29,8 @@ class TurnIndicatorDecoder(nn.Module):
         trajectory_mixer_hidden_dim: int = 128,
     ) -> None:
         super().__init__()
-        self.turn_indicator_history_encoder = OneHotSequenceEncoder(
-            TURN_INDICATOR_HISTORY_LENGTH,
-            4,
-            hidden_dim,
-            trajectory_mixer_hidden_dim,
-            trajectory_encoder_depth,
-            drop_path_rate=0.0,
+        self.turn_indicator_history_encoder = TurnIndicatorHistoryEncoder(
+            hidden_dim, trajectory_mixer_hidden_dim, trajectory_encoder_depth
         )
         self.trajectory_encoder = TrajectoryEncoder(
             hidden_dim=hidden_dim,
@@ -94,11 +85,9 @@ class TurnIndicatorDecoder(nn.Module):
             )[0]
 
         dtype = (scene.tokens if isinstance(scene, FrameMemory) else scene).dtype
-        history = turn_indicator_history.to(torch.long).clamp(0, 3)
-        history_one_hot = F.one_hot(history, num_classes=4).to(dtype)
-        history_token = self.turn_indicator_history_encoder(history_one_hot).unsqueeze(
-            1
-        )
+        history_token = self.turn_indicator_history_encoder(
+            turn_indicator_history, dtype
+        ).unsqueeze(1)
         trajectory_token = self.trajectory_encoder(trajectory.unsqueeze(1))
         trajectory_context = attend(self.trajectory_scene_attention, trajectory_token)
         trajectory_token = trajectory_token + trajectory_context
