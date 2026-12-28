@@ -245,17 +245,20 @@ def query_attention(
 
 @dataclass(frozen=True)
 class ProjectedMemory:
-    """The keys and values `(B, K, S, D)` of one attention's `K` heads for padded tokens, with the invalid ones `(B, 1, S, 1)`, for any number of queries at different times."""
+    """One attention's keys and values for padded scene tokens, for any number of queries at different times.
 
-    keys: torch.Tensor
-    values: torch.Tensor
-    invalid: torch.Tensor
+    Shapes: `B` frames, `S` tokens per frame, `H` = `heads` * `D` features.
+    """
+
+    keys: torch.Tensor  # (B, heads, S, D)
+    values: torch.Tensor  # (B, heads, S, D)
+    invalid: torch.Tensor  # (B, 1, S, 1), True for tokens to ignore
 
     @classmethod
     def of(
         cls, attention: nn.MultiheadAttention, tokens: torch.Tensor, mask: torch.Tensor
     ) -> ProjectedMemory:
-        """The memory of `attention` for the tokens `(B, S, H)` with the invalid-token mask `(B, S)`."""
+        """Project the tokens `(B, S, H)`; `mask` `(B, S)` is True for tokens to ignore."""
         _, weight_k, weight_v = attention.in_proj_weight.chunk(3)
         _, bias_k, bias_v = attention.in_proj_bias.chunk(3)
         heads = (attention.num_heads, attention.head_dim)
@@ -266,17 +269,16 @@ class ProjectedMemory:
     def attend(
         self, attention: nn.MultiheadAttention, query: torch.Tensor
     ) -> torch.Tensor:
-        """`attention` of one query per frame `(B, H)`, without dropout.
+        """`attention` of one query per frame `(B, H)`, without dropout; returns `(B, H)`.
 
         The scores are the column `K q` instead of the row `q K^T`, with the same result: TensorRT
         has a slower kernel for attention with a single query row.
         """
-        weight_q, bias_q = (
-            attention.in_proj_weight.chunk(3)[0],
-            attention.in_proj_bias.chunk(3)[0],
-        )
+        weight_q, _, _ = attention.in_proj_weight.chunk(3)
+        bias_q, _, _ = attention.in_proj_bias.chunk(3)
         column = (attention.num_heads, attention.head_dim, 1)
-        q = F.linear(query, weight_q, bias_q).unflatten(-1, column)
-        scores = self.keys @ (q / math.sqrt(attention.head_dim))
+        q = F.linear(query, weight_q, bias_q).unflatten(-1, column)  # (B, heads, D, 1)
+        scores = self.keys @ (q / math.sqrt(attention.head_dim))  # (B, heads, S, 1)
         weights = scores.masked_fill(self.invalid, -torch.inf).softmax(dim=2)
-        return attention.out_proj((self.values.transpose(-1, -2) @ weights).flatten(1))
+        attended = self.values.transpose(-1, -2) @ weights  # (B, heads, D, 1)
+        return attention.out_proj(attended.flatten(1))
