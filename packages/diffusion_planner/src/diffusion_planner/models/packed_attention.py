@@ -261,9 +261,9 @@ class ProjectedMemory:
         """Project the tokens `(B, S, H)`; `mask` `(B, S)` is True for tokens to ignore."""
         _, weight_k, weight_v = attention.in_proj_weight.chunk(3)
         _, bias_k, bias_v = attention.in_proj_bias.chunk(3)
-        heads = (attention.num_heads, attention.head_dim)
-        keys = F.linear(tokens, weight_k, bias_k).unflatten(-1, heads)
-        values = F.linear(tokens, weight_v, bias_v).unflatten(-1, heads)
+        head_shape = (attention.num_heads, attention.head_dim)
+        keys = F.linear(tokens, weight_k, bias_k).unflatten(-1, head_shape)
+        values = F.linear(tokens, weight_v, bias_v).unflatten(-1, head_shape)
         return cls(keys.transpose(1, 2), values.transpose(1, 2), mask[:, None, :, None])
 
     def attend(
@@ -276,8 +276,9 @@ class ProjectedMemory:
         """
         weight_q, _, _ = attention.in_proj_weight.chunk(3)
         bias_q, _, _ = attention.in_proj_bias.chunk(3)
-        column = (attention.num_heads, attention.head_dim, 1)
-        q = F.linear(query, weight_q, bias_q).unflatten(-1, column)  # (B, heads, D, 1)
+        head_shape = (attention.num_heads, attention.head_dim)
+        # q: (B, heads, D, 1)
+        q = F.linear(query, weight_q, bias_q).unflatten(-1, (*head_shape, 1))
         scores = self.keys @ (q / math.sqrt(attention.head_dim))  # (B, heads, S, 1)
         weights = scores.masked_fill(self.invalid, -torch.inf).softmax(dim=2)
         attended = self.values.transpose(-1, -2) @ weights  # (B, heads, D, 1)
