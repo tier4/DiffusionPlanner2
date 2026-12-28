@@ -241,3 +241,42 @@ def query_attention(
     values = (pooled.transpose(0, 1) @ head_weight_v.transpose(1, 2)).transpose(0, 1)
     values = values + bias_v.unflatten(0, (heads, head_dim)) * weight_sum
     return attention.out_proj(values.flatten(1))
+
+
+@dataclass(frozen=True)
+class ProjectedMemory:
+    """The keys and values `(B, K, S, D)` of one attention's `K` heads for padded tokens, with the invalid ones `(B, 1, S, 1)`, for any number of queries at different times."""
+
+    keys: torch.Tensor
+    values: torch.Tensor
+    invalid: torch.Tensor
+
+    @classmethod
+    def of(
+        cls, attention: nn.MultiheadAttention, tokens: torch.Tensor, mask: torch.Tensor
+    ) -> ProjectedMemory:
+        """The memory of `attention` for the tokens `(B, S, H)` with the invalid-token mask `(B, S)`."""
+        _, weight_k, weight_v = attention.in_proj_weight.chunk(3)
+        _, bias_k, bias_v = attention.in_proj_bias.chunk(3)
+        heads = (attention.num_heads, attention.head_dim)
+        keys = F.linear(tokens, weight_k, bias_k).unflatten(-1, heads)
+        values = F.linear(tokens, weight_v, bias_v).unflatten(-1, heads)
+        return cls(keys.transpose(1, 2), values.transpose(1, 2), mask[:, None, :, None])
+
+    def attend(
+        self, attention: nn.MultiheadAttention, query: torch.Tensor
+    ) -> torch.Tensor:
+        """`attention` of one query per frame `(B, H)`, without dropout.
+
+        The scores are the column `K q` instead of the row `q K^T`, with the same result: TensorRT
+        has a slower kernel for attention with a single query row.
+        """
+        weight_q, bias_q = (
+            attention.in_proj_weight.chunk(3)[0],
+            attention.in_proj_bias.chunk(3)[0],
+        )
+        column = (attention.num_heads, attention.head_dim, 1)
+        q = F.linear(query, weight_q, bias_q).unflatten(-1, column)
+        scores = self.keys @ (q / math.sqrt(attention.head_dim))
+        weights = scores.masked_fill(self.invalid, -torch.inf).softmax(dim=2)
+        return attention.out_proj((self.values.transpose(-1, -2) @ weights).flatten(1))

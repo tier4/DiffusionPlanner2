@@ -137,9 +137,11 @@ class DiffusionPlanner(nn.Module):
         (neighbors are not predicted).
         """
         scene, scene_mask = self.scene_encoder(input_data)
+        # The scene does not change between the flow steps, so each block projects it once.
+        memories = self.trajectory_decoder.project_scene(scene, scene_mask)
         ego = sample(
             x0_model=lambda state, time: self.trajectory_decoder(
-                state, scene, scene_mask, time
+                state, memories, None, time
             ),
             initial_state=initial_noise[:, 0],
             num_steps=num_steps,

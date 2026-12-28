@@ -14,7 +14,7 @@ from torch import nn
 
 from diffusion_planner.data.dimensions import TRAJECTORY_DIM, TRAJECTORY_LENGTH
 
-from .packed_attention import FrameMemory, query_attention
+from .packed_attention import FrameMemory, ProjectedMemory, query_attention
 
 
 class SinusoidalTimeEmbedding(nn.Module):
@@ -142,15 +142,17 @@ class TrajectoryDecoderBlock(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        scene: torch.Tensor | FrameMemory,
+        scene: torch.Tensor | FrameMemory | ProjectedMemory,
         cross_modulation: torch.Tensor,
         feedforward_modulation: torch.Tensor,
         scene_mask: torch.Tensor | None,
     ) -> torch.Tensor:
-        """Decode ego tokens `(B, H)` using masked scene memory (a `FrameMemory` comes normalized) and the flow-time `modulations` of its two norms."""
+        """Decode ego tokens `(B, H)` using masked scene memory (a `FrameMemory` comes normalized, a `ProjectedMemory` from `project_scene`) and the flow-time `modulations` of its two norms."""
         query = self.cross_norm(x, cross_modulation)
         if isinstance(scene, FrameMemory):
             cross = query_attention(self.cross_attention, query, scene, self.scene_norm)
+        elif isinstance(scene, ProjectedMemory):
+            cross = scene.attend(self.cross_attention, query)
         else:
             memory = self.scene_norm(scene)
             cross = self.cross_attention(
@@ -163,6 +165,14 @@ class TrajectoryDecoderBlock(nn.Module):
         x = x + self.dropout(cross)
         return x + self.dropout(
             self.feedforward(self.feedforward_norm(x, feedforward_modulation))
+        )
+
+    def project_scene(
+        self, scene: torch.Tensor, scene_mask: torch.Tensor
+    ) -> ProjectedMemory:
+        """This block's keys and values for the scene tokens `(B, S, H)`."""
+        return ProjectedMemory.of(
+            self.cross_attention, self.scene_norm(scene), scene_mask
         )
 
 
@@ -203,10 +213,17 @@ class TrajectoryDecoder(nn.Module):
         if self.output_projection.fc2.bias is not None:
             nn.init.zeros_(self.output_projection.fc2.bias)
 
+    def project_scene(
+        self, scene: torch.Tensor, scene_mask: torch.Tensor
+    ) -> list[ProjectedMemory]:
+        """Each block's keys and values for the scene tokens `(B, S, H)`, to decode the same scene at several flow times without projecting it again."""
+        blocks = [cast(TrajectoryDecoderBlock, block) for block in self.blocks]
+        return [block.project_scene(scene, scene_mask) for block in blocks]
+
     def forward(
         self,
         x: torch.Tensor,
-        scene: torch.Tensor | FrameMemory,
+        scene: torch.Tensor | FrameMemory | list[ProjectedMemory],
         scene_mask: torch.Tensor | None,
         time: torch.Tensor,
     ) -> torch.Tensor:
@@ -215,9 +232,10 @@ class TrajectoryDecoder(nn.Module):
         Args:
             x: Normalized ego target flow state `(B, T, 4)`; the complete
                 trajectory is encoded into one token before attention.
-            scene: Scene tokens with shape `(B, S, H)`, or a `FrameMemory`.
-            scene_mask: Invalid-scene-token mask with shape `(B, S)`; None with a
-                `FrameMemory`, which holds its own.
+            scene: Scene tokens with shape `(B, S, H)`, a `FrameMemory`,
+                or the memories of `project_scene` (inference only).
+            scene_mask: Invalid-scene-token mask with shape `(B, S)`; None with
+                memories, which hold their own.
             time: Flow times with shape `(B,)` or `(B, 1)`.
 
         Returns:
@@ -238,6 +256,8 @@ class TrajectoryDecoder(nn.Module):
         scenes = (
             scene.reads(len(blocks), blocks[0].cross_attention.num_heads)
             if isinstance(scene, FrameMemory)
+            else scene
+            if isinstance(scene, list)
             else [scene] * len(blocks)
         )
         for block, memory, *modulation in zip(

@@ -84,13 +84,13 @@ class TrajectoryDecoderTest(unittest.TestCase):
 
         self.assertEqual(output.shape, (1, TRAJECTORY_LENGTH, 4))
 
-    def test_frame_memory_matches_padded_decoding(self) -> None:
+    def test_scene_memories_match_padded_decoding(self) -> None:
         devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
         for device in devices:
             with self.subTest(device=device):
-                self._check_frame_memory_matches_padded_decoding(device)
+                self._check_scene_memories_match_padded_decoding(device)
 
-    def _check_frame_memory_matches_padded_decoding(self, device: str) -> None:
+    def _check_scene_memories_match_padded_decoding(self, device: str) -> None:
         torch.manual_seed(0)
         batch = 3
         decoder = TrajectoryDecoder(
@@ -117,9 +117,11 @@ class TrajectoryDecoderTest(unittest.TestCase):
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             padded = decoder(x, scene, scene_mask, time)
             from_memory = decoder(x, memory, None, time)
+            projected = decoder(x, decoder.project_scene(scene, scene_mask), None, time)
 
         tolerance = 2e-2 if device == "cuda" else 1e-5
         torch.testing.assert_close(from_memory, padded, atol=tolerance, rtol=tolerance)
+        torch.testing.assert_close(projected, padded, atol=tolerance, rtol=tolerance)
 
     def test_query_attention_scales_biases_with_the_dropped_weights(self) -> None:
         torch.manual_seed(0)
