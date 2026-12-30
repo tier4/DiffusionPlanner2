@@ -13,13 +13,15 @@ from torch import nn
 from torch.optim import Optimizer
 
 from ..version import MODEL_MAJOR_VERSION, model_version
+from .ema import ModelEMA
 
 
 def load_model[ModelT: nn.Module](
     path: str | Path,
     model_factory: Callable[..., ModelT],
+    ema: bool = True,
 ) -> ModelT:
-    """Construct a model from its saved config and load its weights on CPU."""
+    """Construct a model from its saved config and load its weights on CPU: the EMA weights when `ema` is set and the checkpoint has them, else the trained weights."""
     checkpoint_path = Path(path).expanduser()
     checkpoint: dict[str, Any] = torch.load(
         checkpoint_path, map_location="cpu", weights_only=False
@@ -28,8 +30,17 @@ def load_model[ModelT: nn.Module](
     model_config = dict(checkpoint["model_config"])
     model_config.pop("_target_", None)
     model = model_factory(**model_config)
-    model.load_state_dict(checkpoint["model"])
+    model.load_state_dict(select_model_state(checkpoint, ema=ema))
     return model
+
+
+def select_model_state(
+    checkpoint: Mapping[str, Any], ema: bool = True
+) -> Mapping[str, Any]:
+    """The checkpoint's EMA weights when `ema` is set and it has them, else its trained weights."""
+    if ema and checkpoint.get("ema_model") is not None:
+        return checkpoint["ema_model"]
+    return checkpoint["model"]
 
 
 def load_wandb_run_id(path: str | Path) -> str | None:
@@ -59,6 +70,7 @@ def save_checkpoint(
     optimizer: Optimizer,
     scheduler: Scheduler,
     *,
+    ema: ModelEMA | None,
     model_config: Mapping[str, Any],
     epoch: int,
     step_in_epoch: int,
@@ -72,6 +84,8 @@ def save_checkpoint(
     model_state = model.state_dict()
     state = {
         "model": model_state,
+        "ema_model": None if ema is None else ema.state_dict(),
+        "ema_decay": None if ema is None else ema.decay,
         "model_config": dict(model_config),
         "model_version": model_version(),
         "wandb_run_id": wandb_run_id,
@@ -97,10 +111,11 @@ def load_checkpoint(
     optimizer: Optimizer,
     scheduler: Scheduler,
     *,
+    ema: ModelEMA | None,
     steps_per_epoch: int,
     warm_start: bool = False,
 ) -> tuple[int, int]:
-    """Restore a full training state or warm-start from model weights only."""
+    """Restore a full training state or warm-start from model weights only. A warm start, or a resume from a checkpoint without EMA weights, restarts the EMA from the loaded weights."""
     checkpoint_path = Path(path).expanduser()
     checkpoint: dict[str, Any] = torch.load(
         checkpoint_path, map_location="cpu", weights_only=False
@@ -129,6 +144,11 @@ def load_checkpoint(
             )
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
+    if ema is not None:
+        if not warm_start and checkpoint.get("ema_model") is not None:
+            ema.load_state_dict(checkpoint["ema_model"])
+        else:
+            ema.reset(model)
     accelerator.wait_for_everyone()
 
     epoch = 0 if warm_start else int(checkpoint["epoch"])

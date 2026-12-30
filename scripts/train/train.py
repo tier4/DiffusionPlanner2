@@ -25,6 +25,7 @@ from diffusion_planner.utils.checkpoint import (
     load_wandb_run_id,
     save_checkpoint,
 )
+from diffusion_planner.utils.ema import ModelEMA
 from diffusion_planner.utils.gradients import FlatGradients, broadcast_parameters
 from diffusion_planner.utils.lr_scheduler import (
     build_lr_scheduler,
@@ -100,6 +101,16 @@ def main(config: DictConfig) -> None:
     )
     optimizer, loader = accelerator.prepare(optimizer, loader)
     broadcast_parameters(checkpoint_model)
+    ema_decay = config.training.ema_decay
+    ema = (
+        None
+        if ema_decay is None
+        else ModelEMA(
+            checkpoint_model,
+            float(ema_decay),
+            warmup=bool(config.training.ema_warmup),
+        )
+    )
     gradients = FlatGradients(checkpoint_model.parameters())
     total_epochs = int(config.training.total_epochs)
     steps_per_epoch = len(loader)
@@ -116,6 +127,7 @@ def main(config: DictConfig) -> None:
             checkpoint_model,
             optimizer,
             scheduler,
+            ema=ema,
             steps_per_epoch=steps_per_epoch,
             warm_start=bool(config.training.warm_start),
         )
@@ -138,6 +150,11 @@ def main(config: DictConfig) -> None:
             f"optimizer_cuda_graph={capture_optimizer_step}"
         )
         print(describe_lr_scheduler(config.scheduler, total_steps))
+        print(
+            "ema=disabled"
+            if ema is None
+            else f"ema_decay={ema.decay} ema_warmup={ema.warmup}"
+        )
         print(f"run_name={run_name} checkpoint_dir={checkpoint_dir}")
 
     planner.train()
@@ -190,6 +207,8 @@ def main(config: DictConfig) -> None:
 
             global_step += 1
             scheduler.step_update(global_step)
+            if ema is not None:
+                ema.update(global_step)
             if global_step % log_interval == 0:
                 gradient_norm_value = gradient_norm.detach().float()
                 row_fill, capacity_growths = row_capacity.usage()
@@ -246,6 +265,7 @@ def main(config: DictConfig) -> None:
                     checkpoint_model,
                     optimizer,
                     scheduler,
+                    ema=ema,
                     model_config=model_config,  # pyright: ignore[reportArgumentType]
                     epoch=epoch,
                     step_in_epoch=step_in_epoch,
@@ -260,6 +280,7 @@ def main(config: DictConfig) -> None:
                 checkpoint_model,
                 optimizer,
                 scheduler,
+                ema=ema,
                 model_config=model_config,  # pyright: ignore[reportArgumentType]
                 epoch=epoch + 1,
                 step_in_epoch=0,
@@ -272,8 +293,9 @@ def main(config: DictConfig) -> None:
         output_path = (
             checkpoint_dir / "onnx" / f"epoch_{total_epochs:04d}" / "ml_planner.onnx"
         )
+        export_model = checkpoint_model if ema is None else ema.module
         export_checkpoint_onnx(
-            checkpoint_model,
+            export_model,
             output_path,
             opset_version=20,
             metadata={
@@ -281,7 +303,7 @@ def main(config: DictConfig) -> None:
                 "wandb_run_id": wandb.run.id,  # pyright: ignore[reportOptionalMemberAccess]
             },
         )
-        validation_result = validate_planner_onnx(checkpoint_model, output_path)
+        validation_result = validate_planner_onnx(export_model, output_path)
         report_path = output_path.parent / "validation_report.json"
         report_path.write_text(
             json.dumps(validation_result, indent=2, allow_nan=False) + "\n",

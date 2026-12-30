@@ -17,6 +17,10 @@ experiment_name: ???
 training:
   total_epochs: 50
   max_grad_norm: 1.0
+  # EMA of the weights, saved in checkpoints as ema_model and used for ONNX export;
+  # null disables it. ema_warmup ramps the decay as (1 + step) / (10 + step).
+  ema_decay: 0.9999
+  ema_warmup: true
   time_mean: -0.4
   time_std: 1.0
   time_epsilon: 1.0e-5
