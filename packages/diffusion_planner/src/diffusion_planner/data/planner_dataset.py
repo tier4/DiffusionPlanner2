@@ -26,12 +26,21 @@ from .h5_layout import (
 from .transforms import Transform
 
 REQUIRED_INDEX_COLUMNS = frozenset({"h5_path", "frame_index", "frame_time_ns"})
-# Labels in the shards that training does not use; they are not read.
 UNUSED_KEYS = ("neighbor_agents_future",)
+"""Labels in the shards that training does not use; they are not read."""
 
 
 class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
-    """Read preprocessed model inputs and labels through a Parquet H5 index."""
+    """Read preprocessed model inputs and labels through a Parquet H5 index.
+
+    Shards are opened lazily in the DataLoader workers. Frames come without each slot
+    group's unused trailing slots and with traffic lights as bits, channel c in bit c
+    (see `h5_layout.TrimmedFrameReader`).
+
+    Args:
+        parquet_path: Parquet frame index.
+        transforms: Transforms applied to each frame, in order.
+    """
 
     def __init__(
         self,
@@ -39,7 +48,6 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
         *,
         transforms: Sequence[Transform] = (),
     ) -> None:
-        """Load the lightweight index and defer shard reads to DataLoader workers; frames come without each slot group's unused trailing slots, and traffic lights as bits (channel c in bit c), read straight from the compressed chunks of packed shards (see `h5_layout.TrimmedFrameReader`)."""
         self._index_path = Path(parquet_path).expanduser().resolve()
         if not self._index_path.is_file():
             raise FileNotFoundError(f"Parquet index not found: {self._index_path}")
@@ -75,11 +83,25 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
         return len(self._frame_indices)
 
     def source(self, index: int) -> tuple[str, int]:
-        """Return the H5 path and source frame timestamp for diagnostics."""
+        """Return the H5 path and source frame timestamp for diagnostics.
+
+        Args:
+            index: Row of the Parquet index.
+
+        Returns:
+            The H5 path and the frame timestamp in nanoseconds.
+        """
         return str(self._resolve_h5_path(index)), int(self._frame_times_ns[index])
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
-        """Load, transform, and convert one H5 frame to tensors, keyed in sorted order whatever path the transforms took."""
+        """Load, transform, and convert one H5 frame to tensors.
+
+        Args:
+            index: Row of the Parquet index.
+
+        Returns:
+            The frame's tensors by key, in sorted key order.
+        """
         path = self._resolve_h5_path(index)
         shard = self._shards.get(path)
         if shard is None:
@@ -108,10 +130,27 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
         }
 
     def _resolve_h5_path(self, index: int) -> Path:
+        """Look up the shard of one frame.
+
+        Args:
+            index: Row of the Parquet index.
+
+        Returns:
+            Path of the shard.
+        """
         return self._shard_paths[int(self._shard_ids[index])]
 
     def _open_shard(self, path: Path) -> tuple[int, TrimmedFrameReader, PackedChunks]:
-        """Check a shard not opened before and record its frame count, reader and chunk positions; frames are then read without h5py."""
+        """Check and record a shard not opened before.
+
+        Its frames are then read without h5py.
+
+        Args:
+            path: Path of the shard.
+
+        Returns:
+            Its frame count, frame reader and chunk positions.
+        """
         if not path.is_file():
             raise FileNotFoundError(f"H5 shard not found: {path}")
         with h5py.File(path, "r") as file:
@@ -148,7 +187,11 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
         return shard
 
     def __getstate__(self) -> dict[str, Any]:
-        """Pickle without per-process shard state."""
+        """Pickle without per-process shard state.
+
+        Returns:
+            The picklable state.
+        """
         return {
             **self.__dict__,
             "_shards": {},
@@ -158,7 +201,15 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
 
 
 def _column(table: Any, name: str) -> NDArray[Any]:
-    """Return one combined Parquet column as a NumPy array."""
+    """Return one combined Parquet column as a NumPy array.
+
+    Args:
+        table: Parquet table.
+        name: Column name.
+
+    Returns:
+        The column values.
+    """
     return np.asarray(table[name].combine_chunks().to_numpy(zero_copy_only=False))
 
 
@@ -167,6 +218,13 @@ def _combined_array(table: Any, name: str) -> pa.Array:
 
     `string` has 32-bit offsets and overflows above 2GB of text when the chunks are joined,
     so the column is widened to `large_string` before the concatenation.
+
+    Args:
+        table: Parquet table.
+        name: Column name.
+
+    Returns:
+        The column as one array.
     """
     column = table[name]
     if not isinstance(column, pa.ChunkedArray):
@@ -184,7 +242,21 @@ def build_dataloader(
     num_workers: int = 8,
     **kwargs: Any,
 ) -> DataLoader:
-    """Wrap the H5 dataset in a standard PyTorch DataLoader whose batches are rows (see `pack_padded_slots`) packed into one buffer (`packing.PackedBatch`; `unpack()` gives the entries)."""
+    """Wrap the H5 dataset in a PyTorch DataLoader.
+
+    Its batches are rows (see `pack_padded_slots`) packed into one buffer
+    (`packing.PackedBatch`; `unpack()` gives the entries).
+
+    Args:
+        dataset: Dataset to load.
+        batch_size: Frames per batch.
+        shuffle: Whether to shuffle the frames.
+        num_workers: Number of worker processes.
+        **kwargs: Further `DataLoader` options.
+
+    Returns:
+        The DataLoader.
+    """
     return DataLoader(
         dataset,
         batch_size=batch_size,

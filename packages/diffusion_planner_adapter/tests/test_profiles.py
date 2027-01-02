@@ -9,8 +9,6 @@ from diffusion_planner_adapter import window_profile
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 PROFILES = {"window": 80, "online": 0}
 
-# Every field the adapter consumes: ego motion, steering and indicator, tracked
-# objects, traffic-light groups and the route. Nothing else is sampled.
 ADAPTER_INPUTS = {
     "odometry",
     "steering",
@@ -19,6 +17,9 @@ ADAPTER_INPUTS = {
     "traffic_lights",
     "route",
 }
+"""Every field the adapter consumes: ego motion, steering and indicator, tracked
+objects, traffic-light groups and the route. Nothing else is sampled.
+"""
 
 
 def load(name: str) -> dict:

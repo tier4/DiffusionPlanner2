@@ -24,8 +24,8 @@ from diffusion_planner.data.dimensions import (
 )
 from diffusion_planner.models.normalization import PlannerNormalizer
 
-# Future step i of a frame is at (i + 1) * 0.1 s (label_builder.cpp).
 TIMES = 0.1 * np.arange(1, TRAJECTORY_LENGTH + 1)
+"""Future step i of a frame is at (i + 1) * 0.1 s (label_builder.cpp)."""
 
 
 def straight_frame(speed: float) -> dict[str, np.ndarray]:

@@ -10,15 +10,19 @@ import numpy as np
 
 from .dimensions import TRAJECTORY_LENGTH
 
-# Ego future normalized per future step with `EGO_TARGET_MEAN` / `EGO_TARGET_SCALE`, the ego training target.
 EGO_FUTURE_TARGET_KEY = "ego_future_target"
+"""Ego future normalized per future step with `EGO_TARGET_MEAN` / `EGO_TARGET_SCALE`,
+the ego training target.
+"""
 
-# Positions (x, y) of trajectories and map elements, in metres.
 POSITION_SCALE = 50.0
-# Speeds, in m/s.
+"""Positions (x, y) of trajectories and map elements, in metres."""
+
 SPEED_SCALE = 15.0
-# Vehicle shapes (agent and ego), in metres.
+"""Speeds, in m/s."""
+
 VEHICLE_SHAPE_SCALE = 10.0
+"""Vehicle shapes (agent and ego), in metres."""
 
 EGO_TARGET_MEAN = np.array(
     [

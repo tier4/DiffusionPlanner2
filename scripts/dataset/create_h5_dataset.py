@@ -30,14 +30,23 @@ from diffusion_planner.data.h5_layout import (
 )
 from diffusion_planner.version import DATASET_FORMAT_NAME, DATASET_FORMAT_VERSION
 
-# sft_train / sft_valid hold the bags labeled dp:sft_training / dp:sft_validation: a
-# site-specific way of driving that only the SFT for that site may learn, not the pretraining.
 SPLITS = ("train", "valid", "auto", "sft_train", "sft_valid")
-# Candidates generated and written per step. One frame holds about 1.5 MB of tensors, so a
-# chunk stays well below glibc's mmap threshold (32 MB) and its memory is reused.
+"""sft_train / sft_valid hold the bags labeled dp:sft_training / dp:sft_validation: a
+site-specific way of driving that only the SFT for that site may learn, not the
+pretraining.
+"""
+
 CHUNK_CANDIDATES = 16
-# The labels, in order, of DatasetBuilderParam.agent_width_offsets and agent_front_extensions.
+"""Candidates generated and written per step.
+
+One frame holds about 1.5 MB of tensors, so a chunk stays well below glibc's mmap
+threshold (32 MB) and its memory is reused.
+"""
+
 VEHICLE_LABELS = ("car", "truck", "bus")
+"""The labels, in order, of DatasetBuilderParam.agent_width_offsets and
+agent_front_extensions.
+"""
 
 hdf5plugin.register(filters="zstd")
 
@@ -105,6 +114,12 @@ def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
     ``ego_wheel_base + ego_front_overhang``. A project whose entry lacks one of the four
     keys is left out: it only matters if a bag of that project is scanned, and the caller
     already reports those.
+
+    Args:
+        path: JSON file.
+
+    Returns:
+        Vehicle dimensions by project id.
     """
     entries = json.loads(Path(path).expanduser().read_text())
     needed = ("ego_wheel_base", "ego_front_overhang", "ego_length", "ego_width")
@@ -122,7 +137,15 @@ def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
 
 
 def load_agent_box_offsets(path: str, entries: Sequence[BagEntry]) -> dict[str, dict]:
-    """Each bag's box enlargements from the json at path, which must give them for every bag."""
+    """Read each bag's box enlargements from a json, which must cover every bag.
+
+    Args:
+        path: JSON file.
+        entries: Bags to convert.
+
+    Returns:
+        Enlargements by bag path.
+    """
     offsets_by_bag = json.loads(Path(path).expanduser().read_text())
     if not isinstance(offsets_by_bag, dict):
         raise ValueError(f"{path}: expected an object keyed by bag path")
@@ -156,7 +179,14 @@ def load_agent_box_offsets(path: str, entries: Sequence[BagEntry]) -> dict[str, 
 
 
 def build_builder_param(config: WorkerConfig) -> Any:
-    """Build the native whole-bag generation parameters."""
+    """Build the native whole-bag generation parameters.
+
+    Args:
+        config: Generation settings.
+
+    Returns:
+        The native parameters.
+    """
     if not math.isfinite(config.frame_interval_s) or config.frame_interval_s <= 0.0:
         raise ValueError(
             f"frame_interval must be finite and positive: {config.frame_interval_s}"
@@ -189,10 +219,17 @@ def build_builder_param(config: WorkerConfig) -> Any:
 
 
 def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
-    """Discover the bags of the requested splits, preserving their hierarchy relative to root.
+    """Discover the bags of the requested splits.
 
     A bag's split is the name of its grandparent directory
     (``<area>/<split>/<date>/<time>``); bags outside the requested splits are ignored.
+
+    Args:
+        root: Directory to scan.
+        splits: Requested splits.
+
+    Returns:
+        The bags found.
     """
     entries = []
     for info_path in sorted(root.rglob("log_file_info.json")):
@@ -223,14 +260,30 @@ def discover_bags(root: Path, splits: Sequence[str]) -> list[BagEntry]:
 
 
 def h5_relative_path(entry: BagEntry) -> Path:
-    """Return the portable H5 path stored in the Parquet index."""
+    """Return the H5 path of a bag.
+
+    Args:
+        entry: Source bag.
+
+    Returns:
+        Path relative to the output root.
+    """
     return Path(entry.relative_bag_path) / "frames.h5"
 
 
 def validate_chunk(
     chunk: Mapping[str, Any], expected_keys: set[str] | None, last_time_ns: int | None
 ) -> int:
-    """Validate one generated chunk before it is written and return its frame count."""
+    """Validate one generated chunk before it is written.
+
+    Args:
+        chunk: Generated frames and metadata.
+        expected_keys: Tensor keys of the previous chunks, if any.
+        last_time_ns: Time of the last frame written, if any.
+
+    Returns:
+        Number of frames in the chunk.
+    """
     frames = chunk["frames"]
     frame_times = np.asarray(chunk["metadata"]["frame_time_ns"])
     num_frames = len(frame_times)
@@ -262,7 +315,18 @@ def _open_h5(
     frames: Mapping[str, Any],
     config: WorkerConfig,
 ) -> tuple[h5py.File, h5py.Dataset, PackedLayout]:
-    """Create the H5 file and its packed frame dataset sized for every candidate frame."""
+    """Create the H5 file and its packed frame dataset sized for every candidate frame.
+
+    Args:
+        path: File to create.
+        entry: Source bag.
+        generator: Native frame generator of the bag.
+        frames: Tensors of the first chunk, which give the layout.
+        config: Generation settings.
+
+    Returns:
+        The file, its frame dataset and the row layout.
+    """
     file = h5py.File(path, "w")
     file.attrs["format"] = DATASET_FORMAT_NAME
     file.attrs["format_version"] = DATASET_FORMAT_VERSION
@@ -303,9 +367,17 @@ def write_h5(
     generator: Any,
     config: WorkerConfig,
 ) -> dict[str, np.ndarray] | None:
-    """Generate the frames of one bag chunk by chunk, write them, and atomically publish
-    the H5 file. Return the frame metadata, or None when no frame was created (and no
-    file is written)."""
+    """Generate the frames of one bag and atomically publish its H5 file.
+
+    Args:
+        path: H5 file to write.
+        entry: Source bag.
+        generator: Native frame generator of the bag.
+        config: Generation settings.
+
+    Returns:
+        The frame metadata, or None when no frame was created (and no file is written).
+    """
     temporary = path.with_suffix(path.suffix + ".incomplete")
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary.unlink(missing_ok=True)
@@ -355,7 +427,14 @@ def write_h5(
 
 
 def read_existing_h5(path: Path) -> dict[str, Any]:
-    """Validate an existing shard and load the metadata needed to rebuild its index."""
+    """Validate an existing shard and load the metadata needed to rebuild its index.
+
+    Args:
+        path: H5 file to read.
+
+    Returns:
+        The stored metadata.
+    """
     with h5py.File(path, "r") as file:
         if file.attrs.get("format") != DATASET_FORMAT_NAME:
             raise ValueError(f"unexpected H5 format: {path}")
@@ -420,7 +499,18 @@ def make_index_table(
     metadata: Mapping[str, np.ndarray],
     pose_frame_id: str,
 ) -> pa.Table:
-    """Build the Parquet rows corresponding exactly to one H5 shard."""
+    """Build the Parquet rows corresponding exactly to one H5 shard.
+
+    Args:
+        entry: Source bag.
+        h5_path: Path of the shard.
+        index_root: Directory of the Parquet index.
+        metadata: Frame metadata by name.
+        pose_frame_id: Name of the pose frame.
+
+    Returns:
+        The index rows.
+    """
     stored_h5_path = Path(os.path.relpath(h5_path, start=index_root)).as_posix()
     num_frames = len(metadata["frame_time_ns"])
     return pa.table(
@@ -453,7 +543,14 @@ def make_index_table(
 def process_bag(
     packed: tuple[BagEntry, VehicleParameters, WorkerConfig],
 ) -> BagResult:
-    """Generate or resume one H5 shard and return its index rows."""
+    """Generate or resume one H5 shard.
+
+    Args:
+        packed: The bag, its vehicle dimensions and the generation settings.
+
+    Returns:
+        The result with the shard's index rows.
+    """
     entry, vehicle, config = packed
     relative_h5 = h5_relative_path(entry)
     output_path = Path(config.output_root) / relative_h5
@@ -513,7 +610,11 @@ def process_bag(
     config_name="dataset/create_h5_dataset",
 )
 def main(config: DictConfig) -> None:
-    """Build H5 shards and one Parquet index per split."""
+    """Build H5 shards and one Parquet index per split.
+
+    Args:
+        config: Hydra config.
+    """
     requested_splits = [str(split) for split in config.splits]
     invalid = sorted(set(requested_splits) - set(SPLITS))
     if not requested_splits or invalid:

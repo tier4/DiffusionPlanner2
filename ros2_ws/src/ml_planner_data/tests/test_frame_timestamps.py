@@ -20,13 +20,14 @@ from builtin_interfaces.msg import Time
 from nav_msgs.msg import Odometry
 from rclpy.serialization import serialize_message
 
-# Objects 1, 2 and 3: a car with an unknown yaw sign, a truck whose yaw points to
-# its rear (it moves backward along the yaw), and a bus without a yaw.
 OBJECT_KINDS = {
     1: (ObjectClassification.CAR, TrackedObjectKinematics.SIGN_UNKNOWN),
     2: (ObjectClassification.TRUCK, TrackedObjectKinematics.SIGN_UNKNOWN),
     3: (ObjectClassification.BUS, TrackedObjectKinematics.UNAVAILABLE),
 }
+"""Objects 1, 2 and 3: a car with an unknown yaw sign, a truck whose yaw points to its
+rear (it moves backward along the yaw), and a bus without a yaw.
+"""
 
 
 def stamp(ns):

@@ -12,20 +12,26 @@ ROAD_BORDER_LENGTH = 20
 
 MAX_NUM_NEIGHBORS = 320
 NUM_LANE_SEGMENTS = 140
-# Route waypoints: points 5 m apart along the route, from the ego's projection on it.
 NUM_ROUTE_WAYPOINTS = 25
-# Consecutive route waypoints encoded as one scene token, so the route takes 5 tokens.
+"""Route waypoints: points 5 m apart along the route, from the ego's projection on it."""
+
 ROUTE_WAYPOINT_GROUP = 5
+"""Consecutive route waypoints encoded as one scene token, so the route takes 5 tokens."""
+
 NUM_ROUTE_TOKENS = NUM_ROUTE_WAYPOINTS // ROUTE_WAYPOINT_GROUP
 NUM_INTERSECTION_AREAS = 10
 NUM_STOP_LINES = 30
 NUM_ROAD_BORDERS = 30
 
 TRAJECTORY_DIM = 4
-# Lane points: left boundary x, y and right boundary x, y (no centerline).
 LANE_GEOMETRY_DIM = 4
-# Route waypoint: x, y, cos, sin of the route direction; all zero beyond the end of the route.
+"""Lane points: left boundary x, y and right boundary x, y (no centerline)."""
+
 ROUTE_WAYPOINT_DIM = 4
+"""Route waypoint: x, y, cos, sin of the route direction; all zero beyond the end of the
+route.
+"""
+
 LANE_TYPE_DIM = 20
 TRAFFIC_LIGHT_DIM = 6
 AGENT_POSE_DIM = 4

@@ -30,7 +30,16 @@ def benchmark_loading(
     limit: int | None,
     shuffle: bool,
 ) -> None:
-    """Measure training-style loading, collation, and worker transfer throughput."""
+    """Measure training-style loading, collation, and worker transfer throughput.
+
+    Args:
+        dataset: Dataset to load.
+        jobs: Number of DataLoader workers.
+        batch_size: Frames per batch.
+        warmup_batches: Batches loaded before the measurement.
+        limit: Number of frames; all when None.
+        shuffle: Whether to load in random order.
+    """
     total = len(dataset) if limit is None else min(len(dataset), limit)
     source = dataset if shuffle else Subset(dataset, range(total))
     sampler = (
@@ -94,7 +103,14 @@ def benchmark_loading(
 
 
 def training_dataset(parquet: Path) -> PlannerDataset:
-    """The training `PlannerDataset` of `parquet`, with the transforms of the training config."""
+    """Build the training dataset of an index, with the configured transforms.
+
+    Args:
+        parquet: H5 frame index.
+
+    Returns:
+        The dataset.
+    """
     with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
         config = compose(
             "train/train",
@@ -107,7 +123,15 @@ def training_dataset(parquet: Path) -> PlannerDataset:
 
 
 def benchmark_transforms(parquet: Path, *, limit: int, warmup_frames: int) -> None:
-    """Time the read and each configured training transform per frame, in one process, on random frames."""
+    """Time the read and each configured training transform per frame.
+
+    Runs in one process, on random frames.
+
+    Args:
+        parquet: H5 frame index.
+        limit: Number of frames.
+        warmup_frames: Frames processed before the measurement.
+    """
     dataset = training_dataset(parquet)
     transforms = list(dataset._transforms)
     times = [0.0] * len(transforms)

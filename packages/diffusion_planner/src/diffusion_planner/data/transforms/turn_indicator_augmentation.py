@@ -9,9 +9,11 @@ from .base import Frame, FrameLike
 TURN_INDICATOR_DISABLED = 1
 TURN_INDICATOR_LEFT = 2
 TURN_INDICATOR_RIGHT = 3
-# The fewest last steps (two seconds at 10 Hz) the augmentation rewrites: an indicator that switched
-# less than two seconds ago is never shown as wrong, so the model does not learn to undo a switch at once.
 MIN_REWRITTEN_STEPS = 20
+"""The fewest last steps (two seconds at 10 Hz) the augmentation rewrites: an indicator
+that switched less than two seconds ago is never shown as wrong, so the model does not
+learn to undo a switch at once.
+"""
 
 
 class PlannerTurnIndicatorAugmentation:
@@ -23,12 +25,23 @@ class PlannerTurnIndicatorAugmentation:
     recent active indicator in its history, or left or right at random when there is
     none. The label stays the recorded next state, so the model learns to switch back
     from an indicator that has been wrong for up to three seconds.
+
+    Args:
+        probability: Probability of applying the augmentation.
     """
 
     def __init__(self, probability: float) -> None:
         self.probability = probability
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Randomly rewrite the last steps of the indicator history.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The augmented frame.
+        """
         output = dict(input_data)
         if np.random.random() >= self.probability:
             return output

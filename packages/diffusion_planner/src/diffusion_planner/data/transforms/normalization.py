@@ -23,7 +23,14 @@ class PlannerDataNormalizer:
     """Normalize continuous frame features before conversion to tensors, with the constants of `data/constant.py`."""
 
     def __call__(self, frame: FrameLike) -> Frame:
-        """Return a normalized shallow copy of one unbatched frame."""
+        """Return a normalized shallow copy of one unbatched frame.
+
+        Args:
+            frame: Planner frame.
+
+        Returns:
+            The normalized frame.
+        """
         normalized = dict(frame)
         if "ego_agent_future" in frame:
             normalized[EGO_FUTURE_TARGET_KEY] = self.normalize_ego_target(
@@ -58,27 +65,55 @@ class PlannerDataNormalizer:
 
     @staticmethod
     def normalize_ego_target(target: NDArray[np.float32]) -> NDArray[np.float32]:
-        """Ego future `(T, 4)` in metres to the ego target `(p - mean_t) / scale_t`."""
+        """Normalize the ego future to the ego target `(p - mean_t) / scale_t`.
+
+        Args:
+            target: Ego future `(T, 4)` in metres.
+
+        Returns:
+            The normalized target `(T, 4)`.
+        """
         normalized = (
             np.asarray(target, dtype=np.float32) - EGO_TARGET_MEAN
         ) / EGO_TARGET_SCALE
         return normalized.astype(np.float32, copy=False)
 
     def normalize_trajectory(self, trajectory: NDArray[Any]) -> NDArray[Any]:
-        """Normalize xy while preserving all remaining trajectory features."""
+        """Normalize xy while preserving all remaining trajectory features.
+
+        Args:
+            trajectory: Trajectory `(..., D)` starting with x, y, cos, sin.
+
+        Returns:
+            The normalized copy.
+        """
         result = np.array(trajectory, copy=True)
         result[..., :2] /= POSITION_SCALE
         return result
 
     def denormalize_trajectory(self, trajectory: NDArray[Any]) -> NDArray[Any]:
-        """Restore meter units and project trajectory yaw onto the unit circle."""
+        """Restore meter units and project trajectory yaw onto the unit circle.
+
+        Args:
+            trajectory: Trajectory `(..., D)` starting with x, y, cos, sin.
+
+        Returns:
+            The denormalized copy.
+        """
         result = np.array(trajectory, copy=True)
         result[..., :2] *= POSITION_SCALE
         return self.normalize_yaw_vector(result)
 
     @staticmethod
     def normalize_yaw_vector(trajectory: NDArray[Any]) -> NDArray[Any]:
-        """Project trajectory cos/sin pairs onto the unit circle."""
+        """Project trajectory cos/sin pairs onto the unit circle.
+
+        Args:
+            trajectory: Trajectory `(..., D)` starting with x, y, cos, sin.
+
+        Returns:
+            The projected copy.
+        """
         result = np.array(trajectory, copy=True)
         yaw = result[..., 2:4]
         norm = np.maximum(np.linalg.norm(yaw, axis=-1, keepdims=True), 1e-6)

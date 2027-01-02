@@ -13,7 +13,14 @@ from .schema import FRAME_KEY_NDIMS, REQUIRED_FRAME_KEYS
 
 
 def _to_numpy(value: Any) -> NDArray[np.generic]:
-    """Convert common array-like values without retaining gradient state."""
+    """Convert common array-like values without retaining gradient state.
+
+    Args:
+        value: Array-like value, such as a Torch tensor.
+
+    Returns:
+        The NumPy array.
+    """
     if hasattr(value, "detach"):
         value = value.detach()
     if hasattr(value, "cpu"):
@@ -36,6 +43,9 @@ class FrameData:
         Args:
             data: Model input and optional training-label arrays.
             batch_index: Batch item selected from arrays that include a batch axis.
+
+        Returns:
+            The frame view.
 
         Raises:
             KeyError: If a required visualization key is absent.
@@ -71,12 +81,26 @@ class FrameData:
         return self.arrays[key]
 
     def get(self, key: str) -> NDArray[np.generic] | None:
-        """Return an array if the frame contains it."""
+        """Return an array if the frame contains it.
+
+        Args:
+            key: Tensor key.
+
+        Returns:
+            The array, or None.
+        """
         return self.arrays.get(key)
 
     @staticmethod
     def valid_rows(array: NDArray[np.generic]) -> NDArray[np.bool_]:
-        """Return a mask for non-padding rows along the first axis."""
+        """Return a mask for non-padding rows along the first axis.
+
+        Args:
+            array: Array with one row per element.
+
+        Returns:
+            The mask `(N,)`.
+        """
         if array.ndim < 2:
             raise ValueError(
                 f"Expected an array with at least two dimensions, got {array.shape}"
@@ -86,7 +110,14 @@ class FrameData:
 
     @staticmethod
     def valid_steps(array: NDArray[np.generic]) -> NDArray[np.bool_]:
-        """Return a mask for valid pose steps using cos/sin as validity fields."""
+        """Return a mask for valid pose steps using cos/sin as validity fields.
+
+        Args:
+            array: Poses `(..., D)` starting with x, y, cos, sin.
+
+        Returns:
+            The mask `(...)`.
+        """
         if array.shape[-1] < 4:
             raise ValueError(
                 f"Expected pose data with at least four fields, got {array.shape}"

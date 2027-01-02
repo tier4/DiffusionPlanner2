@@ -35,7 +35,11 @@ from diffusion_planner.version import model_version
 
 @hydra.main(version_base=None, config_path="../../configs", config_name="train/train")
 def main(config: DictConfig) -> None:
-    """Train on one or more devices managed by Accelerate."""
+    """Train on one or more devices managed by Accelerate.
+
+    Args:
+        config: Hydra config.
+    """
     compile_enabled = bool(config.accelerator.compile)
     if config.accelerator.get("dataloader_dispatch_batches"):
         raise ValueError(

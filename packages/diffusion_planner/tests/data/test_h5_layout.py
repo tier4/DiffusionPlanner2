@@ -66,8 +66,10 @@ class ReadFrameTest(unittest.TestCase):
             self.assert_frame(per_tensor[index], index)
 
     def test_reads_a_zstd_compressed_shard(self) -> None:
-        # The converter writes zstd-compressed shards. This checks that their chunks
-        # decode; planner_dataset registers the zstd filter when it is imported.
+        """The chunks of zstd-compressed shards, as the converter writes them, decode.
+
+        planner_dataset registers the zstd filter when it is imported.
+        """
         layout = PackedLayout.from_arrays(FRAMES)
         with h5py.File(self.path, "w") as file:
             create_packed_dataset(
@@ -151,7 +153,7 @@ class ReadFrameTest(unittest.TestCase):
             read_frame(file, 0)
 
     def test_a_frame_index_outside_the_shard_names_the_file(self) -> None:
-        # A negative index is an error, not a count from the end.
+        """A negative index is an error, not a count from the end."""
         for write in (write_packed, write_per_tensor):
             write(self.path)
             for frame_index in (2, -1):

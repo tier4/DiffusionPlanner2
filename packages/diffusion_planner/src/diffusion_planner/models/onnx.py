@@ -47,7 +47,11 @@ SAMPLING_TIME_EPSILON = 1e-5
 
 
 class DiffusionPlannerOnnxWrapper(nn.Module):
-    """Expose fixed 10-step Heun sampling as one ONNX graph."""
+    """Expose fixed 10-step Heun sampling as one ONNX graph.
+
+    Args:
+        planner: Planner to sample from.
+    """
 
     def __init__(self, planner: DiffusionPlanner) -> None:
         super().__init__()
@@ -73,7 +77,32 @@ class DiffusionPlannerOnnxWrapper(nn.Module):
         ego_shape: torch.Tensor,
         turn_indicators: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Generate trajectories and turn-indicator logits."""
+        """Generate trajectories and turn-indicator logits.
+
+        The inputs are normalized; docs/h5_dataset_schema.md gives the layouts.
+
+        Args:
+            initial_noise: Initial flow state `(B, A, T, 4)`.
+            ego_agent_past: Ego history.
+            neighbor_agents_past: Neighbor pose histories.
+            agent_shape: Neighbor widths and lengths.
+            agent_label: Neighbor classes, one-hot.
+            lanes: Lane boundary points.
+            lane_types: Lane boundary types, one-hot.
+            lanes_speed_limit: Lane speed limits.
+            lane_traffic_light_past: Past traffic-light states of the lanes.
+            lane_traffic_light_future: Future traffic-light states of the lanes.
+            route_waypoints: Route waypoints.
+            intersection_area: Intersection polygons.
+            stop_lines: Stop lines.
+            road_borders: Road border polylines.
+            goal_pose: Goal pose.
+            ego_shape: Ego dimensions.
+            turn_indicators: Turn-indicator history.
+
+        Returns:
+            The trajectories `(B, A, T, 4)` and the turn-indicator logits `(B, 3)`.
+        """
         input_data: dict[str, torch.Tensor] = dict(
             zip(
                 PLANNER_INPUT_NAMES,
@@ -112,6 +141,8 @@ TRAJECTORY_COMPONENTS = ("x", "y", "cos_yaw", "sin_yaw")
 
 
 class ValidationResult(TypedDict):
+    """Result of comparing an ONNX model with PyTorch."""
+
     onnx_path: str
     comparisons: list[dict[str, object]]
     error: str | None
@@ -120,7 +151,15 @@ class ValidationResult(TypedDict):
 def _load_validation_inputs(
     frame_path: Path, *, batch_size: int = 2
 ) -> tuple[torch.Tensor, ...]:
-    """Load the validation frame and replicate it along the batch axis."""
+    """Load the validation frame and replicate it along the batch axis.
+
+    Args:
+        frame_path: The npz file of the frame.
+        batch_size: Batch size of the tensors.
+
+    Returns:
+        The tensors in `PLANNER_INPUT_NAMES` order.
+    """
     with np.load(frame_path) as fixture:
         missing = set(PLANNER_INPUT_NAMES).difference(fixture.files)
         if missing:
@@ -147,7 +186,15 @@ def _load_validation_inputs(
 def _make_onnx_inputs(
     *, batch_size: int = 2, seed: int = 0
 ) -> tuple[torch.Tensor, ...]:
-    """Create every export input randomly from the canonical shape definitions."""
+    """Create every export input randomly from the canonical shape definitions.
+
+    Args:
+        batch_size: Batch size of the tensors.
+        seed: Seed of the random tensors.
+
+    Returns:
+        The noise, then the tensors in `PLANNER_INPUT_NAMES` order.
+    """
     generator = torch.Generator().manual_seed(seed)
     initial_noise = torch.randn(
         batch_size,
@@ -166,7 +213,15 @@ def _make_onnx_inputs(
 def _make_validation_inputs(
     planner_inputs: tuple[torch.Tensor, ...], *, seed: int = 1
 ) -> tuple[torch.Tensor, ...]:
-    """Combine the real validation frame with deterministic random noise."""
+    """Combine the real validation frame with deterministic random noise.
+
+    Args:
+        planner_inputs: Tensors in `PLANNER_INPUT_NAMES` order.
+        seed: Seed of the random tensors.
+
+    Returns:
+        The noise, then the planner inputs.
+    """
     batch_size = planner_inputs[0].shape[0]
     generator = torch.Generator().manual_seed(seed)
     initial_noise = torch.randn(
@@ -187,6 +242,16 @@ def _export(
     output_names: tuple[str, ...],
     opset_version: int,
 ) -> None:
+    """Export a module to ONNX with a dynamic batch axis.
+
+    Args:
+        model: Module to export.
+        inputs: Example inputs.
+        path: Path of the ONNX model.
+        input_names: Names of the graph inputs.
+        output_names: Names of the graph outputs.
+        opset_version: ONNX opset version.
+    """
     torch.onnx.export(
         model,
         inputs,
@@ -203,6 +268,15 @@ def _export(
 
 
 def _ort_outputs(path: Path, inputs: dict[str, torch.Tensor]) -> list[np.ndarray]:
+    """Run an ONNX model on the CPU without graph optimizations.
+
+    Args:
+        path: Path of the ONNX model.
+        inputs: Input tensors by name.
+
+    Returns:
+        The model outputs.
+    """
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     session = ort.InferenceSession(
@@ -222,7 +296,18 @@ def _validate(
     expected: tuple[torch.Tensor, ...],
     output_names: tuple[str, ...],
 ) -> ValidationResult:
-    """Report absolute ONNX/PyTorch differences for every output and batch size."""
+    """Report absolute ONNX/PyTorch differences for every output and batch size.
+
+    Args:
+        path: Path of the ONNX model.
+        input_names: Names of the graph inputs.
+        inputs: Input tensors, with a batch of 2.
+        expected: PyTorch outputs for the inputs.
+        output_names: Names of the graph outputs.
+
+    Returns:
+        The differences.
+    """
     comparisons: list[dict[str, object]] = []
     for batch_size in (1, 2):
         batch_inputs = tuple(value[:batch_size] for value in inputs)
@@ -271,7 +356,15 @@ def _validate(
 
 
 def validate_planner_onnx(model: DiffusionPlanner, path: Path) -> ValidationResult:
-    """Return ONNX/PyTorch comparisons on the packaged frame."""
+    """Compare an exported planner with PyTorch on the packaged frame.
+
+    Args:
+        model: Planner the model was exported from.
+        path: Path of the ONNX model.
+
+    Returns:
+        The comparison result.
+    """
     fastpath_enabled = torch.backends.mha.get_fastpath_enabled()
     was_training = model.training
     torch.backends.mha.set_fastpath_enabled(False)
@@ -309,7 +402,17 @@ def export_checkpoint_onnx(
     opset_version: int,
     metadata: Mapping[str, Any],
 ) -> Path:
-    """Export a planner to the requested ONNX path and return it."""
+    """Export a planner to ONNX.
+
+    Args:
+        model: Planner to export.
+        output_path: ONNX file to write.
+        opset_version: ONNX opset version.
+        metadata: Written to metadata.json next to the model.
+
+    Returns:
+        Path of the exported model.
+    """
     output_path = output_path.expanduser().resolve()
     # The fast path is an inference-only kernel that the exporter cannot trace; it is
     # restored afterwards because training may call this between steps.
