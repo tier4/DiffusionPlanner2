@@ -65,16 +65,9 @@ The row concatenates the flattened tensors in the order and with the per-frame s
 of the `packed_frame_layout` attribute (keys sorted by name); `row_size` is the sum of
 their sizes. `diffusion_planner.data.h5_layout.PackedLayout` packs and unpacks rows.
 
-Shards written before the packed layout store one dataset per tensor below a
-`frames/` group instead, each chunked `(1, *per_frame_shape)`. They hold the same
-tensors and still load through `read_frame`, but not for training. The packed layout
-reads a frame with about half the CPU time and several times faster from a cold page
-cache.
-
 Read a frame with `diffusion_planner.data.h5_layout.read_frame(file, frame_index,
-keys=...)`: it handles both layouts, checks the shard against its layout, and names
-the file in every error. Training
-(`PlannerDataset`) reads only packed shards with the default filters (shuffle + zstd),
+keys=...)`: it checks the shard against its layout and names the file in every error.
+Training (`PlannerDataset`) reads only shards with the default filters (shuffle + zstd),
 straight from their compressed chunks (`h5_layout.TrimmedFrameReader`), which returns
 the tensors of `read_frame` without each slot group's unused trailing slots; it
 rejects any other shard.
@@ -199,23 +192,5 @@ Each Parquet row addresses exactly one H5 frame.
 
 ## Compatibility
 
-Format version 7 stores the `lanes` points as the left and right boundary points
-instead of the centerline and the boundary offsets, and replaces the route lanelet
-tensors (`route_lanes`, `route_lane_types`, `route_lanes_speed_limit`,
-`route_traffic_light_past`, `route_traffic_light_future`) with `route_waypoints`. The
-training dataset only reads version 7 shards.
-
-Format version 6 appends `wheel_base` to `ego_shape` and inserts `steering_tire_angle`
-before `yaw_rate` in `ego_agent_past` and `ego_agent_future`. These change the tensor
-shapes, so the training dataset only reads version 6 shards; regenerate older shards
-with `overwrite=true`.
-
-Format version 5 adds the ego pose (`x`, `y`, `z`, `qx`, `qy`, `qz`, `qw`) to
-`metadata/` and the `pose_frame_id` attribute; the frame tensors are unchanged. The
-training dataset therefore reads both version 4 and version 5 shards.
-Building a Parquet index with `resume=true` needs the pose, so it only reuses version 5
-shards; regenerate version 4 shards with `overwrite=true` to index them.
-
-Format version 3 is incompatible with version 2 because lane geometry and boundary
-types are stored in separate tensors. Such shards must be regenerated with
+Only format version 7 is supported. Regenerate shards of any other version with
 `overwrite=true`.

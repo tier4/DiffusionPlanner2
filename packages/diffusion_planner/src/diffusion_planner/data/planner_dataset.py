@@ -167,8 +167,8 @@ class PlannerDataset(Dataset[dict[str, torch.Tensor]]):
             if not isinstance(num_frames, (int, np.integer)):
                 raise ValueError(f"H5 'num_frames' must be an integer: {path}")
             layout = packed_layout(file)
-            chunks = None if layout is None else packed_chunks(file)
-        if layout is None or chunks is None:
+            chunks = packed_chunks(file)
+        if chunks is None:
             raise ValueError(
                 f"H5 shard is not packed as one shuffled, zstd-compressed float32 "
                 f"chunk per frame (write it with create_h5_dataset.py, compression: zstd): {path}"

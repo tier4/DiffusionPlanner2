@@ -456,24 +456,15 @@ def read_existing_h5(path: Path) -> dict[str, Any]:
         metadata_object = file["metadata"]
         if not isinstance(metadata_object, h5py.Group):
             raise ValueError(f"H5 metadata must be a group: {path}")
-        # Shards written before the packed layout are reused as they are.
-        if packed_layout(file) is not None:
-            frame_datasets = {PACKED_DATASET: file[PACKED_DATASET]}
-        elif isinstance(file.get("frames"), h5py.Group):
-            frame_datasets = dict(file["frames"].items())
-        else:
-            raise ValueError(f"missing frame tensors: {path}")
-
-        frame_lengths: set[int] = set()
-        for key, values in frame_datasets.items():
-            if not isinstance(values, h5py.Dataset):
-                raise ValueError(f"H5 {key} must be a dataset: {path}")
-            if values.chunks is None or values.chunks[0] != 1:
-                raise ValueError(
-                    f"H5 {key} is not chunked per frame: {path}; "
-                    "regenerate with overwrite=true"
-                )
-            frame_lengths.add(len(values))
+        packed_layout(file)
+        frames = file[PACKED_DATASET]
+        if not isinstance(frames, h5py.Dataset):
+            raise ValueError(f"H5 {PACKED_DATASET} must be a dataset: {path}")
+        if frames.chunks is None or frames.chunks[0] != 1:
+            raise ValueError(
+                f"H5 {PACKED_DATASET} is not chunked per frame: {path}; "
+                "regenerate with overwrite=true"
+            )
 
         metadata: dict[str, np.ndarray] = {}
         metadata_lengths: set[int] = set()
@@ -482,7 +473,7 @@ def read_existing_h5(path: Path) -> dict[str, Any]:
                 raise ValueError(f"H5 metadata/{key} must be a dataset: {path}")
             metadata[key] = np.asarray(values[...])
             metadata_lengths.add(len(values))
-        if frame_lengths != {num_frames} or metadata_lengths != {num_frames}:
+        if len(frames) != num_frames or metadata_lengths != {num_frames}:
             raise ValueError(f"inconsistent first dimensions in {path}")
         pose_frame_id = file.attrs.get("pose_frame_id", "")
         if isinstance(pose_frame_id, bytes):

@@ -1,13 +1,9 @@
 """Packed H5 frame layout: every tensor of a frame in one float32 row (one HDF5 chunk).
 
-Reading a frame from one chunk instead of one chunk per tensor halves the read CPU and
-makes cold reads several times faster. Shards written per tensor (a `frames/` group
-with one dataset per key) still load through `read_frame`.
-
-`read_frame` is the entry point for tools outside this package, so that they read both
-layouts the same way and fail with the path. Training (`PlannerDataset`) reads only
-packed, shuffled, zstd-compressed shards, through `TrimmedFrameReader`, which returns
-the tensors of `read_frame` without each slot group's unused trailing slots.
+`read_frame` is the entry point for tools outside this package. Training
+(`PlannerDataset`) reads only shuffled, zstd-compressed shards, through
+`TrimmedFrameReader`, which returns the tensors of `read_frame` without each slot group's
+unused trailing slots.
 """
 
 from __future__ import annotations
@@ -151,20 +147,20 @@ class PackedLayout:
         }
 
 
-def packed_layout(file: h5py.File) -> PackedLayout | None:
-    """The packed layout of a shard, or None for a shard written per tensor.
+def packed_layout(file: h5py.File) -> PackedLayout:
+    """Read the packed layout of a shard.
 
-    ValueError, naming the file, when `frames_packed` exists but its layout attribute
-    is missing or not a layout, so that a half-written shard is reported, not crashed on.
+    ValueError, naming the file, when the shard has no `frames_packed` or its layout
+    attribute is missing or not a layout.
 
     Args:
         file: Open H5 shard.
 
     Returns:
-        The layout, or None for a per-tensor shard.
+        The layout.
     """
     if PACKED_DATASET not in file:
-        return None
+        raise ValueError(f"H5 has no '{PACKED_DATASET}': {file.filename}")
     text = file.attrs.get(PACKED_LAYOUT_ATTR)
     if text is None:
         raise ValueError(
@@ -189,12 +185,9 @@ def read_frame(
     *,
     keys: Iterable[str] | None = None,
 ) -> dict[str, NDArray[Any]]:
-    """The tensors of one frame, from a packed shard (one chunk per frame) or a shard
-    written per tensor (one chunk per tensor and frame).
+    """Read the tensors of one frame.
 
-    `layout` is the shard's `packed_layout`, for a caller that keeps it across frames;
-    it is read from the file otherwise. `keys` limits the result to those tensors (a
-    per-tensor shard then reads only them). Every error names the file.
+    Every error names the file.
 
     Args:
         file: Open H5 shard.
@@ -207,55 +200,28 @@ def read_frame(
     """
     if layout is None:
         layout = packed_layout(file)
-    wanted = None if keys is None else tuple(keys)
-    if layout is not None:
-        packed = file[PACKED_DATASET]
-        if not isinstance(packed, h5py.Dataset):
-            raise ValueError(
-                f"H5 '{PACKED_DATASET}' must be a dataset: {file.filename}"
-            )
-        if not 0 <= frame_index < packed.shape[0]:
-            raise IndexError(
-                f"frame_index {frame_index} is outside {file.filename} with "
-                f"{packed.shape[0]} frames"
-            )
-        row = np.asarray(packed[frame_index])
-        if row.shape != (layout.row_size,):
-            raise ValueError(
-                f"H5 '{PACKED_DATASET}' row has shape {row.shape}, the layout needs "
-                f"({layout.row_size},): {file.filename}"
-            )
-        if wanted is not None:
-            missing = [key for key in wanted if key not in layout.keys]
-            if missing:
-                raise ValueError(f"H5 frame has no {missing}: {file.filename}")
-        frame_arrays = layout.unpack(row)
-        if wanted is None:
-            return frame_arrays
-        return {key: frame_arrays[key] for key in wanted}
-    if "frames" not in file:
-        raise ValueError(
-            f"H5 has neither '{PACKED_DATASET}' nor 'frames': {file.filename}"
+    packed = file[PACKED_DATASET]
+    if not isinstance(packed, h5py.Dataset):
+        raise ValueError(f"H5 '{PACKED_DATASET}' must be a dataset: {file.filename}")
+    if not 0 <= frame_index < packed.shape[0]:
+        raise IndexError(
+            f"frame_index {frame_index} is outside {file.filename} with "
+            f"{packed.shape[0]} frames"
         )
-    frames = file["frames"]
-    if not isinstance(frames, h5py.Group):
-        raise ValueError(f"H5 'frames' must be a group: {file.filename}")
-    if wanted is not None:
-        missing = [key for key in wanted if key not in frames]
-        if missing:
-            raise ValueError(f"H5 frame has no {missing}: {file.filename}")
-    frame_arrays: dict[str, NDArray[Any]] = {}
-    for key in wanted if wanted is not None else (str(k) for k in frames):
-        dataset = frames[key]
-        if not isinstance(dataset, h5py.Dataset):
-            raise ValueError(f"H5 'frames/{key}' must be a dataset: {file.filename}")
-        if not 0 <= frame_index < dataset.shape[0]:
-            raise IndexError(
-                f"frame_index {frame_index} is outside {file.filename} with "
-                f"{dataset.shape[0]} frames of 'frames/{key}'"
-            )
-        frame_arrays[key] = np.asarray(dataset[frame_index])
-    return frame_arrays
+    row = np.asarray(packed[frame_index])
+    if row.shape != (layout.row_size,):
+        raise ValueError(
+            f"H5 '{PACKED_DATASET}' row has shape {row.shape}, the layout needs "
+            f"({layout.row_size},): {file.filename}"
+        )
+    frame_arrays = layout.unpack(row)
+    if keys is None:
+        return frame_arrays
+    wanted = tuple(keys)
+    missing = [key for key in wanted if key not in frame_arrays]
+    if missing:
+        raise ValueError(f"H5 frame has no {missing}: {file.filename}")
+    return {key: frame_arrays[key] for key in wanted}
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,4 @@
-"""read_frame reads both shard layouts the same way and names the file in every error."""
+"""read_frame reads packed shards and names the file in every error."""
 
 from __future__ import annotations
 
@@ -34,12 +34,6 @@ def write_packed(path: Path) -> PackedLayout:
     return layout
 
 
-def write_per_tensor(path: Path) -> None:
-    with h5py.File(path, "w") as file:
-        for key, values in FRAMES.items():
-            file.create_dataset(f"frames/{key}", data=values)
-
-
 class ReadFrameTest(unittest.TestCase):
     def setUp(self) -> None:
         self._directory = tempfile.TemporaryDirectory()
@@ -53,17 +47,11 @@ class ReadFrameTest(unittest.TestCase):
         for key, values in FRAMES.items():
             np.testing.assert_array_equal(frame[key], values[index])
 
-    def test_reads_both_layouts_alike(self) -> None:
+    def test_reads_every_frame(self) -> None:
         write_packed(self.path)
         with h5py.File(self.path) as file:
-            packed = [read_frame(file, i) for i in range(2)]
-        write_per_tensor(self.path)
-        with h5py.File(self.path) as file:
-            self.assertIsNone(packed_layout(file))
-            per_tensor = [read_frame(file, i) for i in range(2)]
-        for index in range(2):
-            self.assert_frame(packed[index], index)
-            self.assert_frame(per_tensor[index], index)
+            for index in range(2):
+                self.assert_frame(read_frame(file, index), index)
 
     def test_reads_a_zstd_compressed_shard(self) -> None:
         """The chunks of zstd-compressed shards, as the converter writes them, decode.
@@ -85,18 +73,13 @@ class ReadFrameTest(unittest.TestCase):
             self.assert_frame(read_frame(file, 1, layout), 1)
 
     def test_keys_limit_the_result_and_must_exist(self) -> None:
-        for write in (write_packed, write_per_tensor):
-            write(self.path)
-            with h5py.File(self.path) as file:
-                frame = read_frame(file, 0, keys=("ego_shape",))
-                self.assertEqual(list(frame), ["ego_shape"])
-                np.testing.assert_array_equal(
-                    frame["ego_shape"], FRAMES["ego_shape"][0]
-                )
-                with self.assertRaisesRegex(
-                    ValueError, r"no \['lanes'\]: .*frames\.h5"
-                ):
-                    read_frame(file, 0, keys=("lanes",))
+        write_packed(self.path)
+        with h5py.File(self.path) as file:
+            frame = read_frame(file, 0, keys=("ego_shape",))
+            self.assertEqual(list(frame), ["ego_shape"])
+            np.testing.assert_array_equal(frame["ego_shape"], FRAMES["ego_shape"][0])
+            with self.assertRaisesRegex(ValueError, r"no \['lanes'\]: .*frames\.h5"):
+                read_frame(file, 0, keys=("lanes",))
 
     def test_a_missing_layout_attribute_names_the_file(self) -> None:
         write_packed(self.path)
@@ -154,35 +137,23 @@ class ReadFrameTest(unittest.TestCase):
 
     def test_a_frame_index_outside_the_shard_names_the_file(self) -> None:
         """A negative index is an error, not a count from the end."""
-        for write in (write_packed, write_per_tensor):
-            write(self.path)
-            for frame_index in (2, -1):
-                with (
-                    self.subTest(write=write.__name__, frame_index=frame_index),
-                    h5py.File(self.path) as file,
-                    self.assertRaisesRegex(
-                        IndexError, f"frame_index {frame_index} is outside .*frames.h5"
-                    ),
-                ):
-                    read_frame(file, frame_index)
+        write_packed(self.path)
+        for frame_index in (2, -1):
+            with (
+                self.subTest(frame_index=frame_index),
+                h5py.File(self.path) as file,
+                self.assertRaisesRegex(
+                    IndexError, f"frame_index {frame_index} is outside .*frames.h5"
+                ),
+            ):
+                read_frame(file, frame_index)
 
-    def test_a_shard_with_neither_layout_names_the_file(self) -> None:
+    def test_a_shard_without_frames_names_the_file(self) -> None:
         with h5py.File(self.path, "w") as file:
             file.create_group("metadata")
         with (
             h5py.File(self.path) as file,
-            self.assertRaisesRegex(ValueError, "neither 'frames_packed' nor 'frames'"),
-        ):
-            read_frame(file, 0)
-
-    def test_a_per_tensor_group_that_is_not_a_dataset_names_the_file(self) -> None:
-        write_per_tensor(self.path)
-        with h5py.File(self.path, "a") as file:
-            del file["frames/ego_shape"]
-            file.create_group("frames/ego_shape")
-        with (
-            h5py.File(self.path) as file,
-            self.assertRaisesRegex(ValueError, "'frames/ego_shape' must be a dataset"),
+            self.assertRaisesRegex(ValueError, "no 'frames_packed': .*frames.h5"),
         ):
             read_frame(file, 0)
 
