@@ -291,8 +291,6 @@ class TrajectoryDecoder(nn.Module):
         Returns:
             Predicted clean ego target `(B, T, 4)`.
         """
-        # The scene is centered on the current ego pose, so it is always the origin and
-        # carries no information.
         features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
         if isinstance(scene, FrameMemory):

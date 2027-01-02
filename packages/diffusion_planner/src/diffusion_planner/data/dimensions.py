@@ -25,7 +25,7 @@ NUM_ROAD_BORDERS = 30
 
 TRAJECTORY_DIM = 4
 LANE_GEOMETRY_DIM = 4
-"""Lane points: left boundary x, y and right boundary x, y (no centerline)."""
+"""Lane points: left boundary x, y and right boundary x, y."""
 
 ROUTE_WAYPOINT_DIM = 4
 """Route waypoint: x, y, cos, sin of the route direction; all zero beyond the end of the

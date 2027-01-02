@@ -449,7 +449,7 @@ class NeighborAgentEncoderTest(unittest.TestCase):
 
 
 class LaneEncoderTest(unittest.TestCase):
-    """Lane encoders consume the separated format-version-3 schema."""
+    """Lane encoders consume separate geometry and type tensors."""
 
     def setUp(self) -> None:
         self.encoder = LaneEncoder(

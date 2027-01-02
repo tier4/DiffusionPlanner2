@@ -18,7 +18,7 @@ namespace autoware::ml_planner::data {
 using FrameData = preprocess::TensorMap;
 using FrameDataResult = preprocess::TensorMapResult;
 
-/** Schema-v5 metadata shared by whole-bag and selected-frame exports. */
+/** Metadata shared by whole-bag and selected-frame exports. */
 struct BagFrameMetadata {
   int64_t frame_time_ns;
   double x;

@@ -13,12 +13,7 @@ DATASET_FORMAT_NAME = "diffusion_planner_frame_dataset"
 
 DATASET_FORMAT_VERSION = 7
 SUPPORTED_DATASET_FORMAT_VERSIONS = frozenset({7})
-"""Version 6 adds the wheel base to ego_shape and the steering angle to the ego states,
-which changes their shapes, so older shards do not load. Version 7 stores the lane
-points as the left and right boundary points (4 values) instead of the centerline and
-the boundary offsets (6 values), and the route as route_waypoints instead of the route
-lanelet tensors.
-"""
+"""H5 dataset format versions that training reads."""
 
 MODEL_MAJOR_VERSION = 7
 """Model interface version.

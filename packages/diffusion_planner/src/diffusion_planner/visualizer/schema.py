@@ -54,7 +54,7 @@ class AgentLabelIndex(IntEnum):
 
 
 class LaneIndex(IntEnum):
-    """Indices in lane point tensors (left and right boundary points, no centerline)."""
+    """Indices in lane point tensors (left and right boundary points)."""
 
     LEFT_X = 0
     LEFT_Y = 1

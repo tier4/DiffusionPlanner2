@@ -95,7 +95,7 @@ BagFrameReader::BagFrameReader(
   // Collect all route messages once (rare, usually one per bag).
   // Routes are keyed by bag receive time, not header.stamp: recorded routes
   // are sometimes re-published with a stale header.stamp (e.g. from the
-  // previous day), which made route_at pick a route that was not active yet.
+  // previous day).
   {
     rosbag2_cpp::Reader route_reader;
     route_reader.open(bag_path_);

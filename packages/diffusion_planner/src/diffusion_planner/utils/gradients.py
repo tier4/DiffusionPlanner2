@@ -1,4 +1,4 @@
-"""Data-parallel gradient averaging in one flat buffer, without DDP's per-parameter work in the backward pass."""
+"""Data-parallel gradient averaging in one flat buffer."""
 
 from __future__ import annotations
 
@@ -13,8 +13,7 @@ class FlatGradients:
     """The parameter gradients as fixed views into one flat buffer.
 
     The CUDA-graph optimizer needs the fixed views. The buffer is averaged across the
-    data-parallel ranks with one copy and one all-reduce after the backward pass instead
-    of DDP's per-parameter accumulation.
+    data-parallel ranks with one copy and one all-reduce after the backward pass.
 
     Args:
         parameters: Parameters; those without gradients are skipped.
@@ -48,7 +47,7 @@ class FlatGradients:
             parameter.grad = None
 
     def reduce(self) -> None:
-        """Move the gradients into the buffer (zeros for a parameter this rank's backward pass left without one, as DDP's bucket views hold), average them across ranks and point each `.grad` at its view."""
+        """Move the gradients into the buffer (zeros for a parameter this rank's backward pass left without one), average them across ranks and point each `.grad` at its view."""
         views, grads, missing = [], [], []
         for parameter, view in zip(self.parameters, self.views, strict=True):
             if parameter.grad is None:
@@ -83,7 +82,7 @@ class FlatGradients:
 
 
 def broadcast_parameters(module: nn.Module) -> None:
-    """Copy rank 0's parameters and buffers to every rank, as DDP does on wrapping.
+    """Copy rank 0's parameters and buffers to every rank.
 
     Args:
         module: Module to synchronize.

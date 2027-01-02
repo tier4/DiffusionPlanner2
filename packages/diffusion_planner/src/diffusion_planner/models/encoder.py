@@ -629,7 +629,7 @@ class RouteWaypointEncoder(nn.Module):
 
     With `group` 1 every point is one token. With a larger `group`, that many consecutive points
     form one token, encoded as a short polyline like a lane, so the route takes fewer tokens in
-    the scene fusion while the points themselves stay the same.
+    the scene fusion.
 
     Args:
         hidden_dim: Size of the tokens.
