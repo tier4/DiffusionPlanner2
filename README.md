@@ -141,3 +141,12 @@ uv run --package diffusion-planner python scripts/export/export_onnx.py \
 The exporter validates the generated ONNX models with ONNX Runtime. For ROS 2 node
 parameters, topics, model compatibility, and launch instructions, see
 `ros2_ws/src/deps/autoware_universe/planning/autoware_ml_planner/README.md`.
+
+## Documentation
+
+Build the API reference and the pages in `docs/` into `site/`, or serve them locally:
+
+```bash
+uv run --only-group docs mkdocs build --strict
+uv run --only-group docs mkdocs serve
+```

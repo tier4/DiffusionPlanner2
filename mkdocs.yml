@@ -1,0 +1,31 @@
+site_name: Diffusion Planner 2
+repo_url: https://github.com/tier4/DiffusionPlanner2
+theme:
+  name: material
+  features:
+    - navigation.indexes
+nav:
+  - Home: index.md
+  - H5 dataset schema: h5_dataset_schema.md
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+plugins:
+  - search
+  - api-autonav:
+      modules:
+        - packages/diffusion_planner/src/diffusion_planner
+        - packages/diffusion_planner_adapter/python/diffusion_planner_adapter
+  - mkdocstrings:
+      handlers:
+        python:
+          paths:
+            - packages/diffusion_planner/src
+            - packages/diffusion_planner_adapter/python
+          options:
+            docstring_style: google
+            show_root_heading: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true

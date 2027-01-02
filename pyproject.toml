@@ -22,6 +22,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.16.1",
 ]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-api-autonav>=0.4.0",
+    "mkdocs-material>=9.8.3",
+    "mkdocstrings[python]>=1.0.8",
+    "ruff>=0.16.1",
+]
 
 [tool.uv]
 package = false
