@@ -28,7 +28,16 @@ def compute_turn_indicator_loss(
     batch: dict[str, torch.Tensor],
     transition_weight: float = 5.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return weighted loss, correct count, and valid-label count."""
+    """Compute the turn-indicator loss and metrics.
+
+    Args:
+        logits: Next-state logits `(B, 3)`.
+        batch: Batch with the indicator history and future.
+        transition_weight: Weight of samples whose indicator changes.
+
+    Returns:
+        The weighted loss, the correct count and the valid-label count.
+    """
     target = batch["turn_indicators_future"][:, 0].to(torch.long)
     current = batch["turn_indicators"][:, -1].to(torch.long)
     valid = (target >= 1) & (target <= 3)
@@ -52,7 +61,17 @@ def trajectory_huber_loss(
     time: torch.Tensor,
     time_epsilon: float,
 ) -> torch.Tensor:
-    """Elementwise Huber loss `(B, T, 4)` of the flow velocity error of the normalized ego target."""
+    """Huber loss of the flow velocity error of the normalized ego target.
+
+    Args:
+        x_prediction: Predicted target `(B, T, 4)`.
+        target: Normalized ego target `(B, T, 4)`.
+        time: Flow times `(B,)`.
+        time_epsilon: Lower bound of `1 - time` in the velocity error.
+
+    Returns:
+        The elementwise loss `(B, T, 4)`.
+    """
     error = x0_velocity_error(x_prediction - target, time, time_epsilon)
     return F.huber_loss(error, torch.zeros_like(error), reduction="none")
 
@@ -68,7 +87,22 @@ def compute_diffusion_planner_loss(
     turn_indicator_loss_weight: float = 1.0,
     turn_indicator_transition_loss_weight: float = 5.0,
 ) -> DiffusionPlannerLoss:
-    """Compute the ego trajectory loss and turn-indicator metrics on a packed batch (see `diffusion_planner.data.packing`)."""
+    """Compute the ego trajectory loss and turn-indicator metrics on a packed batch.
+
+    Args:
+        model: Planner to train.
+        input_data: Collated batch (see `diffusion_planner.data.packing`).
+        time_mean: Mean of the flow time before the sigmoid transform.
+        time_std: Standard deviation of the flow time before the sigmoid transform.
+        time_epsilon: Lower bound of `1 - time` in the velocity error.
+        noise_scale: Standard deviation of the initial noise.
+        turn_indicator_loss_weight: Weight of the turn-indicator loss.
+        turn_indicator_transition_loss_weight: Weight of samples whose indicator
+            changes.
+
+    Returns:
+        The losses and turn-indicator counts.
+    """
     target = input_data[EGO_FUTURE_TARGET_KEY]
     turn_indicator_logits: list[torch.Tensor] = []
 

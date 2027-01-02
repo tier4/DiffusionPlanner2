@@ -21,6 +21,15 @@ class TurnIndicatorDecoder(nn.Module):
     The indicator history (one report per 0.1 s, the last one current) is one-hot
     encoded step by step and mixed with per-position weights, so the encoder sees
     when each state held: how long the indicator has been on, and when it went off.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        dropout: Dropout probability.
+        depth: Number of decoder blocks.
+        trajectory_encoder_depth: Number of mixer blocks of the trajectory encoder.
+        trajectory_mixer_hidden_dim: Width of the mixer blocks of the trajectory
+            encoder.
     """
 
     def __init__(
@@ -78,7 +87,6 @@ class TurnIndicatorDecoder(nn.Module):
         Returns:
             Next-state logits with shape ``(B, 3)``.
         """
-
         reads = None
         if isinstance(scene, FrameMemory):
             heads = self.trajectory_scene_attention.num_heads
@@ -109,7 +117,15 @@ class TurnIndicatorDecoder(nn.Module):
 
 
 class TurnIndicatorBlock(nn.Module):
-    """One pre-norm step of the turn-indicator query: attention to the scene, then an MLP."""
+    """One pre-norm step of the turn-indicator query.
+
+    The query attends to the scene, then passes an MLP.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        dropout: Dropout probability.
+    """
 
     def __init__(self, hidden_dim: int, num_heads: int, dropout: float) -> None:
         super().__init__()
@@ -130,5 +146,14 @@ class TurnIndicatorBlock(nn.Module):
         token: torch.Tensor,
         attend: Callable[[nn.MultiheadAttention, torch.Tensor], torch.Tensor],
     ) -> torch.Tensor:
+        """Update the query token.
+
+        Args:
+            token: Query token.
+            attend: Applies an attention module to a query over the scene.
+
+        Returns:
+            The updated token.
+        """
         token = token + attend(self.cross_attention, self.attention_norm(token))
         return token + self.mlp(self.mlp_norm(token))

@@ -18,7 +18,11 @@ from .packed_attention import FrameMemory, query_attention
 
 
 class SinusoidalTimeEmbedding(nn.Module):
-    """Embed scalar flow times with sinusoidal features and an MLP."""
+    """Embed scalar flow times with sinusoidal features and an MLP.
+
+    Args:
+        hidden_dim: Size of the tokens.
+    """
 
     def __init__(self, hidden_dim: int) -> None:
         super().__init__()
@@ -31,7 +35,14 @@ class SinusoidalTimeEmbedding(nn.Module):
         )
 
     def forward(self, time: torch.Tensor) -> torch.Tensor:
-        """Encode flow times `(B,)` or `(B, 1)` into `(B, H)`."""
+        """Encode flow times.
+
+        Args:
+            time: Flow times `(B,)` or `(B, 1)`.
+
+        Returns:
+            Time features `(B, H)`.
+        """
         time = time.reshape(-1)
         half_dim = self.frequency_dim // 2
         frequencies = torch.exp(
@@ -47,7 +58,11 @@ class SinusoidalTimeEmbedding(nn.Module):
 
 
 class AdaptiveLayerNorm(nn.Module):
-    """Apply LayerNorm modulated by a flow-time embedding."""
+    """Apply LayerNorm modulated by a flow-time embedding.
+
+    Args:
+        hidden_dim: Size of the tokens.
+    """
 
     def __init__(self, hidden_dim: int) -> None:
         super().__init__()
@@ -57,7 +72,15 @@ class AdaptiveLayerNorm(nn.Module):
         nn.init.zeros_(self.modulation.bias)
 
     def forward(self, values: torch.Tensor, modulation: torch.Tensor) -> torch.Tensor:
-        """Modulate values `(..., H)` with this layer's `modulations` `(B, 2 H)`."""
+        """Normalize values and modulate them.
+
+        Args:
+            values: Values `(..., H)`.
+            modulation: This layer's `modulations` `(B, 2 H)`.
+
+        Returns:
+            The modulated values `(..., H)`.
+        """
         scale, shift = modulation.chunk(2, dim=-1)
         while scale.ndim < values.ndim:
             scale = scale.unsqueeze(1)
@@ -68,14 +91,29 @@ class AdaptiveLayerNorm(nn.Module):
 def modulations(
     norms: Sequence[AdaptiveLayerNorm], time: torch.Tensor
 ) -> tuple[torch.Tensor, ...]:
-    """The modulation `(B, 2 H)` of each of `norms` for the time features `(B, H)`, in one matrix product."""
+    """Compute the modulations of several layers in one matrix product.
+
+    Args:
+        norms: Layers to modulate.
+        time: Time features `(B, H)`.
+
+    Returns:
+        The modulation `(B, 2 H)` of each layer.
+    """
     weight = torch.cat([norm.modulation.weight for norm in norms])
     bias = torch.cat([norm.modulation.bias for norm in norms])
     return F.linear(time, weight, bias).chunk(len(norms), dim=-1)
 
 
 class TrajectoryEncoder(nn.Module):
-    """Encode one complete trajectory into one token per agent."""
+    """Encode one complete trajectory into one token per agent.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        mixer_hidden_dim: Width of the mixer blocks.
+        depth: Number of mixer blocks.
+        drop_path_rate: Drop-path probability.
+    """
 
     def __init__(
         self,
@@ -114,7 +152,14 @@ class TrajectoryEncoder(nn.Module):
 
 
 class TrajectoryDecoderBlock(nn.Module):
-    """Fuse the ego trajectory token with scene memory."""
+    """Fuse the ego trajectory token with scene memory.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        feedforward_dim: Width of the feedforward layers.
+        dropout: Dropout probability.
+    """
 
     def __init__(
         self,
@@ -147,7 +192,19 @@ class TrajectoryDecoderBlock(nn.Module):
         feedforward_modulation: torch.Tensor,
         scene_mask: torch.Tensor | None,
     ) -> torch.Tensor:
-        """Decode ego tokens `(B, H)` using masked scene memory (a `FrameMemory` comes normalized) and the flow-time `modulations` of its two norms."""
+        """Update the ego tokens from the scene memory.
+
+        Args:
+            x: Ego tokens `(B, H)`.
+            scene: Scene tokens `(B, S, H)`, or a normalized `FrameMemory`.
+            cross_modulation: Modulation `(B, 2 H)` of the cross-attention norm.
+            feedforward_modulation: Modulation `(B, 2 H)` of the feedforward norm.
+            scene_mask: Mask `(B, S)` of the invalid scene tokens; None with a
+                `FrameMemory`.
+
+        Returns:
+            The updated ego tokens `(B, H)`.
+        """
         query = self.cross_norm(x, cross_modulation)
         if isinstance(scene, FrameMemory):
             cross = query_attention(self.cross_attention, query, scene, self.scene_norm)
@@ -167,7 +224,18 @@ class TrajectoryDecoderBlock(nn.Module):
 
 
 class TrajectoryDecoder(nn.Module):
-    """Decode one ego token into a clean ego trajectory prediction."""
+    """Decode one ego token into a clean ego trajectory prediction.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        depth: Number of decoder blocks.
+        feedforward_dim: Width of the feedforward layers.
+        dropout: Dropout probability.
+        trajectory_encoder_depth: Number of mixer blocks of the trajectory encoder.
+        trajectory_mixer_hidden_dim: Width of the mixer blocks of the trajectory
+            encoder.
+    """
 
     def __init__(
         self,
@@ -223,8 +291,6 @@ class TrajectoryDecoder(nn.Module):
         Returns:
             Predicted clean ego target `(B, T, 4)`.
         """
-        # The scene is centered on the current ego pose, so it is always the origin and
-        # carries no information.
         features = self.trajectory_encoder(x)
         time_features = self.time_embedding(time.to(dtype=features.dtype))
         if isinstance(scene, FrameMemory):

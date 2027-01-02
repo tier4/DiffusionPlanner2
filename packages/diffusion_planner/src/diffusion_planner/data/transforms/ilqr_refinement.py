@@ -1,4 +1,9 @@
-"""Kinematic-bicycle iLQR refinement after ego-state augmentation."""
+"""Kinematic-bicycle iLQR refinement after ego-state augmentation.
+
+The solver functions are compiled with numba. Their states are
+[x, y, yaw, velocity, steering] and their inputs [acceleration, steering_rate]; see
+PlannerILQRRefinement for the model.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +45,24 @@ class PlannerILQRRefinement:
     Position tracking uses longitudinal and lateral errors in each reference
     pose's heading frame. The solver starts from the recorded velocity and
     steering angle, not from the speed and steering noise of the input history.
+
+    Args:
+        time_step_s: Time step of the future [s].
+        stop_speed_threshold: Speed at or below which the ego counts as stopped [m/s].
+        longitudinal_position_weight: Cost weight.
+        lateral_position_weight: Cost weight.
+        heading_weight: Cost weight.
+        terminal_weight_scale: Factor on the state weights at the last step.
+        velocity_weight: Cost weight.
+        steering_weight: Cost weight.
+        acceleration_weight: Cost weight.
+        steering_rate_weight: Cost weight.
+        velocity_bounds: Minimum and maximum velocity [m/s].
+        steering_limit_rad: Maximum absolute steering angle [rad].
+        acceleration_bounds: Minimum and maximum acceleration [m/s^2].
+        steering_rate_limit_rps: Maximum absolute steering rate [rad/s].
+        max_iterations: Maximum number of iLQR iterations.
+        convergence_tolerance: Convergence tolerance of the solver.
     """
 
     def __init__(
@@ -89,7 +112,14 @@ class PlannerILQRRefinement:
     def __call__(self, input_data: FrameLike) -> Frame:
         """Refine the future of a pose-augmented frame from the recorded current
         velocity and steering angle. When the solver fails, the frame keeps the
-        augmented pose with the recorded future."""
+        augmented pose with the recorded future.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The refined frame.
+        """
         output = dict(input_data)
         future = augmented_future(input_data)
         if future is None:
@@ -110,7 +140,16 @@ class PlannerILQRRefinement:
     def refine_future(
         self, future: NDArray[Any], past: NDArray[Any], wheelbase: float
     ) -> NDArray[Any] | None:
-        """Return the dynamically feasible refined future, or None on failure."""
+        """Return the dynamically feasible refined future, or None on failure.
+
+        Args:
+            future: Recorded ego future `(T, D)`.
+            past: Ego states up to the current one; only the last is used.
+            wheelbase: Wheelbase [m].
+
+        Returns:
+            The refined future `(T, D)`, or None.
+        """
         if wheelbase <= 0.0:
             raise ValueError("wheelbase must be positive")
         horizon = len(future)
@@ -179,24 +218,59 @@ class PlannerILQRRefinement:
         return result.astype(future.dtype, copy=False)
 
 
-# The solver below is compiled with numba. States are [x, y, yaw, velocity, steering]
-# and inputs [acceleration, steering_rate]; see PlannerILQRRefinement for the model.
-
-
 @njit(cache=True)
 def _wrap(angle: float) -> float:
+    """Wrap an angle.
+
+    Args:
+        angle: Angle [rad].
+
+    Returns:
+        The angle in [-pi, pi].
+    """
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
 @njit(cache=True)
 def _clip(value: float, low: float, high: float) -> float:
+    """Clip a value.
+
+    Args:
+        value: Value to clip.
+        low: Lower bound.
+        high: Upper bound.
+
+    Returns:
+        The clipped value.
+    """
     return min(max(value, low), high)
 
 
 @njit(cache=True)
 def _step(
-    state, acceleration, steering_rate, out, dt, wheelbase, v_min, v_max, steer_max
-):
+    state: NDArray[Any],
+    acceleration: float,
+    steering_rate: float,
+    out: NDArray[Any],
+    dt: float,
+    wheelbase: float,
+    v_min: float,
+    v_max: float,
+    steer_max: float,
+) -> None:
+    """Advance the bicycle model by one step.
+
+    Args:
+        state: State `(5,)`.
+        acceleration: Acceleration input.
+        steering_rate: Steering rate input.
+        out: Written with the next state.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        v_min: Minimum velocity.
+        v_max: Maximum velocity.
+        steer_max: Maximum absolute steering angle.
+    """
     x, y, yaw, velocity, steering = state[0], state[1], state[2], state[3], state[4]
     out[0] = x + velocity * math.cos(yaw) * dt
     out[1] = y + velocity * math.sin(yaw) * dt
@@ -206,14 +280,48 @@ def _step(
 
 
 @njit(cache=True)
-def _clip_controls(controls, a_min, a_max, rate_max):
+def _clip_controls(
+    controls: NDArray[Any],
+    a_min: float,
+    a_max: float,
+    rate_max: float,
+) -> None:
+    """Clip the inputs in place.
+
+    Args:
+        controls: Inputs `(H, 2)`.
+        a_min: Minimum acceleration.
+        a_max: Maximum acceleration.
+        rate_max: Maximum absolute steering rate.
+    """
     for index in range(controls.shape[0]):
         controls[index, 0] = _clip(controls[index, 0], a_min, a_max)
         controls[index, 1] = _clip(controls[index, 1], -rate_max, rate_max)
 
 
 @njit(cache=True)
-def _rollout(initial_state, controls, states, dt, wheelbase, v_min, v_max, steer_max):
+def _rollout(
+    initial_state: NDArray[Any],
+    controls: NDArray[Any],
+    states: NDArray[Any],
+    dt: float,
+    wheelbase: float,
+    v_min: float,
+    v_max: float,
+    steer_max: float,
+) -> None:
+    """Simulate the inputs from the initial state.
+
+    Args:
+        initial_state: First state `(5,)`.
+        controls: Inputs `(H, 2)`.
+        states: Written with the states `(H + 1, 5)`.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        v_min: Minimum velocity.
+        v_max: Maximum velocity.
+        steer_max: Maximum absolute steering angle.
+    """
     states[0] = initial_state
     for index in range(controls.shape[0]):
         _step(
@@ -230,8 +338,22 @@ def _rollout(initial_state, controls, states, dt, wheelbase, v_min, v_max, steer
 
 
 @njit(cache=True)
-def _position_derivatives(state, reference, weights, gradient, hessian):
-    """Add reference-frame position tracking derivatives to the state cost."""
+def _position_derivatives(
+    state: NDArray[Any],
+    reference: NDArray[Any],
+    weights: NDArray[Any],
+    gradient: NDArray[Any],
+    hessian: NDArray[Any],
+) -> None:
+    """Add reference-frame position tracking derivatives to the state cost.
+
+    Args:
+        state: State `(5,)`.
+        reference: Reference state `(5,)`.
+        weights: State weights `(5,)`.
+        gradient: Gradient, updated in place.
+        hessian: Hessian, updated in place.
+    """
     cosine = math.cos(reference[2])
     sine = math.sin(reference[2])
     dx = state[0] - reference[0]
@@ -247,7 +369,27 @@ def _position_derivatives(state, reference, weights, gradient, hessian):
 
 
 @njit(cache=True)
-def _cost(states, controls, reference, q, qf, r):
+def _cost(
+    states: NDArray[Any],
+    controls: NDArray[Any],
+    reference: NDArray[Any],
+    q: NDArray[Any],
+    qf: NDArray[Any],
+    r: NDArray[Any],
+) -> float:
+    """Evaluate the tracking cost of a trajectory.
+
+    Args:
+        states: States `(H + 1, 5)`.
+        controls: Inputs `(H, 2)`.
+        reference: Reference states `(H + 1, 5)`.
+        q: Stage state weights `(5,)`.
+        qf: Terminal state weights `(5,)`.
+        r: Input weights `(2,)`.
+
+    Returns:
+        The total cost.
+    """
     value = 0.0
     horizon = controls.shape[0]
     for index in range(horizon + 1):
@@ -271,8 +413,22 @@ def _cost(states, controls, reference, q, qf, r):
 
 
 @njit(cache=True, inline="always")
-def _state_cost_derivatives(state, reference, weights, gradient, hessian):
-    """Write the state cost gradient and Hessian of one step into `gradient` and `hessian`."""
+def _state_cost_derivatives(
+    state: NDArray[Any],
+    reference: NDArray[Any],
+    weights: NDArray[Any],
+    gradient: NDArray[Any],
+    hessian: NDArray[Any],
+) -> None:
+    """Compute the state cost gradient and Hessian of one step.
+
+    Args:
+        state: State `(5,)`.
+        reference: Reference state `(5,)`.
+        weights: State weights `(5,)`.
+        gradient: Written with the gradient `(5,)`.
+        hessian: Written with the Hessian `(5, 5)`.
+    """
     for i in range(5):
         for j in range(5):
             hessian[i, j] = weights[i] if i == j else 0.0
@@ -283,8 +439,20 @@ def _state_cost_derivatives(state, reference, weights, gradient, hessian):
 
 
 @njit(cache=True, inline="always")
-def _state_jacobian(state, dt, wheelbase, a):
-    """Write the nonconstant entries of the dynamics Jacobian at `state` into `a`."""
+def _state_jacobian(
+    state: NDArray[Any],
+    dt: float,
+    wheelbase: float,
+    a: NDArray[Any],
+) -> None:
+    """Write the nonconstant entries of the dynamics Jacobian at `state` into `a`.
+
+    Args:
+        state: State `(5,)`.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        a: Jacobian `(5, 5)`, updated in place.
+    """
     yaw, velocity, steering = state[2], state[3], state[4]
     a[0, 2] = -velocity * math.sin(yaw) * dt
     a[0, 3] = math.cos(yaw) * dt
@@ -295,8 +463,20 @@ def _state_jacobian(state, dt, wheelbase, a):
 
 
 @njit(cache=True, inline="always")
-def _add_transposed_product(base, a, va, out):
-    """Write `base + a.T @ va` for 5x5 matrices into `out`."""
+def _add_transposed_product(
+    base: NDArray[Any],
+    a: NDArray[Any],
+    va: NDArray[Any],
+    out: NDArray[Any],
+) -> None:
+    """Write `base + a.T @ va` for 5x5 matrices into `out`.
+
+    Args:
+        base: Matrix added to the product.
+        a: Dynamics Jacobian `(5, 5)`.
+        va: Right factor.
+        out: Written with the result.
+    """
     for i in range(5):
         for j in range(5):
             total = base[i, j]
@@ -306,8 +486,42 @@ def _add_transposed_product(base, a, va, out):
 
 
 @njit(cache=True, inline="always")
-def _q_terms(a, lx, lxx, value_x, value_xx, control, r, dt, qx, qu, quu, qux, qxx, va):
-    """Write the action-value derivatives of one step; the input Jacobian is dt at (3, 0) and (4, 1)."""
+def _q_terms(
+    a: NDArray[Any],
+    lx: NDArray[Any],
+    lxx: NDArray[Any],
+    value_x: NDArray[Any],
+    value_xx: NDArray[Any],
+    control: NDArray[Any],
+    r: NDArray[Any],
+    dt: float,
+    qx: NDArray[Any],
+    qu: NDArray[Any],
+    quu: NDArray[Any],
+    qux: NDArray[Any],
+    qxx: NDArray[Any],
+    va: NDArray[Any],
+) -> None:
+    """Write the action-value derivatives of one step.
+
+    The input Jacobian is dt at (3, 0) and (4, 1).
+
+    Args:
+        a: Dynamics Jacobian `(5, 5)`.
+        lx: State cost gradient.
+        lxx: State cost Hessian.
+        value_x: Value gradient of the next step.
+        value_xx: Value Hessian of the next step.
+        control: Input of the step `(2,)`.
+        r: Input weights `(2,)`.
+        dt: Time step [s].
+        qx: Action-value gradient in the state.
+        qu: Action-value gradient in the input.
+        quu: Action-value Hessian in the input.
+        qux: Action-value cross derivative.
+        qxx: Action-value Hessian in the state.
+        va: Work array for the value Hessian times `a`.
+    """
     for i in range(5):
         total = lx[i]
         for j in range(5):
@@ -329,8 +543,27 @@ def _q_terms(a, lx, lxx, value_x, value_xx, control, r, dt, qx, qu, quu, qux, qx
 
 
 @njit(cache=True, inline="always")
-def _gains(quu, qu, qux, regularization, feedforward, feedback):
-    """Solve the regularized 2x2 system in closed form; return False when it is singular."""
+def _gains(
+    quu: NDArray[Any],
+    qu: NDArray[Any],
+    qux: NDArray[Any],
+    regularization: float,
+    feedforward: NDArray[Any],
+    feedback: NDArray[Any],
+) -> bool:
+    """Solve the regularized 2x2 system for the gains of one step in closed form.
+
+    Args:
+        quu: Action-value Hessian in the input.
+        qu: Action-value gradient in the input.
+        qux: Action-value cross derivative.
+        regularization: Value added to the diagonal of Quu.
+        feedforward: Written with the feedforward gain `(2,)`.
+        feedback: Written with the feedback gain `(2, 5)`.
+
+    Returns:
+        False when the system is singular.
+    """
     m00 = quu[0, 0] + regularization
     m11 = quu[1, 1] + regularization
     m01, m10 = quu[0, 1], quu[1, 0]
@@ -346,8 +579,30 @@ def _gains(quu, qu, qux, regularization, feedforward, feedback):
 
 
 @njit(cache=True, inline="always")
-def _value_update(qx, qxx, qu, quu, qux, k, gain, value_x, value_xx):
-    """Write the value function derivatives of the previous step, symmetrizing the Hessian."""
+def _value_update(
+    qx: NDArray[Any],
+    qxx: NDArray[Any],
+    qu: NDArray[Any],
+    quu: NDArray[Any],
+    qux: NDArray[Any],
+    k: NDArray[Any],
+    gain: NDArray[Any],
+    value_x: NDArray[Any],
+    value_xx: NDArray[Any],
+) -> None:
+    """Write the value function derivatives of one step, symmetrizing the Hessian.
+
+    Args:
+        qx: Action-value gradient in the state.
+        qxx: Action-value Hessian in the state.
+        qu: Action-value gradient in the input.
+        quu: Action-value Hessian in the input.
+        qux: Action-value cross derivative.
+        k: Feedforward gain `(2,)`.
+        gain: Feedback gain `(2, 5)`.
+        value_x: Written with the gradient.
+        value_xx: Written with the Hessian.
+    """
     for i in range(5):
         total = qx[i]
         for u in range(2):
@@ -370,19 +625,36 @@ def _value_update(qx, qxx, qu, quu, qux, k, gain, value_x, value_xx):
 
 @njit(cache=True)
 def _backward(
-    states,
-    controls,
-    reference,
-    regularization,
-    dt,
-    wheelbase,
-    q,
-    qf,
-    r,
-    feedforward,
-    feedback,
-):
-    """Fill the gains and return whether every step's Quu was invertible."""
+    states: NDArray[Any],
+    controls: NDArray[Any],
+    reference: NDArray[Any],
+    regularization: float,
+    dt: float,
+    wheelbase: float,
+    q: NDArray[Any],
+    qf: NDArray[Any],
+    r: NDArray[Any],
+    feedforward: NDArray[Any],
+    feedback: NDArray[Any],
+) -> bool:
+    """Compute the gains in a backward pass.
+
+    Args:
+        states: States `(H + 1, 5)`.
+        controls: Inputs `(H, 2)`.
+        reference: Reference states `(H + 1, 5)`.
+        regularization: Value added to the diagonal of Quu.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        q: Stage state weights `(5,)`.
+        qf: Terminal state weights `(5,)`.
+        r: Input weights `(2,)`.
+        feedforward: Written with the gains `(H, 2)`.
+        feedback: Written with the gains `(H, 2, 5)`.
+
+    Returns:
+        Whether every step's Quu was invertible.
+    """
     horizon = controls.shape[0]
     value_x = np.zeros(5)
     value_xx = np.empty((5, 5))
@@ -435,23 +707,43 @@ def _backward(
 
 @njit(cache=True)
 def _forward(
-    initial_state,
-    nominal_states,
-    nominal_controls,
-    feedforward,
-    feedback,
-    alpha,
-    states,
-    controls,
-    dt,
-    wheelbase,
-    v_min,
-    v_max,
-    steer_max,
-    a_min,
-    a_max,
-    rate_max,
-):
+    initial_state: NDArray[Any],
+    nominal_states: NDArray[Any],
+    nominal_controls: NDArray[Any],
+    feedforward: NDArray[Any],
+    feedback: NDArray[Any],
+    alpha: float,
+    states: NDArray[Any],
+    controls: NDArray[Any],
+    dt: float,
+    wheelbase: float,
+    v_min: float,
+    v_max: float,
+    steer_max: float,
+    a_min: float,
+    a_max: float,
+    rate_max: float,
+) -> None:
+    """Roll out the updated inputs, clipped to their limits.
+
+    Args:
+        initial_state: First state `(5,)`.
+        nominal_states: States of the current solution.
+        nominal_controls: Inputs of the current solution.
+        feedforward: Feedforward gains `(H, 2)`.
+        feedback: Feedback gains `(H, 2, 5)`.
+        alpha: Line-search step size.
+        states: Written with the new states.
+        controls: Written with the new inputs.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        v_min: Minimum velocity.
+        v_max: Maximum velocity.
+        steer_max: Maximum absolute steering angle.
+        a_min: Minimum acceleration.
+        a_max: Maximum acceleration.
+        rate_max: Maximum absolute steering rate.
+    """
     states[0] = initial_state
     error = np.empty(5)
     for index in range(nominal_controls.shape[0]):
@@ -480,24 +772,46 @@ def _forward(
 
 @njit(cache=True)
 def _solve(
-    initial_state,
-    reference,
-    initial_controls,
-    dt,
-    wheelbase,
-    q,
-    qf,
-    r,
-    v_min,
-    v_max,
-    steer_max,
-    a_min,
-    a_max,
-    rate_max,
-    max_iterations,
-    tolerance,
-):
-    """Solve one finite-horizon tracking problem; return (solved, states, controls)."""
+    initial_state: NDArray[Any],
+    reference: NDArray[Any],
+    initial_controls: NDArray[Any],
+    dt: float,
+    wheelbase: float,
+    q: NDArray[Any],
+    qf: NDArray[Any],
+    r: NDArray[Any],
+    v_min: float,
+    v_max: float,
+    steer_max: float,
+    a_min: float,
+    a_max: float,
+    rate_max: float,
+    max_iterations: int,
+    tolerance: float,
+) -> tuple[bool, NDArray[Any], NDArray[Any]]:
+    """Solve one finite-horizon tracking problem.
+
+    Args:
+        initial_state: First state `(5,)`.
+        reference: Reference states `(H + 1, 5)`.
+        initial_controls: Initial guess of the inputs `(H, 2)`.
+        dt: Time step [s].
+        wheelbase: Wheelbase [m].
+        q: Stage state weights `(5,)`.
+        qf: Terminal state weights `(5,)`.
+        r: Input weights `(2,)`.
+        v_min: Minimum velocity.
+        v_max: Maximum velocity.
+        steer_max: Maximum absolute steering angle.
+        a_min: Minimum acceleration.
+        a_max: Maximum acceleration.
+        rate_max: Maximum absolute steering rate.
+        max_iterations: Maximum number of iterations.
+        tolerance: Convergence tolerance.
+
+    Returns:
+        Whether it was solved, the states and the inputs.
+    """
     horizon = initial_controls.shape[0]
     controls = initial_controls.copy()
     _clip_controls(controls, a_min, a_max, rate_max)

@@ -327,7 +327,7 @@ PYBIND11_MODULE(_ml_planner_data, m) {
            py::arg("topics") = mpd::load_topic_config())
       .def("create_frame_record", &FrameReader::create_frame_record,
            py::arg("frame_time_ns"),
-           "Build one native frame and its v5 metadata; ValueError if "
+           "Build one native frame and its metadata; ValueError if "
            "unavailable. "
            "Requests must be nondecreasing within this bag.");
 }

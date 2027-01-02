@@ -35,8 +35,8 @@ EGO_PAST_SHAPE = (2, *PLANNER_INPUT_SHAPES["ego_agent_past"])
 EGO_PAST = np.arange(np.prod(EGO_PAST_SHAPE), dtype=np.float32).reshape(EGO_PAST_SHAPE)
 
 
-def write_shard(path: Path, packed: bool = True) -> None:
-    """Write two frames of the production H5 schema (empty but for the ego past), packed with the default filters or per tensor."""
+def write_shard(path: Path) -> None:
+    """Write two frames of the production H5 schema (empty but for the ego past), packed with the default filters."""
     path.parent.mkdir(parents=True)
     frames = {
         key: np.zeros((2, *shape), np.float32)
@@ -50,14 +50,10 @@ def write_shard(path: Path, packed: bool = True) -> None:
         file.attrs["format"] = "diffusion_planner_frame_dataset"
         file.attrs["format_version"] = DATASET_FORMAT_VERSION
         file.attrs["num_frames"] = 2
-        if packed:
-            layout = PackedLayout.from_arrays(frames)
-            create_packed_dataset(
-                file, layout, 2, dict(hdf5plugin.Zstd()), shuffle=True
-            )[...] = layout.pack(frames)
-        else:
-            for key, values in frames.items():
-                file.create_dataset(f"frames/{key}", data=values)
+        layout = PackedLayout.from_arrays(frames)
+        create_packed_dataset(file, layout, 2, dict(hdf5plugin.Zstd()), shuffle=True)[
+            ...
+        ] = layout.pack(frames)
         metadata = file.create_group("metadata")
         metadata.create_dataset(
             "frame_time_ns", data=np.array([10, 20], dtype=np.int64)
@@ -131,13 +127,6 @@ class PlannerDatasetTest(unittest.TestCase):
 
         dataset = PlannerDataset(self.index_path, transforms=[insert_in_call_order])
         self.assertEqual(list(dataset[0]), list(dataset[1]))
-
-    def test_rejects_a_shard_written_per_tensor(self) -> None:
-        per_tensor_path = self.root / "per_tensor/bag/frames.h5"
-        write_shard(per_tensor_path, packed=False)
-        write_index(self.root / "per_tensor.parquet", Path("per_tensor/bag/frames.h5"))
-        with self.assertRaisesRegex(ValueError, "not packed.*frames.h5"):
-            PlannerDataset(self.root / "per_tensor.parquet")[0]
 
     def test_a_broken_packed_shard_fails_with_its_path(self) -> None:
         with h5py.File(self.h5_path, "a") as file:

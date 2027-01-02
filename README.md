@@ -94,8 +94,8 @@ shards are reused when an interrupted index build is resumed.
                 "ego_length": 4.77, "ego_width": 1.83}}
 ```
 
-measured the way a rosbag-to-npz converter states them, from the rear axle, so
-`base_link_to_front` is `ego_wheel_base + ego_front_overhang`.
+Lengths are measured from the rear axle, so `base_link_to_front` is
+`ego_wheel_base + ego_front_overhang`.
 
 Inspect loading performance with:
 

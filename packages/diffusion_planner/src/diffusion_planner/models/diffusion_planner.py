@@ -16,7 +16,25 @@ from .turn_indicator import TurnIndicatorDecoder
 
 
 class DiffusionPlanner(nn.Module):
-    """Predict the ego trajectory with conditional flow matching."""
+    """Predict the ego trajectory with conditional flow matching.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        scene_fusion_depth: Number of scene self-attention layers.
+        element_encoder_depth: Number of mixer blocks per scene element encoder.
+        trajectory_decoder_depth: Number of trajectory decoder blocks.
+        turn_indicator_decoder_depth: Number of turn-indicator decoder blocks.
+        trajectory_encoder_depth: Number of mixer blocks of the trajectory encoder.
+        trajectory_mixer_hidden_dim: Width of the mixer blocks of the trajectory
+            encoder.
+        feedforward_dim: Width of the feedforward layers.
+        element_mixer_hidden_dim: Width of the mixer blocks in the element encoders.
+        drop_path_rate: Drop-path probability.
+        dropout: Dropout probability.
+        velocity_threshold: Speed at or below which the ego counts as stopped.
+        goal_max_distance: Normalized distance beyond which the goal is masked.
+    """
 
     def __init__(
         self,
@@ -71,7 +89,15 @@ class DiffusionPlanner(nn.Module):
         input_data: dict[str, torch.Tensor],
         trajectory: torch.Tensor,
     ) -> torch.Tensor:
-        """Predict next-indicator logits from a predicted ego trajectory."""
+        """Predict next-indicator logits from a predicted ego trajectory.
+
+        Args:
+            input_data: Batched planner input tensors.
+            trajectory: Normalized ego trajectory `(B, T, 4)`.
+
+        Returns:
+            Next-state logits `(B, 3)`.
+        """
         with torch.no_grad():
             scene, scene_mask = self.scene_encoder(input_data)
         return self.turn_indicator_decoder(
@@ -135,6 +161,15 @@ class DiffusionPlanner(nn.Module):
         keep the `(B, A, T, 4)` layout of the ONNX output: slot 0 is the ego
         prediction and each neighbor slot repeats that neighbor's current pose
         (neighbors are not predicted).
+
+        Args:
+            input_data: Batched planner input tensors.
+            initial_noise: Noise `(B, A, T, 4)`.
+            num_steps: Number of integration steps.
+            time_epsilon: Lower bound of `1 - time` in the velocity.
+
+        Returns:
+            The trajectories `(B, A, T, 4)` and the turn-indicator logits `(B, 3)`.
         """
         scene, scene_mask = self.scene_encoder(input_data)
         ego = sample(

@@ -56,7 +56,18 @@ class DistinctSequences(NamedTuple):
 def _encode_sequences(
     encoder: nn.Module, sequences: torch.Tensor | DistinctSequences
 ) -> torch.Tensor:
-    """`encoder` applied to each row's sequence; for distinct sequences, once per distinct sequence, gathered by an fp32 embedding lookup so that its backward sums each distinct sequence's row gradients in fp32 on every device."""
+    """Apply a sequence encoder to each row's sequence.
+
+    Distinct sequences are encoded once and gathered by an fp32 embedding lookup, so
+    that the backward sums each one's row gradients in fp32 on every device.
+
+    Args:
+        encoder: Sequence encoder.
+        sequences: Sequences per row, or their distinct sequences.
+
+    Returns:
+        One feature vector per row.
+    """
     if isinstance(sequences, DistinctSequences):
         encoded = encoder(sequences.values)
         return F.embedding(sequences.row_index, encoded.float()).to(encoded.dtype)
@@ -64,13 +75,26 @@ def _encode_sequences(
 
 
 def _element_embedding(hidden_dim: int) -> nn.Parameter:
+    """Create a learned embedding of an element type.
+
+    Args:
+        hidden_dim: Size of the tokens.
+
+    Returns:
+        The embedding `(hidden_dim,)`.
+    """
     embedding = nn.Parameter(torch.empty(hidden_dim))
     nn.init.normal_(embedding, std=0.02)
     return embedding
 
 
 class OneHotEncoder(nn.Module):
-    """Encode one-hot vectors."""
+    """Encode one-hot vectors.
+
+    Args:
+        num_classes: Number of classes.
+        output_dim: Size of the output features.
+    """
 
     def __init__(self, num_classes: int, output_dim: int) -> None:
         super().__init__()
@@ -90,7 +114,12 @@ class OneHotEncoder(nn.Module):
 
 
 class FloatVectorEncoder(nn.Module):
-    """Encode continuous vectors."""
+    """Encode continuous vectors.
+
+    Args:
+        vector_dim: Size of the input vectors.
+        output_dim: Size of the output features.
+    """
 
     def __init__(self, vector_dim: int, output_dim: int) -> None:
         super().__init__()
@@ -110,7 +139,16 @@ class FloatVectorEncoder(nn.Module):
 
 
 class OneHotSequenceEncoder(nn.Module):
-    """Encode one-hot sequences with an MLP-Mixer."""
+    """Encode one-hot sequences with an MLP-Mixer.
+
+    Args:
+        sequence_len: Sequence length.
+        num_classes: Number of classes.
+        hidden_dim: Size of the tokens.
+        mixer_hidden_dim: Width of the mixer blocks.
+        depth: Number of mixer blocks.
+        drop_path_rate: Drop-path probability.
+    """
 
     def __init__(
         self,
@@ -151,7 +189,16 @@ class OneHotSequenceEncoder(nn.Module):
 
 
 class FloatVectorSequenceEncoder(nn.Module):
-    """Encode continuous-vector sequences with an MLP-Mixer."""
+    """Encode continuous-vector sequences with an MLP-Mixer.
+
+    Args:
+        sequence_len: Sequence length.
+        vector_dim: Size of the input vectors.
+        hidden_dim: Size of the tokens.
+        mixer_hidden_dim: Width of the mixer blocks.
+        depth: Number of mixer blocks.
+        drop_path_rate: Drop-path probability.
+    """
 
     def __init__(
         self,
@@ -194,11 +241,27 @@ class FloatVectorSequenceEncoder(nn.Module):
 def _mask_invalid(
     features: torch.Tensor, invalid_mask: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    """Zero the features of invalid elements.
+
+    Args:
+        features: Features `(..., H)`.
+        invalid_mask: Invalid-element mask `(...)`.
+
+    Returns:
+        The masked features and the mask.
+    """
     return features.masked_fill(invalid_mask.unsqueeze(-1), 0.0), invalid_mask
 
 
 class IntersectionAreaEncoder(nn.Module):
-    """Encode intersection-area boundaries."""
+    """Encode intersection-area boundaries.
+
+    Args:
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -235,7 +298,14 @@ class IntersectionAreaEncoder(nn.Module):
 
 
 class RoadBorderEncoder(nn.Module):
-    """Encode road-border polylines."""
+    """Encode road-border polylines.
+
+    Args:
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -270,7 +340,14 @@ class RoadBorderEncoder(nn.Module):
 
 
 class StopLineEncoder(nn.Module):
-    """Encode stop lines."""
+    """Encode stop lines.
+
+    Args:
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -305,7 +382,14 @@ class StopLineEncoder(nn.Module):
 
 
 class NeighborAgentEncoder(nn.Module):
-    """Encode neighbor motion history, shape, and semantic label."""
+    """Encode neighbor motion history, shape, and semantic label.
+
+    Args:
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -352,7 +436,14 @@ class NeighborAgentEncoder(nn.Module):
 
 
 class LaneEncoder(nn.Module):
-    """Encode lane geometry and attributes."""
+    """Encode lane geometry and attributes.
+
+    Args:
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -442,7 +533,15 @@ class LaneEncoder(nn.Module):
 
 
 class EgoHistoryEncoder(nn.Module):
-    """Encode ego stop history, current velocity and current steering angle."""
+    """Encode ego stop history, current velocity and current steering angle.
+
+    Args:
+        velocity_threshold: Speed at or below which the ego counts as stopped.
+        drop_path_rate: Drop-path probability.
+        hidden_dim: Size of the tokens.
+        depth: Number of mixer blocks.
+        mixer_hidden_dim: Width of the mixer blocks.
+    """
 
     def __init__(
         self,
@@ -493,7 +592,12 @@ class EgoHistoryEncoder(nn.Module):
 
 
 class GoalPoseEncoder(nn.Module):
-    """Encode goal position and orientation."""
+    """Encode goal position and orientation.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        max_distance: Normalized distance beyond which the goal is masked.
+    """
 
     def __init__(
         self,
@@ -525,7 +629,15 @@ class RouteWaypointEncoder(nn.Module):
 
     With `group` 1 every point is one token. With a larger `group`, that many consecutive points
     form one token, encoded as a short polyline like a lane, so the route takes fewer tokens in
-    the scene fusion while the points themselves stay the same.
+    the scene fusion.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        count: Number of waypoints.
+        group: Waypoints per token.
+        mixer_hidden_dim: Width of the mixer blocks.
+        depth: Number of mixer blocks.
+        drop_path_rate: Drop-path probability.
     """
 
     def __init__(
@@ -592,7 +704,11 @@ class RouteWaypointEncoder(nn.Module):
 
 
 class EgoShapeEncoder(nn.Module):
-    """Encode ego vehicle dimensions."""
+    """Encode ego vehicle dimensions.
+
+    Args:
+        hidden_dim: Size of the tokens.
+    """
 
     def __init__(self, hidden_dim: int) -> None:
         super().__init__()
@@ -617,7 +733,15 @@ class EgoShapeEncoder(nn.Module):
 
 
 class FusionEncoder(nn.Module):
-    """Fuse scene tokens with padding-aware self-attention."""
+    """Fuse scene tokens with padding-aware self-attention.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        depth: Number of self-attention layers.
+        dropout: Dropout probability.
+        feedforward_dim: Width of the feedforward layers; `4 * hidden_dim` when None.
+    """
 
     def __init__(
         self,
@@ -674,7 +798,19 @@ class FusionEncoder(nn.Module):
 
 
 class SceneEncoder(nn.Module):
-    """Tokenize and fuse an input-data map."""
+    """Tokenize and fuse an input-data map.
+
+    Args:
+        hidden_dim: Size of the tokens.
+        num_heads: Number of attention heads.
+        fusion_depth: Number of scene self-attention layers.
+        encoder_depth: Number of mixer blocks per element encoder.
+        drop_path_rate: Drop-path probability.
+        dropout: Dropout probability.
+        mixer_hidden_dim: Width of the mixer blocks.
+        velocity_threshold: Speed at or below which the ego counts as stopped.
+        goal_max_distance: Normalized distance beyond which the goal is masked.
+    """
 
     def __init__(
         self,
@@ -745,7 +881,15 @@ class SceneEncoder(nn.Module):
         values: Callable[[str], torch.Tensor],
         sequences: Callable[[str], torch.Tensor | DistinctSequences],
     ) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-        """Tokens and invalid masks of each slot group, from its tensors `values(key)` and its traffic-light sequences `sequences(key)`."""
+        """Encode the slot groups.
+
+        Args:
+            values: Returns the tensor of a key.
+            sequences: Returns the traffic-light sequences of a key.
+
+        Returns:
+            Tokens and invalid masks by slot group.
+        """
         return {
             "neighbors": self.neighbor_agent_encoder(
                 values("neighbor_agents_past"),
@@ -769,7 +913,16 @@ class SceneEncoder(nn.Module):
     def _encode_frame_tokens(
         self, input_data: dict[str, torch.Tensor]
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """The tokens `(B, SCENE_FRAME_TOKENS, H)` and masks every frame has: ego history, goal pose, ego shape, then the route waypoint tokens."""
+        """Encode the tokens every frame has.
+
+        They are the ego history, goal pose, ego shape, then the route waypoint tokens.
+
+        Args:
+            input_data: Normalized planner tensors by key.
+
+        Returns:
+            Tokens `(B, SCENE_FRAME_TOKENS, H)` and their invalid masks.
+        """
         encoded = (
             self.ego_history_encoder(input_data["ego_agent_past"]),
             self.goal_pose_encoder(input_data["goal_pose"]),
@@ -811,7 +964,14 @@ class SceneEncoder(nn.Module):
         return self.fusion_encoder(tokens, padding_mask), padding_mask
 
     def forward_rows(self, input_data: dict[str, torch.Tensor]) -> FrameMemory:
-        """Encode a training batch collated into rows (see `diffusion_planner.data.packing`) into each frame's valid fused scene tokens, in the order of `forward`."""
+        """Encode a training batch collated into rows.
+
+        Args:
+            input_data: Collated batch by key (see `diffusion_planner.data.packing`).
+
+        Returns:
+            Each frame's valid fused scene tokens, in the order of `forward`.
+        """
 
         def distinct(key: str) -> DistinctSequences:
             bits = input_data[key + PACKED_SUFFIX]

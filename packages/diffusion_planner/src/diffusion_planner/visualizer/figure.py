@@ -26,6 +26,16 @@ def plot_frame(
 
     This function does not display or write the figure. Callers may use
     ``Figure.show`` or ``Figure.write_html`` as appropriate.
+
+    Args:
+        frame_data: Frame view, or the tensors to build one from.
+        batch_index: Batch item to plot.
+        options: Layer switches and layout.
+        style: Colors and sizes.
+        predicted_trajectory: Sampled trajectories `(A, T, 4)` to overlay.
+
+    Returns:
+        The figure.
     """
     frame = (
         frame_data

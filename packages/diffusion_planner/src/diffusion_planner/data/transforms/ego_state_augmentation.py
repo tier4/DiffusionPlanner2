@@ -36,6 +36,11 @@ class PlannerEgoStateAugmentation:
     refinement transform that runs afterwards, which reconnects the future from
     the moved pose with the recorded speed and steering. The speed and steering
     noise only perturbs the input history: the future stays the recorded one.
+
+    Args:
+        normal_case: `pose`, `speed` and `steering` settings of the normal case.
+        stopped_in_intersection: The same for an ego stopped in an intersection, with
+            its `stopped_speed_threshold`.
     """
 
     def __init__(
@@ -51,6 +56,14 @@ class PlannerEgoStateAugmentation:
         }
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Augment the ego pose, then the speed and steering histories.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The augmented frame.
+        """
         case_config = self._case_configs[self._select_case(input_data)]
         output = self._augment_pose(input_data, case_config["pose"])
         output = self._augment_speed(output, case_config["speed"])
@@ -59,7 +72,15 @@ class PlannerEgoStateAugmentation:
     def _augment_pose(
         self, input_data: FrameLike, pose_config: Mapping[str, Any]
     ) -> Frame:
-        """Apply a pose offset and record whether it was applied."""
+        """Apply a pose offset and record whether it was applied.
+
+        Args:
+            input_data: Planner frame.
+            pose_config: Probability and offset ranges.
+
+        Returns:
+            The augmented frame.
+        """
         if np.random.random() >= float(pose_config["probability"]):
             return not_applied(input_data)
         longitudinal_offset = self._sample(
@@ -78,7 +99,15 @@ class PlannerEgoStateAugmentation:
     ) -> Frame:
         """Randomly scale only the ego velocity history; the future keeps the
         recorded speeds. A stopped ego that stays stopped (current speed 0 before
-        and after) is left as it is."""
+        and after) is left as it is.
+
+        Args:
+            input_data: Planner frame.
+            speed_config: Probability and scale range.
+
+        Returns:
+            The augmented frame.
+        """
         output = dict(input_data)
         if np.random.random() >= float(speed_config["probability"]):
             return output
@@ -99,7 +128,15 @@ class PlannerEgoStateAugmentation:
         self, input_data: FrameLike, steering_config: Mapping[str, Any]
     ) -> Frame:
         """Offset only the ego steering history; the future keeps the recorded
-        steering angles."""
+        steering angles.
+
+        Args:
+            input_data: Planner frame.
+            steering_config: Probability and offset range.
+
+        Returns:
+            The augmented frame.
+        """
         output = dict(input_data)
         if np.random.random() >= float(steering_config["probability"]):
             return output
@@ -111,6 +148,14 @@ class PlannerEgoStateAugmentation:
         return output
 
     def _select_case(self, input_data: FrameLike) -> PoseAugmentationCase:
+        """Select the noise profile from the current ego state.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The selected case.
+        """
         current_state = input_data["ego_agent_past"][-1]
         is_stopped = current_state[EGO_VELOCITY_INDEX] <= float(
             self.stopped_in_intersection["stopped_speed_threshold"]
@@ -121,6 +166,14 @@ class PlannerEgoStateAugmentation:
 
     @staticmethod
     def _sample(value_range: tuple[float, float]) -> float:
+        """Draw a uniform sample.
+
+        Args:
+            value_range: Lower and upper bound.
+
+        Returns:
+            The sampled value.
+        """
         if value_range[0] == value_range[1]:
             return float(value_range[0])
         return float(np.random.uniform(*value_range))

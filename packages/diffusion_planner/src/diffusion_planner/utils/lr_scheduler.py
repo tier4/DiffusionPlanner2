@@ -5,9 +5,12 @@ from timm.scheduler.scheduler import Scheduler
 from timm.scheduler.scheduler_factory import create_scheduler_v2
 from torch.optim import Optimizer
 
-# "constant" is not a timm schedule; it is built below as a step schedule that never
-# decays, so warm-up behaves exactly as it does for the other shapes.
 LR_SCHEDULER_CHOICES = ("cosine", "tanh", "step", "multistep", "poly", "constant")
+"""The selectable schedules.
+
+"constant" is not a timm schedule; it is built below as a step schedule that never
+decays, so warm-up behaves exactly as it does for the other shapes.
+"""
 
 
 @dataclass
@@ -31,7 +34,14 @@ class LRScheduleConfig:
 
     @classmethod
     def from_args(cls, args: Any) -> "LRScheduleConfig":
-        """Take whichever fields ``args`` defines, and default the rest."""
+        """Take whichever fields ``args`` defines, and default the rest.
+
+        Args:
+            args: Object with any of the `LRScheduleConfig` fields.
+
+        Returns:
+            The config.
+        """
         overrides = {
             f.name: getattr(args, f.name) for f in fields(cls) if hasattr(args, f.name)
         }
@@ -39,7 +49,16 @@ class LRScheduleConfig:
 
 
 def build_lr_scheduler(optimizer: Optimizer, args: Any, total_steps: int) -> Scheduler:
-    """Build the configured schedule over ``total_steps`` optimizer steps."""
+    """Build the configured schedule over ``total_steps`` optimizer steps.
+
+    Args:
+        optimizer: Optimizer to schedule.
+        args: Object with any of the `LRScheduleConfig` fields.
+        total_steps: Number of optimizer steps of the run.
+
+    Returns:
+        The scheduler.
+    """
     cfg = LRScheduleConfig.from_args(args)
     if cfg.lr_scheduler not in LR_SCHEDULER_CHOICES:
         raise ValueError(
@@ -89,13 +108,27 @@ def build_lr_scheduler(optimizer: Optimizer, args: Any, total_steps: int) -> Sch
 
 
 def set_base_lr(scheduler: Scheduler, lr: float) -> None:
-    """Re-anchor a schedule on a new peak LR (e.g. a new ``--learning_rate`` on resume)."""
+    """Re-anchor a schedule on a new peak LR (e.g. a new ``--learning_rate`` on resume).
+
+    Args:
+        scheduler: Scheduler to change.
+        lr: New peak learning rate.
+    """
     for group in scheduler.optimizer.param_groups:
         group["initial_lr"] = lr
     scheduler.base_values = [lr for _ in scheduler.base_values]
 
 
 def describe_lr_scheduler(args: Any, total_steps: int) -> str:
+    """Describe the configured schedule in one line.
+
+    Args:
+        args: Object with any of the `LRScheduleConfig` fields.
+        total_steps: Number of optimizer steps of the run.
+
+    Returns:
+        The description.
+    """
     cfg = LRScheduleConfig.from_args(args)
     return (
         f"LR schedule: {cfg.lr_scheduler} over {total_steps} steps, "
