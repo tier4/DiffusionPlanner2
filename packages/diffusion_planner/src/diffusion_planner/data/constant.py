@@ -20,10 +20,6 @@ SPEED_SCALE = 15.0
 # Vehicle shapes (agent and ego), in metres.
 VEHICLE_SHAPE_SCALE = 10.0
 
-# Per-step mean / scale `(T, 4)` of the ego future (x, y, cos, sin), the ego target normalization, measured by
-# scripts/dataset/compute_ego_target_stats.py on 50,000 training frames after the training augmentations
-# (h5_dataset_20261113_model_centric_fixed1028 train). x and y: mean / std in metres, std floored at the label jitter
-# (q90 5.6 mm). cos and sin: mean 0 and scale 1 (not normalized).
 EGO_TARGET_MEAN = np.array(
     [
         [0.45445, 7.6237e-05, 0.0, 0.0],

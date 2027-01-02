@@ -101,10 +101,10 @@ class BagResult:
 def load_vehicles_json(path: str) -> dict[str, VehicleParameters]:
     """Read the ego dimensions of each project id from a json.
 
-    The file states them the way a rosbag-to-npz converter does, measuring from the rear
-    axle, so ``base_link_to_front`` is ``ego_wheel_base + ego_front_overhang``. A project
-    whose entry lacks one of the four keys is left out: it only matters if a bag of that
-    project is scanned, and the caller already reports those.
+    Lengths are measured from the rear axle, so ``base_link_to_front`` is
+    ``ego_wheel_base + ego_front_overhang``. A project whose entry lacks one of the four
+    keys is left out: it only matters if a bag of that project is scanned, and the caller
+    already reports those.
     """
     entries = json.loads(Path(path).expanduser().read_text())
     needed = ("ego_wheel_base", "ego_front_overhang", "ego_length", "ego_width")
