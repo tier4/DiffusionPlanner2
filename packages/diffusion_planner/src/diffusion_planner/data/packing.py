@@ -45,9 +45,11 @@ SLOT_GROUPS: dict[str, tuple[tuple[str, ...], int]] = {
     "stop_lines": (("stop_lines",), NUM_STOP_LINES),
     "road_borders": (("road_borders",), NUM_ROAD_BORDERS),
 }
-# Tokens every frame has besides its slot groups: ego history, goal pose, ego shape and the
-# route waypoint tokens.
 SCENE_FRAME_TOKENS = 3 + NUM_ROUTE_TOKENS
+"""Tokens every frame has besides its slot groups: ego history, goal pose, ego shape and
+the route waypoint tokens.
+"""
+
 MAX_SCENE_ROWS = sum(num_slots for _, num_slots in SLOT_GROUPS.values()) + (
     SCENE_FRAME_TOKENS
 )
@@ -64,7 +66,15 @@ TRAFFIC_LIGHT_KEYS = (
 
 
 def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
-    """The `(..., TRAFFIC_LIGHT_DIM)` 0/1 states of `(...)` uint8 traffic lights with channel c in bit c, as `dtype`."""
+    """Decode traffic-light states stored as bits.
+
+    Args:
+        bits: Encoded states `(...)` of uint8, channel c in bit c.
+        dtype: Data type of the result.
+
+    Returns:
+        The 0/1 states `(..., TRAFFIC_LIGHT_DIM)`.
+    """
     channels = torch.arange(TRAFFIC_LIGHT_DIM, device=bits.device, dtype=torch.uint8)
     return ((bits[..., None] >> channels) & 1).to(dtype)
 
@@ -72,7 +82,14 @@ def traffic_light_from_bits(bits: torch.Tensor, dtype: torch.dtype) -> torch.Ten
 def _frame_layout(
     rows_per_frame: Sequence[int] | np.ndarray,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """The frame of each row and the frames' first rows, for frames of `rows_per_frame` rows."""
+    """Lay out frames of the given row counts one after another.
+
+    Args:
+        rows_per_frame: Number of rows of each frame.
+
+    Returns:
+        The frame of each row `(N,)` and the frames' row offsets `(B + 1,)`.
+    """
     counts = np.asarray(rows_per_frame, dtype=np.int64)
     frame = np.repeat(np.arange(len(counts), dtype=np.int64), counts)
     offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int32)
@@ -80,7 +97,15 @@ def _frame_layout(
 
 
 def _ranges(starts: np.ndarray, counts: np.ndarray) -> np.ndarray:
-    """`arange(count) + start` for each start and count, concatenated, as int64."""
+    """Concatenate `arange(count) + start` for each start and count.
+
+    Args:
+        starts: First value of each range.
+        counts: Length of each range.
+
+    Returns:
+        The concatenated ranges as int64.
+    """
     first = np.cumsum(counts) - counts
     return np.arange(int(counts.sum()), dtype=np.int64) + np.repeat(
         starts - first, counts
@@ -88,7 +113,17 @@ def _ranges(starts: np.ndarray, counts: np.ndarray) -> np.ndarray:
 
 
 def _scene_rows(group_counts: Mapping[str, Sequence[int]]) -> dict[str, torch.Tensor]:
-    """The scene row of each used slot and of each frame's frame tokens: per frame, the slot groups in `SLOT_GROUPS` order, then `SCENE_FRAME_TOKENS` rows."""
+    """Assign scene rows to the used slots and to the frame tokens.
+
+    Each frame holds its slot groups in `SLOT_GROUPS` order, then `SCENE_FRAME_TOKENS`
+    rows.
+
+    Args:
+        group_counts: Used slots of each frame, by slot group.
+
+    Returns:
+        Scene row tensors by batch key.
+    """
     counts = np.asarray(list(group_counts.values()), dtype=np.int64)
     frame, offsets = _frame_layout(counts.sum(axis=0) + SCENE_FRAME_TOKENS)
     start = offsets[:-1].numpy().astype(np.int64)
@@ -103,7 +138,14 @@ def _scene_rows(group_counts: Mapping[str, Sequence[int]]) -> dict[str, torch.Te
 
 
 def _distinct_rows(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The distinct rows of `(N, ...)` uint8 `rows` and the distinct row of each row (`(N,)` int64)."""
+    """Find the distinct rows of an array.
+
+    Args:
+        rows: Rows `(N, ...)` of uint8.
+
+    Returns:
+        The distinct rows, and the distinct row of each row `(N,)` as int64.
+    """
     flat = np.ascontiguousarray(rows).reshape(len(rows), math.prod(rows.shape[1:]))
     keys = flat.view(np.dtype((np.void, flat.shape[1]))).ravel()
     _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
@@ -111,7 +153,20 @@ def _distinct_rows(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def pack_padded_slots(frames: Sequence[Mapping[str, torch.Tensor]]) -> dict[str, Any]:
-    """Collate training frames, whose slot groups end at their last used slot as `PlannerDataset` reads them, into rows (DataLoader collate_fn): each group's used slots under `<key>__packed` with their scene rows under `<group>__scene_row` and the frames' scene layout under `scene_rows/*`. Traffic lights come as their distinct sequences of bits, each row's one under `<key>__distinct_index`."""
+    """Collate training frames into rows (DataLoader collate_fn).
+
+    Each group's used slots go under `<key>__packed`, their scene rows under
+    `<group>__scene_row` and the frames' scene layout under `scene_rows/*`. Traffic
+    lights come as their distinct sequences of bits, each row's one under
+    `<key>__distinct_index`.
+
+    Args:
+        frames: Frames whose slot groups end at their last used slot, as
+            `PlannerDataset` reads them.
+
+    Returns:
+        The collated entries by key.
+    """
     grouped = {key for keys, _ in SLOT_GROUPS.values() for key in keys}
     batch = default_collate(
         [{k: v for k, v in f.items() if k not in grouped} for f in frames]
@@ -143,7 +198,18 @@ class PackedBatch:
 
     @classmethod
     def from_tensors(cls, tensors: Mapping[str, torch.Tensor]) -> PackedBatch:
-        """Copy `tensors` into one byte buffer, each entry starting at a multiple of `PACKED_BATCH_ALIGNMENT` bytes; inside a DataLoader worker the buffer is in shared memory, so sending it to the main process copies nothing."""
+        """Copy tensors into one byte buffer.
+
+        Each entry starts at a multiple of `PACKED_BATCH_ALIGNMENT` bytes. Inside a
+        DataLoader worker the buffer is in shared memory, so sending it to the main
+        process copies nothing.
+
+        Args:
+            tensors: The batch entries by key.
+
+        Returns:
+            The packed batch.
+        """
         layout, size = [], 0
         for key, tensor in tensors.items():
             layout.append((key, tensor.dtype, tuple(tensor.shape), size))
@@ -160,17 +226,33 @@ class PackedBatch:
         return batch
 
     def pin_memory(self) -> PackedBatch:
-        """The batch in page-locked memory (what the DataLoader's pin thread calls)."""
+        """The batch in page-locked memory (what the DataLoader's pin thread calls).
+
+        Returns:
+            The pinned batch.
+        """
         return PackedBatch(self.buffer.pin_memory(), self.layout)
 
     def to(self, device: torch.device | str, non_blocking: bool = False) -> PackedBatch:
-        """The batch on `device` (what `accelerate`'s device placement calls)."""
+        """Move the batch to a device (what `accelerate`'s device placement calls).
+
+        Args:
+            device: Target device.
+            non_blocking: Whether the copy may be asynchronous.
+
+        Returns:
+            The batch on `device`.
+        """
         return PackedBatch(
             self.buffer.to(device, non_blocking=non_blocking), self.layout
         )
 
     def unpack(self) -> dict[str, torch.Tensor]:
-        """The collated entries, as views into the buffer."""
+        """The collated entries, as views into the buffer.
+
+        Returns:
+            The entries by key.
+        """
         return {
             key: self.buffer[offset : offset + math.prod(shape) * dtype.itemsize]
             .view(dtype)
@@ -180,7 +262,14 @@ class PackedBatch:
 
 
 def collate_packed_batch(frames: Sequence[Mapping[str, torch.Tensor]]) -> PackedBatch:
-    """Collate training frames into rows (`pack_padded_slots`) and pack them into one buffer (DataLoader collate_fn)."""
+    """Collate training frames into rows packed into one buffer (DataLoader collate_fn).
+
+    Args:
+        frames: Frames as `PlannerDataset` returns them.
+
+    Returns:
+        The packed batch.
+    """
     return PackedBatch.from_tensors(pack_padded_slots(frames))
 
 
@@ -198,7 +287,15 @@ class RowCapacity:
         self._growths = 0
 
     def _rows_to_add(self, name: str, rows: int) -> int:
-        """Grow the capacity of row set `name` to fit `rows` and return the number of empty rows to append."""
+        """Grow the capacity of a row set to fit its rows.
+
+        Args:
+            name: Name of the row set.
+            rows: Number of rows it needs.
+
+        Returns:
+            Number of empty rows to append.
+        """
         self._last_rows[name] = rows
         capacity = self._capacity.get(name, 0)
         if rows > capacity:
@@ -208,12 +305,24 @@ class RowCapacity:
         return capacity - rows
 
     def usage(self) -> tuple[float, int]:
-        """The share of the last padded batch's rows that are real, over all row sets, and how many batches grew a capacity (each records new CUDA graphs)."""
+        """Report how well the capacities fit.
+
+        Returns:
+            The share of the last padded batch's rows that are real, and how many
+            batches grew a capacity (each records new CUDA graphs).
+        """
         fill = sum(self._last_rows.values()) / max(sum(self._capacity.values()), 1)
         return fill, self._growths
 
     def pad(self, batch: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """`batch` with each of its row sets padded with empty rows to that set's capacity."""
+        """Pad each row set of a batch with empty rows to its capacity.
+
+        Args:
+            batch: Collated batch.
+
+        Returns:
+            The padded batch.
+        """
         capacities = dict(self._capacity)
         output = dict(batch)
         scene_rows = len(batch[SCENE_FRAME])
@@ -249,21 +358,40 @@ class RowCapacity:
 
 
 def _pad_rows(tensor: torch.Tensor, rows: int, value: float) -> torch.Tensor:
-    """`tensor` with `rows` rows of `value` appended."""
+    """Append constant rows to a tensor.
+
+    Args:
+        tensor: Tensor `(N, ...)`.
+        rows: Number of rows to append.
+        value: Value of the appended rows.
+
+    Returns:
+        The padded tensor.
+    """
     if rows == 0:
         return tensor
     return F.pad(tensor, (0, 0) * (tensor.ndim - 1) + (0, rows), value=value)
 
 
 def mark_rows_dynamic(*tensors: torch.Tensor) -> None:
-    """Mark the leading row dimension of `tensors`, whose length changes from batch to batch, as dynamic for torch.compile (lengths 0 and 1 stay static)."""
+    """Mark the leading row dimension of tensors as dynamic for torch.compile.
+
+    Lengths 0 and 1 stay static.
+
+    Args:
+        *tensors: Tensors whose length changes from batch to batch.
+    """
     for tensor in tensors:
         if tensor.shape[0] > 1:
             torch._dynamo.mark_dynamic(tensor, 0)
 
 
 def mark_slot_counts_dynamic(batch: Mapping[str, Any]) -> None:
-    """Mark the row dimension of the packed slots and of the scene rows of a collated batch as dynamic (see `mark_rows_dynamic`)."""
+    """Mark the row dimensions of a collated batch as dynamic (see `mark_rows_dynamic`).
+
+    Args:
+        batch: Collated batch.
+    """
     mark_rows_dynamic(
         *(
             value

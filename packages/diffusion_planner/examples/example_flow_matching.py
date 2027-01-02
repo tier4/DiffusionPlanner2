@@ -30,7 +30,16 @@ def make_spiral_dataset(
     noise: float,
     ambient_dim: int,
 ) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
-    """Create a noisy 2D spiral embedded in `ambient_dim` dimensions."""
+    """Create a noisy 2D spiral embedded in `ambient_dim` dimensions.
+
+    Args:
+        batch_size: Number of points.
+        noise: Standard deviation of the noise added in 2D.
+        ambient_dim: Dimension of the embedding space, at least 2.
+
+    Returns:
+        Points `(batch_size, ambient_dim)`, and the projection of such points to 2D.
+    """
     intrinsic_dim = 2
 
     if ambient_dim < intrinsic_dim:
@@ -54,7 +63,12 @@ def make_spiral_dataset(
 
 
 class SpiralX0Model(nn.Module):
-    """Predict clean ambient-space samples from noisy states and flow time."""
+    """Predict clean ambient-space samples from noisy states and flow time.
+
+    Args:
+        ambient_dim: Dimension of the samples.
+        hidden_dim: Width of the hidden layers.
+    """
 
     def __init__(self, ambient_dim: int, hidden_dim: int) -> None:
         super().__init__()
@@ -69,7 +83,15 @@ class SpiralX0Model(nn.Module):
         )
 
     def forward(self, state: torch.Tensor, time: torch.Tensor) -> torch.Tensor:
-        """Predict clean samples from state `(B, D)` and time `(B,)`."""
+        """Predict clean samples from noisy states.
+
+        Args:
+            state: Noisy states `(B, D)`.
+            time: Flow times `(B,)`.
+
+        Returns:
+            Predicted clean samples `(B, D)`.
+        """
         return self.network(torch.cat((state, time[:, None]), dim=-1))
 
 
@@ -81,7 +103,16 @@ def train(
     learning_rate: float,
     weight_decay: float,
 ) -> None:
-    """Train the toy x0 model with the shared flow-matching loss."""
+    """Train the toy x0 model with the shared flow-matching loss.
+
+    Args:
+        model: Model trained in place.
+        dataset: Clean samples `(N, D)`.
+        steps: Number of optimizer steps.
+        batch_size: Samples per step.
+        learning_rate: Learning rate.
+        weight_decay: Weight decay.
+    """
     optimizer = build_optimizer(
         model=model,
         output_layers=(model.network[-1],),
@@ -120,7 +151,18 @@ def generate(
     sampling_steps: int,
     device: torch.device,
 ) -> np.ndarray:
-    """Generate ambient-space spiral samples with shared Heun integration."""
+    """Generate ambient-space spiral samples with shared Heun integration.
+
+    Args:
+        model: Trained model.
+        sample_count: Number of samples.
+        ambient_dim: Dimension of the samples.
+        sampling_steps: Number of integration steps.
+        device: Device to sample on.
+
+    Returns:
+        Generated samples `(sample_count, ambient_dim)`.
+    """
     initial_state = torch.randn(sample_count, ambient_dim, device=device)
     model.eval()
     with torch.no_grad():
@@ -139,7 +181,13 @@ def save_plot(
     generated: np.ndarray,
     output: Path,
 ) -> None:
-    """Save reference and generated 2D samples as an interactive HTML plot."""
+    """Save reference and generated 2D samples as an interactive HTML plot.
+
+    Args:
+        reference: Dataset samples `(N, 2)`.
+        generated: Generated samples `(M, 2)`.
+        output: HTML file to write.
+    """
     figure = go.Figure()
     figure.add_trace(
         go.Scattergl(
@@ -169,7 +217,11 @@ def save_plot(
 
 
 def parse_args() -> argparse.Namespace:
-    """Parse command-line arguments."""
+    """Parse command-line arguments.
+
+    Returns:
+        The parsed options.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-size", type=int, default=10_000)
     parser.add_argument("--sample-count", type=int, default=5_000)

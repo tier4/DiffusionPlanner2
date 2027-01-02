@@ -54,7 +54,7 @@ class AgentLabelIndex(IntEnum):
 
 
 class LaneIndex(IntEnum):
-    """Indices in lane point tensors (left and right boundary points, no centerline)."""
+    """Indices in lane point tensors (left and right boundary points)."""
 
     LEFT_X = 0
     LEFT_Y = 1
@@ -73,7 +73,6 @@ class TrafficLightIndex(IntEnum):
     IS_ARROW = 5
 
 
-# Expected rank after removing an optional leading batch dimension.
 FRAME_KEY_NDIMS: dict[str, int] = {
     "ego_agent_past": 2,
     "neighbor_agents_past": 3,
@@ -95,6 +94,7 @@ FRAME_KEY_NDIMS: dict[str, int] = {
     "turn_indicators_future": 1,
     "lane_traffic_light_future": 3,
 }
+"""Expected rank after removing an optional leading batch dimension."""
 
 REQUIRED_FRAME_KEYS = frozenset(
     {

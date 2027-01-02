@@ -16,6 +16,11 @@ class PlannerStartDecisionAugmentation:
     """Move a recent start transition from ego history to ego future.
 
     The ego's turn-indicator reports move with it, so the indicator keeps its timing to the start.
+
+    Args:
+        probability: Probability of applying the augmentation.
+        stop_speed_threshold: Speed at or below which the ego counts as stopped [m/s].
+        max_shift_steps: Largest number of steps a start is moved.
     """
 
     def __init__(
@@ -31,6 +36,14 @@ class PlannerStartDecisionAugmentation:
             raise ValueError("max_shift_steps must be positive")
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Randomly move a recent ego start into the future.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The augmented frame.
+        """
         output = dict(input_data)
         past = input_data.get("ego_agent_past")
         future = input_data.get("ego_agent_future")
@@ -60,6 +73,15 @@ class PlannerStartDecisionAugmentation:
         return recenter_frame_to_pose(output, current_pose[:2], heading)
 
     def _find_start_index(self, speeds: NDArray[Any], past_length: int) -> int | None:
+        """Find a recent transition from stopped to moving.
+
+        Args:
+            speeds: Ego speeds over past and future.
+            past_length: Number of past steps.
+
+        Returns:
+            Index of the first moving step, or None.
+        """
         first_candidate = max(1, past_length - self.max_shift_steps)
         for index in range(first_candidate, past_length):
             was_stopped = speeds[index - 1] <= self.stop_speed_threshold
@@ -70,6 +92,15 @@ class PlannerStartDecisionAugmentation:
 
     @staticmethod
     def _shift_right(sequence: NDArray[Any], shift_steps: int) -> NDArray[Any]:
+        """Delay a sequence, repeating its first element.
+
+        Args:
+            sequence: Sequence `(T, ...)`.
+            shift_steps: Number of steps, at least 1.
+
+        Returns:
+            The shifted sequence.
+        """
         shifted = np.empty_like(sequence)
         shifted[:shift_steps] = sequence[0]
         shifted[shift_steps:] = sequence[:-shift_steps]

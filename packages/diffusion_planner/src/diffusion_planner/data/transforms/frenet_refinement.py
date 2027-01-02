@@ -38,12 +38,12 @@ from .pose_augmentation import (
     undo_pose_augmentation,
 )
 
-# Recorded points closer than this are jitter, a standstill or a crawl: their directions
-# are noise, so they do not shape the path an augmented ego may drive along faster.
 PATH_SPACING_M = 0.5
+"""Recorded points closer than this are jitter, a standstill or a crawl: their
+directions are noise, so they do not shape the path an augmented ego may drive along
+faster.
+"""
 
-# Candidate merge times, tried shortest first: every 0.1 s up to 2 s, where most merges
-# land, then coarser for slow departures.
 MERGE_TIMES_S = (
     *np.round(np.arange(0.5, 2.05, 0.1), 1).tolist(),
     2.5,
@@ -53,10 +53,23 @@ MERGE_TIMES_S = (
     5.0,
     6.0,
 )
+"""Candidate merge times, tried shortest first: every 0.1 s up to 2 s, where most merges
+land, then coarser for slow departures.
+"""
 
 
 class PlannerFrenetRefinement:
-    """Reconnect a pose-augmented ego future to the recorded ego in the Frenet frame."""
+    """Reconnect a pose-augmented ego future to the recorded ego in the Frenet frame.
+
+    Args:
+        merge_times_s: Candidate merge times [s].
+        time_step_s: Time step of the future [s].
+        stop_speed_threshold: Speed at or below which the ego counts as stopped [m/s].
+        lateral_acceleration_limit: Limit in m/s^2.
+        lateral_jerk_limit: Limit in m/s^3.
+        yaw_rate_limit: Limit in rad/s.
+        longitudinal_acceleration_limit: Limit in m/s^2.
+    """
 
     def __init__(
         self,
@@ -89,7 +102,14 @@ class PlannerFrenetRefinement:
     def __call__(self, input_data: FrameLike) -> Frame:
         """Refine the future of a pose-augmented frame. Unlike the iLQR refinement,
         a frame without a feasible merge, or whose recorded future reverses, has its
-        pose augmentation undone rather than keeping a discontinuous future."""
+        pose augmentation undone rather than keeping a discontinuous future.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The refined frame.
+        """
         output = dict(input_data)
         future = augmented_future(input_data)
         if future is None:
@@ -119,10 +139,17 @@ class PlannerFrenetRefinement:
         recorded_state: NDArray[Any],
         wheelbase: float,
     ) -> NDArray[Any] | None:
-        """The refined future, or None when no merge time is feasible.
+        """Merge the augmented ego into the recorded future.
 
-        ``current`` is the current ego state, ``recorded_state`` the recorded one
-        before ego state augmentation with its pose in the augmented frame.
+        Args:
+            future: Recorded ego future `(T, D)`.
+            current: Current ego state.
+            recorded_state: Recorded ego state before ego state augmentation, with its
+                pose in the augmented frame.
+            wheelbase: Wheelbase [m].
+
+        Returns:
+            The refined future `(T, D)`, or None.
         """
         states = np.r_[current[None], future].astype(np.float64)
         xy = np.r_[recorded_state[None, :2], future[:, :2]].astype(np.float64)
@@ -182,14 +209,31 @@ class PlannerFrenetRefinement:
 
 @njit(cache=True)
 def _wrap(angle: float) -> float:
+    """Wrap an angle.
+
+    Args:
+        angle: Angle [rad].
+
+    Returns:
+        The angle in [-pi, pi].
+    """
     return np.arctan2(np.sin(angle), np.cos(angle))
 
 
 @njit(cache=True)
 def _thin(xy: NDArray[Any], spacing: float) -> NDArray[Any]:
-    """Indices of the first point, the points at least ``spacing`` from the previous
-    kept one, and the last point unless it is within 1 cm of the last kept one (an
-    ego that stops stays on its stop point)."""
+    """Thin a polyline to points at least ``spacing`` apart.
+
+    The last point is kept unless it is within 1 cm of the last kept one (an ego that
+    stops stays on its stop point).
+
+    Args:
+        xy: Points `(N, 2)`.
+        spacing: Minimum distance between kept points [m].
+
+    Returns:
+        Indices of the kept points.
+    """
     kept = np.zeros(len(xy), dtype=np.int64)
     count = 1
     for k in range(1, len(xy)):
@@ -208,9 +252,20 @@ def _thin(xy: NDArray[Any], spacing: float) -> NDArray[Any]:
 def _path_at(
     xy: NDArray[Any], cos_sin: NDArray[Any], arc: NDArray[Any], s: float
 ) -> tuple[float, float, float, float, float]:
-    """Point, unit tangent and curvature at arc length ``s``. Past either end the path
-    continues as a circular arc with the end's curvature, so curvature stays
-    continuous for an ego entering or leaving it."""
+    """Evaluate the path at arc length ``s``.
+
+    Past either end the path continues as a circular arc with the end's curvature, so
+    curvature stays continuous for an ego entering or leaving it.
+
+    Args:
+        xy: Path points `(N, 2)`.
+        cos_sin: Unit tangents of the path points `(N, 2)`.
+        arc: Arc length of each path point.
+        s: Arc length.
+
+    Returns:
+        x, y, cos, sin and curvature.
+    """
     last = len(arc) - 1
     if last == 0:
         return _continue(xy, cos_sin, 0, 0.0, s)
@@ -240,7 +295,18 @@ def _path_at(
 def _continue(
     xy: NDArray[Any], cos_sin: NDArray[Any], i: int, curvature: float, ds: float
 ) -> tuple[float, float, float, float, float]:
-    """The circular arc of ``curvature`` through path point ``i``, ``ds`` from it."""
+    """Follow a circular arc from a path point.
+
+    Args:
+        xy: Path points `(N, 2)`.
+        cos_sin: Unit tangents of the path points `(N, 2)`.
+        i: Index of the path point.
+        curvature: Curvature of the arc [1/m].
+        ds: Signed distance from the path point [m].
+
+    Returns:
+        x, y, cos, sin and curvature.
+    """
     start = np.arctan2(cos_sin[i, 1], cos_sin[i, 0])
     end = start + curvature * ds
     if abs(curvature * ds) < 1e-9:
@@ -253,8 +319,19 @@ def _continue(
 
 @njit(cache=True)
 def _point_curvature(cos_sin: NDArray[Any], arc: NDArray[Any], i: int) -> float:
-    """Curvature at path point ``i``: its heading change over the neighbouring points,
-    so that it varies continuously along the path."""
+    """Curvature at a path point.
+
+    Taken from the heading change over the neighbouring points, so that it varies
+    continuously along the path.
+
+    Args:
+        cos_sin: Unit tangents of the path points `(N, 2)`.
+        arc: Arc length of each path point.
+        i: Index of the path point.
+
+    Returns:
+        Curvature [1/m].
+    """
     low, high = max(i - 1, 0), min(i + 1, len(arc) - 1)
     turn = _wrap(
         np.arctan2(cos_sin[high, 1], cos_sin[high, 0])
@@ -267,7 +344,17 @@ def _point_curvature(cos_sin: NDArray[Any], arc: NDArray[Any], i: int) -> float:
 def _along(
     xy: NDArray[Any], cos_sin: NDArray[Any], arc: NDArray[Any], s: float
 ) -> float:
-    """Signed distance of the path point at ``s`` ahead of the origin along its tangent."""
+    """Signed distance of the path point at ``s`` ahead of the origin along its tangent.
+
+    Args:
+        xy: Path points `(N, 2)`.
+        cos_sin: Unit tangents of the path points `(N, 2)`.
+        arc: Arc length of each path point.
+        s: Arc length.
+
+    Returns:
+        The signed distance [m].
+    """
     px, py, tx, ty, _ = _path_at(xy, cos_sin, arc, s)
     return px * tx + py * ty
 
@@ -276,10 +363,15 @@ def _along(
 def _project_origin(
     xy: NDArray[Any], cos_sin: NDArray[Any], arc: NDArray[Any]
 ) -> tuple[float, float, float]:
-    """Longitudinal, lateral and heading offsets of the ego (origin, +x) from the path.
+    """Offsets of the ego (origin, +x) from the path.
 
-    The foot point is bracketed around the projection on the first tangent and
-    bisected, so the ego pose is reproduced exactly.
+    Args:
+        xy: Path points `(N, 2)`.
+        cos_sin: Unit tangents of the path points `(N, 2)`.
+        arc: Arc length of each path point.
+
+    Returns:
+        The longitudinal, lateral and heading offsets.
     """
     guess = -(xy[0, 0] * cos_sin[0, 0] + xy[0, 1] * cos_sin[0, 1])
     low, high = guess - 1.0, guess + 1.0
@@ -300,10 +392,16 @@ def _project_origin(
 
 @njit(cache=True)
 def _quintic(u: float) -> tuple[float, float, float, float, float, float, float, float]:
-    """The unit quintics at ``u`` in [0, 1] and their first three derivatives.
+    """Evaluate the unit quintics and their derivatives.
 
-    ``f`` goes from (1, 0, 0) to (0, 0, 0) and carries an offset; ``g`` goes from
-    (0, 1, 0) to (0, 0, 0) and carries a rate.
+    ``f`` goes from (1, 0, 0) to (0, 0, 0) and carries an offset; ``g`` goes from (0, 1,
+    0) to (0, 0, 0) and carries a rate.
+
+    Args:
+        u: Merge progress in [0, 1].
+
+    Returns:
+        ``f`` and its first three derivatives, then ``g`` and its.
     """
     u2 = u * u
     u3 = u2 * u
@@ -329,9 +427,21 @@ def _offsets(
     dy_rate: float,
     merge: float,
 ) -> tuple[float, float, float, float, float, float, float]:
-    """At merge progress ``u``: the longitudinal offset, the rate it adds and how much
-    of the recording's residual comes back; then the lateral offset and its first three
-    time derivatives. The offsets hold (``held``) until the recorded ego moves."""
+    """Evaluate the decaying offsets at one merge progress.
+
+    Args:
+        u: Merge progress in [0, 1].
+        held: Whether the offsets still hold, before the recorded ego moves.
+        ds: Initial longitudinal offset [m].
+        ds_rate: Initial longitudinal rate [m/s].
+        dy: Initial lateral offset [m].
+        dy_rate: Initial lateral rate [m/s].
+        merge: Merge time [s].
+
+    Returns:
+        The longitudinal offset, the rate it adds, the share of the recording's residual
+        that is back, then the lateral offset and its first three time derivatives.
+    """
     f, f1, f2, f3, g, g1, g2, g3 = _quintic(u)
     if held:
         return ds, 0.0, 0.0, dy, 0.0, 0.0, 0.0
@@ -348,6 +458,15 @@ def _offsets(
 
 @njit(cache=True)
 def _yaw_rate(heading: NDArray[Any], dt: float) -> NDArray[Any]:
+    """Differentiate the heading, centrally except at the ends.
+
+    Args:
+        heading: Heading at each step [rad].
+        dt: Time step [s].
+
+    Returns:
+        Yaw rate at each step [rad/s].
+    """
     n = len(heading)
     out = np.empty(n)
     out[0] = _wrap(heading[1] - heading[0]) / dt
@@ -359,7 +478,15 @@ def _yaw_rate(heading: NDArray[Any], dt: float) -> NDArray[Any]:
 
 @njit(cache=True)
 def _forward(xy: NDArray[Any], heading: NDArray[Any]) -> NDArray[Any]:
-    """How far each step goes the way the ego faces at its end."""
+    """How far each step goes the way the ego faces at its end.
+
+    Args:
+        xy: Positions `(N, 2)`.
+        heading: Heading at each step [rad].
+
+    Returns:
+        The signed distance of each step [m].
+    """
     motion = xy[1:] - xy[:-1]
     return motion[:, 0] * np.cos(heading[1:]) + motion[:, 1] * np.sin(heading[1:])
 
@@ -368,9 +495,19 @@ def _forward(xy: NDArray[Any], heading: NDArray[Any]) -> NDArray[Any]:
 def _drivable(
     trajectory: NDArray[Any], recorded_xy: NDArray[Any], recorded_heading: NDArray[Any]
 ) -> bool:
-    """No step of the ``x, y, cos, sin, ...`` rows goes more than 1 cm further
-    against the way the ego faces than the recording's step does, and the path does
-    not cross itself."""
+    """Check that a trajectory neither reverses nor crosses itself.
+
+    A step may go at most 1 cm further against the ego's heading than the recording's
+    step does.
+
+    Args:
+        trajectory: Rows ``x, y, cos, sin, ...``.
+        recorded_xy: Recorded positions `(N, 2)`.
+        recorded_heading: Recorded headings [rad].
+
+    Returns:
+        Whether the trajectory is drivable.
+    """
     heading = np.arctan2(trajectory[:, 3], trajectory[:, 2])
     ours = _forward(trajectory[:, :2], heading)
     theirs = np.minimum(_forward(recorded_xy, recorded_heading), 0.0)
@@ -381,8 +518,17 @@ def _drivable(
 
 @njit(cache=True)
 def _crosses_itself(xy: NDArray[Any]) -> bool:
-    """Whether the polyline, thinned like the path (so jitter does not count), crosses
-    itself; neighbouring segments only meet at their shared point."""
+    """Check whether a polyline crosses itself.
+
+    It is thinned like the path, so jitter does not count; neighbouring segments only
+    meet at their shared point.
+
+    Args:
+        xy: Points `(N, 2)`.
+
+    Returns:
+        Whether it crosses itself.
+    """
     p = xy[_thin(xy, PATH_SPACING_M)]
     for i in range(len(p) - 1):
         ax, ay, bx, by = p[i, 0], p[i, 1], p[i + 1, 0], p[i + 1, 1]
@@ -414,11 +560,26 @@ def _merge(
     dt: float,
     limits: NDArray[Any],
 ) -> NDArray[Any]:
-    """The first feasible candidate, shortest merge time first, as ``(T, 6)`` rows
-    ``x, y, cos, sin, speed, yaw_rate`` from the current step; ``(0, 6)`` if none.
+    """Build the first feasible candidate, shortest merge time first.
 
-    The recorded ego is at ``recorded_xy`` with ``recorded_heading``, at arc length
-    ``arc`` on the thinned path ``path_xy``.
+    Args:
+        path_xy: Points of the thinned path `(N, 2)`.
+        path_cos_sin: Unit tangents of the thinned path `(N, 2)`.
+        path_arc: Arc length of each point of the thinned path.
+        recorded_xy: Recorded positions `(T, 2)`.
+        recorded_heading: Recorded headings [rad].
+        arc: Arc length of the recorded ego on the path at each step.
+        speed: Recorded speeds [m/s].
+        yaw_rate: Recorded yaw rates [rad/s].
+        start: First step at which the recorded ego moves.
+        merge_times: Candidate merge times [s], ascending.
+        dt: Time step [s].
+        limits: Lateral acceleration, lateral jerk, yaw rate and longitudinal
+            acceleration limits.
+
+    Returns:
+        Rows `(T, 6)` ``x, y, cos, sin, speed, yaw_rate`` from the current step; `(0,
+        6)` if no candidate is feasible.
     """
     steps = len(arc)
     ds, dy, dtheta = _project_origin(path_xy, path_cos_sin, path_arc)

@@ -24,5 +24,12 @@ class PlannerNormalizer(nn.Module):
         )
 
     def denormalize(self, ego_target: torch.Tensor) -> torch.Tensor:
-        """Ego target `(B, T, 4)` back to the ego future in metres."""
+        """Denormalize the ego target.
+
+        Args:
+            ego_target: Normalized ego target `(B, T, 4)`.
+
+        Returns:
+            The ego future `(B, T, 4)` in metres.
+        """
         return ego_target * self.ego_target_scale + self.ego_target_mean

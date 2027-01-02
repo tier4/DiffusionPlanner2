@@ -80,7 +80,7 @@ reader = mpd.FrameReader(bag_path, map_path, spec, param)
 record = reader.create_frame_record(frame_time_ns)
 ```
 
-The result contains unbatched `frames`, existing v5 `metadata` (including
+The result contains unbatched `frames`, `metadata` (including
 `x,y,z,qx,qy,qz,qw`), and `pose_frame_id`. Inputs, labels and pose use the latest
 odometry header at or before the request. Missing odometry, lookback greater than
 `frame_interval_s`, or unusable tensors raise `ValueError` with the reason.

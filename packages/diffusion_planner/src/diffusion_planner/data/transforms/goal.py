@@ -10,7 +10,13 @@ from .pose_augmentation import recenter_frame_to_pose
 
 
 class PlannerGoalTransform:
-    """Replace a nearby goal position with the stopped ego-future endpoint."""
+    """Replace a nearby goal position with the stopped ego-future endpoint.
+
+    Args:
+        stop_speed_threshold: Speed at or below which the ego counts as stopped [m/s].
+        time_shift_probability: Probability of moving the ego forward in time.
+        goal_tolerance_m: Largest distance from the stopped endpoint to the goal [m].
+    """
 
     def __init__(
         self,
@@ -23,6 +29,14 @@ class PlannerGoalTransform:
         self.goal_tolerance_m = goal_tolerance_m
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Align the goal with the stopped endpoint, then randomly shift the ego time.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The transformed frame.
+        """
         output = dict(input_data)
         goal_pose = input_data.get("goal_pose")
         ego_future = input_data.get("ego_agent_future")
@@ -42,7 +56,14 @@ class PlannerGoalTransform:
         return self._shift_ego_time(output)
 
     def _shift_ego_time(self, input_data: FrameLike) -> Frame:
-        """Move ego time forward while leaving every other sequence unshifted."""
+        """Move ego time forward while leaving every other sequence unshifted.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The shifted frame, or a copy when not shifted.
+        """
         output = dict(input_data)
         past = input_data["ego_agent_past"]
         future = input_data["ego_agent_future"]

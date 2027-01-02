@@ -13,6 +13,11 @@ from diffusion_planner.version import model_version
 
 
 def _parse_args() -> argparse.Namespace:
+    """Parse command-line arguments.
+
+    Returns:
+        The parsed options.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--opset-version", type=int, default=20)
@@ -25,6 +30,11 @@ def _parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Export the checkpoint given on the command line.
+
+    Returns:
+        The process exit code.
+    """
     args = _parse_args()
     checkpoint_path = args.checkpoint.expanduser().resolve()
     model = load_model(checkpoint_path, DiffusionPlanner)

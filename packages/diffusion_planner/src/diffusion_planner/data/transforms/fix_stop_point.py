@@ -9,7 +9,13 @@ from .base import Frame, FrameLike
 
 
 class PlannerFixStopPoint:
-    """Hold the ego future pose after its first low-speed point."""
+    """Hold the ego future pose after its first low-speed point.
+
+    Args:
+        stop_speed_threshold: Speed at or below which the ego counts as stopped [m/s].
+        stopped_ego_search_start_index: First future step searched when the ego is
+            currently stopped.
+    """
 
     def __init__(
         self,
@@ -22,6 +28,14 @@ class PlannerFixStopPoint:
         self.stopped_ego_search_start_index = stopped_ego_search_start_index
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Hold the ego future from its first stop point on.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The frame with the fixed future.
+        """
         output = dict(input_data)
         future = input_data.get("ego_agent_future")
         if future is None or len(future) == 0:

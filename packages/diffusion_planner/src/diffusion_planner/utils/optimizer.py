@@ -12,11 +12,11 @@ from dion.cuda_graph import CudaGraphOptimizer
 ParamEntry = tuple[str, nn.Parameter]
 ParamGroups = dict[str, list[ParamEntry]]
 
-# Coefficients of the quintic Newton-Schulz iteration, from Keller Jordan's Muon.
 NS_COEFFICIENTS = (3.4445, -4.7750, 2.0315)
+"""Coefficients of the quintic Newton-Schulz iteration, from Keller Jordan's Muon."""
+
 NS_STEPS = 5
 
-# Affine normalization parameters and lookup tables are optimized without decay.
 NO_DECAY_MODULES = (
     nn.LayerNorm,
     nn.GroupNorm,
@@ -28,12 +28,21 @@ NO_DECAY_MODULES = (
     nn.InstanceNorm3d,
     nn.Embedding,
 )
+"""Affine normalization parameters and lookup tables are optimized without decay."""
 
 
 def classify_params(
     model: nn.Module, output_layers: Sequence[nn.Module]
 ) -> ParamGroups:
-    """Classify trainable parameters into Muon and AdamW groups."""
+    """Classify trainable parameters into Muon and AdamW groups.
+
+    Args:
+        model: Model to optimize.
+        output_layers: Layers optimized with AdamW instead of Muon.
+
+    Returns:
+        Named parameters by group.
+    """
     groups: ParamGroups = {
         "muon": [],
         "adamw_decay": [],
@@ -67,7 +76,13 @@ def classify_params(
 def _validate_param_groups(
     model: nn.Module, groups: ParamGroups, output_parameter_ids: set[int]
 ) -> None:
-    """Verify that every trainable parameter is classified exactly once."""
+    """Verify that every trainable parameter is classified exactly once.
+
+    Args:
+        model: Model to optimize.
+        groups: Classified parameters.
+        output_parameter_ids: Ids of the output layers' parameters.
+    """
     expected = {
         id(parameter): name
         for name, parameter in model.named_parameters()
@@ -103,7 +118,15 @@ def _validate_param_groups(
 def newton_schulz(
     matrices: torch.Tensor, epsilon: float | torch.Tensor = 1e-7
 ) -> torch.Tensor:
-    """Orthogonalize a matrix or a stack of matrices with the quintic Newton-Schulz iteration in bfloat16."""
+    """Orthogonalize matrices with the quintic Newton-Schulz iteration in bfloat16.
+
+    Args:
+        matrices: A matrix or a stack of matrices.
+        epsilon: Lower bound of the norm.
+
+    Returns:
+        The orthogonalized matrices.
+    """
     a, b, c = NS_COEFFICIENTS
     orthogonal = matrices.bfloat16().reshape(-1, *matrices.shape[-2:])
     transposed = orthogonal.shape[-2] > orthogonal.shape[-1]
@@ -130,7 +153,17 @@ MUON_ORTHOGONALIZATIONS = {
 def _param_group(
     entries: list[ParamEntry], algorithm: str, weight_decay: float, epsilon: float
 ) -> dict:
-    """One Dion parameter group over the classified parameters `entries`."""
+    """Create one Dion parameter group.
+
+    Args:
+        entries: Classified parameters.
+        algorithm: "muon" or "adamw".
+        weight_decay: Weight decay.
+        epsilon: Epsilon of the algorithm.
+
+    Returns:
+        The parameter group.
+    """
     return {
         "params": [parameter for _, parameter in entries],
         "algorithm": algorithm,
@@ -153,7 +186,27 @@ def build_optimizer(
     cuda_graph: bool = False,
     verbose: bool = False,
 ) -> torch.optim.Optimizer:
-    """Build one Dion Muon optimizer (Muon on hidden matrices, AdamW on output layers and scalars), its step optionally replayed as a CUDA graph."""
+    """Build one Dion Muon optimizer.
+
+    Muon updates the hidden matrices, AdamW the output layers and scalars.
+
+    Args:
+        model: Model to optimize.
+        output_layers: Layers optimized with AdamW instead of Muon.
+        learning_rate: Learning rate.
+        weight_decay: Weight decay.
+        muon_momentum: Muon momentum.
+        muon_nesterov: Whether Muon uses Nesterov momentum.
+        muon_orthogonalization: A key of `MUON_ORTHOGONALIZATIONS`.
+        muon_eps: Muon epsilon.
+        adamw_betas: AdamW betas.
+        adamw_eps: AdamW epsilon.
+        cuda_graph: Whether to replay the step as a CUDA graph.
+        verbose: Whether to print the parameter groups.
+
+    Returns:
+        The optimizer.
+    """
     if muon_orthogonalization not in MUON_ORTHOGONALIZATIONS:
         raise ValueError(
             f"unknown muon_orthogonalization {muon_orthogonalization!r}, "

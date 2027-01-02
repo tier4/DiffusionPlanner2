@@ -18,7 +18,18 @@ def sample_time(
     mean: float,
     std: float,
 ) -> torch.Tensor:
-    """Sample `(B,)` flow times from a logistic-normal distribution."""
+    """Sample flow times from a logistic-normal distribution.
+
+    Args:
+        batch_size: Number of samples.
+        device: Device of the result.
+        dtype: Data type of the result.
+        mean: Mean before the sigmoid transform.
+        std: Standard deviation before the sigmoid transform.
+
+    Returns:
+        Flow times `(B,)`.
+    """
     normal = torch.randn(batch_size, device=device, dtype=dtype)
     return torch.sigmoid(normal * std + mean)
 
@@ -73,7 +84,16 @@ def x0_velocity_error(
     time: torch.Tensor,
     epsilon: float,
 ) -> torch.Tensor:
-    """Convert raw x0 error into flow-velocity error."""
+    """Convert raw x0 error into flow-velocity error.
+
+    Args:
+        error: x0 error `(B, ...)`.
+        time: Flow times `(B,)`.
+        epsilon: Lower bound of `1 - time`.
+
+    Returns:
+        The velocity error `(B, ...)`.
+    """
     time_view = time.reshape(time.shape[0], *([1] * (error.ndim - 1)))
     return error / (1 - time_view).clamp_min(epsilon)
 
@@ -84,7 +104,17 @@ def predict_velocity(
     time: torch.Tensor,
     epsilon: float,
 ) -> torch.Tensor:
-    """Convert an x0 prediction into an ODE velocity."""
+    """Convert an x0 prediction into an ODE velocity.
+
+    Args:
+        x0_model: Function mapping a noisy state and `(B,)` time to clean state.
+        state: State `(B, ...)`.
+        time: Flow times `(B,)`.
+        epsilon: Lower bound of `1 - time`.
+
+    Returns:
+        The velocity `(B, ...)`.
+    """
     x0_prediction = x0_model(state, time)
     time_view = time.reshape(time.shape[0], *([1] * (state.ndim - 1)))
     return (x0_prediction - state) / (1 - time_view).clamp_min(epsilon)
@@ -97,7 +127,18 @@ def euler_step(
     next_time: torch.Tensor,
     epsilon: float,
 ) -> torch.Tensor:
-    """Advance one x0-prediction ODE step with Euler integration."""
+    """Advance one x0-prediction ODE step with Euler integration.
+
+    Args:
+        x0_model: Function mapping a noisy state and `(B,)` time to clean state.
+        state: State `(B, ...)`.
+        time: Flow times `(B,)`.
+        next_time: Flow times after the step `(B,)`.
+        epsilon: Lower bound of `1 - time`.
+
+    Returns:
+        The next state.
+    """
     velocity = predict_velocity(x0_model, state, time, epsilon)
     step_size = (next_time - time).reshape(time.shape[0], *([1] * (state.ndim - 1)))
     return state + step_size * velocity
@@ -110,7 +151,18 @@ def heun_step(
     next_time: torch.Tensor,
     epsilon: float,
 ) -> torch.Tensor:
-    """Advance one x0-prediction ODE step with Heun integration."""
+    """Advance one x0-prediction ODE step with Heun integration.
+
+    Args:
+        x0_model: Function mapping a noisy state and `(B,)` time to clean state.
+        state: State `(B, ...)`.
+        time: Flow times `(B,)`.
+        next_time: Flow times after the step `(B,)`.
+        epsilon: Lower bound of `1 - time`.
+
+    Returns:
+        The next state.
+    """
     velocity = predict_velocity(x0_model, state, time, epsilon)
     step_size = (next_time - time).reshape(time.shape[0], *([1] * (state.ndim - 1)))
     euler_state = state + step_size * velocity
@@ -125,7 +177,18 @@ def sample(
     epsilon: float,
     project_state: StateProjector,
 ) -> torch.Tensor:
-    """Integrate with Heun steps followed by one final Euler step."""
+    """Integrate with Heun steps followed by one final Euler step.
+
+    Args:
+        x0_model: Function mapping a noisy state and `(B,)` time to clean state.
+        initial_state: Noise to start from `(B, ...)`.
+        num_steps: Number of integration steps.
+        epsilon: Lower bound of `1 - time`.
+        project_state: Applied to the state after every step.
+
+    Returns:
+        The final state.
+    """
     batch = initial_state.shape[0]
     state = project_state(initial_state)
     timesteps = torch.linspace(

@@ -22,7 +22,22 @@ def build_accelerator(
     dataloader_dispatch_batches: bool = False,
     dataloader_non_blocking: bool = True,
 ) -> Accelerator:
-    """Build an Accelerator from Hydra-friendly primitive options."""
+    """Build an Accelerator from Hydra-friendly primitive options.
+
+    Args:
+        cpu: Whether to run on the CPU.
+        mixed_precision: Mixed-precision mode.
+        split_batches: Whether a batch is split across the processes.
+        compile: Whether to use torch.compile.
+        compile_backend: Backend of torch.compile.
+        compile_mode: Mode of torch.compile.
+        compile_dynamic: Whether to compile with dynamic shapes.
+        dataloader_dispatch_batches: Whether the main process loads all batches.
+        dataloader_non_blocking: Whether device copies may be asynchronous.
+
+    Returns:
+        The Accelerator.
+    """
     backend = DynamoBackend(compile_backend.upper()) if compile else DynamoBackend.NO
     return Accelerator(
         cpu=cpu,

@@ -12,17 +12,22 @@ from ..dimensions import (
 )
 from .base import Frame, FrameLike
 
-# Longitudinal dimensions share one scale so their ratios stay consistent.
 _LONGITUDINAL_INDICES = (
     EGO_SHAPE_BASE_LINK_TO_FRONT_INDEX,
     EGO_SHAPE_LENGTH_INDEX,
     EGO_SHAPE_WHEEL_BASE_INDEX,
 )
+"""Longitudinal dimensions share one scale so their ratios stay consistent."""
 
 
 class PlannerEgoShapeAugmentation:
     """Randomly reduce the ego shape: one scale for base_link_to_front, length and
-    wheel base, and an independent scale for width."""
+    wheel base, and an independent scale for width.
+
+    Args:
+        scale_range: Range of the random scales.
+        probability: Probability of applying the augmentation.
+    """
 
     def __init__(
         self,
@@ -33,6 +38,14 @@ class PlannerEgoShapeAugmentation:
         self.probability = probability
 
     def __call__(self, input_data: FrameLike) -> Frame:
+        """Randomly scale the ego shape of one frame.
+
+        Args:
+            input_data: Planner frame.
+
+        Returns:
+            The augmented frame.
+        """
         output = dict(input_data)
         if "ego_shape" not in input_data or np.random.random() >= self.probability:
             return output

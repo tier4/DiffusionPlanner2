@@ -19,7 +19,15 @@ def load_model[ModelT: nn.Module](
     path: str | Path,
     model_factory: Callable[..., ModelT],
 ) -> ModelT:
-    """Construct a model from its saved config and load its weights on CPU."""
+    """Construct a model from its saved config and load its weights on CPU.
+
+    Args:
+        path: Checkpoint file.
+        model_factory: Builds the model from its saved config.
+
+    Returns:
+        The model on the CPU.
+    """
     checkpoint_path = Path(path).expanduser()
     checkpoint: dict[str, Any] = torch.load(
         checkpoint_path, map_location="cpu", weights_only=False
@@ -33,7 +41,14 @@ def load_model[ModelT: nn.Module](
 
 
 def load_wandb_run_id(path: str | Path) -> str | None:
-    """Return the W&B run ID that produced a checkpoint, if one was recorded."""
+    """Return the W&B run ID that produced a checkpoint, if one was recorded.
+
+    Args:
+        path: Checkpoint file.
+
+    Returns:
+        The run ID, or None.
+    """
     checkpoint: dict[str, Any] = torch.load(
         Path(path).expanduser(), map_location="cpu", weights_only=False, mmap=True
     )
@@ -41,7 +56,12 @@ def load_wandb_run_id(path: str | Path) -> str | None:
 
 
 def _check_model_version(checkpoint: Mapping[str, Any], path: Path) -> None:
-    """Reject checkpoints whose major version differs from the current model code."""
+    """Reject checkpoints whose major version differs from the current model code.
+
+    Args:
+        checkpoint: Loaded checkpoint.
+        path: Checkpoint file.
+    """
     version = checkpoint.get("model_version")
     if version is None:
         raise RuntimeError(f"checkpoint has no model_version: {path}")
@@ -66,7 +86,21 @@ def save_checkpoint(
     steps_per_epoch: int,
     wandb_run_id: str | None,
 ) -> None:
-    """Atomically save model and training state from the main process."""
+    """Atomically save model and training state from the main process.
+
+    Args:
+        accelerator: Accelerator of the run.
+        path: Checkpoint file.
+        model: Model to save.
+        optimizer: Optimizer of the run.
+        scheduler: Learning-rate scheduler of the run.
+        model_config: Config the model was built from.
+        epoch: Current epoch.
+        step_in_epoch: Steps done in the epoch.
+        global_step: Optimizer steps done in total.
+        steps_per_epoch: Steps per epoch of the run.
+        wandb_run_id: W&B run ID, if any.
+    """
     checkpoint_path = Path(path)
     temporary_path = checkpoint_path.with_suffix(checkpoint_path.suffix + ".tmp")
     model_state = model.state_dict()
@@ -100,7 +134,20 @@ def load_checkpoint(
     steps_per_epoch: int,
     warm_start: bool = False,
 ) -> tuple[int, int]:
-    """Restore a full training state or warm-start from model weights only."""
+    """Restore a full training state or warm-start from model weights only.
+
+    Args:
+        accelerator: Accelerator of the run.
+        path: Checkpoint file.
+        model: Model to load into.
+        optimizer: Optimizer of the run.
+        scheduler: Learning-rate scheduler of the run.
+        steps_per_epoch: Steps per epoch of the run.
+        warm_start: Whether to load only the model weights.
+
+    Returns:
+        The epoch and the global step to continue from.
+    """
     checkpoint_path = Path(path).expanduser()
     checkpoint: dict[str, Any] = torch.load(
         checkpoint_path, map_location="cpu", weights_only=False

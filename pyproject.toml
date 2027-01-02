@@ -22,6 +22,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.16.1",
 ]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-api-autonav>=0.4.0",
+    "mkdocs-material>=9.8.3",
+    "mkdocstrings[python]>=1.0.8",
+    "ruff>=0.16.1",
+]
 
 [tool.uv]
 package = false
@@ -45,8 +52,13 @@ target-version = "py312"
 extend-exclude = ["ros2_ws"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["E501"]
+select = ["E", "F", "I", "UP", "B", "SIM", "D"]
+# Public functions, methods and classes need a docstring. Module, magic-method and `__init__`
+# docstrings are optional: constructor arguments are documented in the class docstring.
+ignore = ["E501", "D100", "D104", "D105", "D107", "D205"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.format]
 quote-style = "double"
@@ -62,6 +74,26 @@ known-third-party = ["wandb"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]
+"**/tests/**/*.py" = ["D"]
+
+# Requires a docstring on internal functions too, which ruff does not.
+[tool.interrogate]
+fail-under = 100
+ignore-init-method = true
+ignore-init-module = true
+ignore-magic = true
+ignore-module = true
+ignore-nested-functions = true
+
+# Checks that the Args and Returns sections match the signature, which ruff does not.
+[tool.pydoclint]
+style = "google"
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+check-class-attributes = false
+skip-checking-short-docstrings = false
+skip-checking-raises = true
 
 [tool.pyright]
 include = [

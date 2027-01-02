@@ -14,4 +14,13 @@ FrameLike = Mapping[str, NDArray[Any]]
 class Transform(Protocol):
     """Transform one unbatched NumPy planner frame without mutating its input."""
 
-    def __call__(self, frame: FrameLike) -> Frame: ...
+    def __call__(self, frame: FrameLike) -> Frame:
+        """Transform one frame.
+
+        Args:
+            frame: Planner frame.
+
+        Returns:
+            The transformed frame.
+        """
+        ...

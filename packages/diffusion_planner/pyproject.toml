@@ -17,7 +17,7 @@ dependencies = [
     # cuBLAS 12 give ORT its CUDA 12 libraries, which `ort.preload_dlls()` loads. Its cuDNN 9 is
     # torch's nvidia-cudnn-cu13: nvidia-cudnn-cu12 (the `cudnn` extra) writes the same
     # nvidia/cudnn/lib files, and a mix of the two fails to load in training. cuBLAS 12 is listed
-    # because it came in only through nvidia-cudnn-cu12.
+    # because the `cuda` extra does not include it.
     "onnxruntime-gpu[cuda]<1.24",
     "nvidia-cublas-cu12>=12.2,<13",
     "onnxscript>=0.7.1",

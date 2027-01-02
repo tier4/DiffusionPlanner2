@@ -27,6 +27,20 @@ repos:
         args: [--fix]
       - id: ruff-format
 
+  # Docstrings: every function, internal ones included, has one (interrogate), and its Args and
+  # Returns match the signature (pydoclint). Both are configured in pyproject.toml.
+  - repo: https://github.com/econchick/interrogate
+    rev: 1.7.0
+    hooks:
+      - id: interrogate
+        exclude: (^|/)tests/|^ros2_ws/
+
+  - repo: https://github.com/jsh9/pydoclint
+    rev: 0.13.0
+    hooks:
+      - id: pydoclint
+        exclude: (^|/)tests/|^ros2_ws/
+
   - repo: local
     hooks:
       - id: pyright

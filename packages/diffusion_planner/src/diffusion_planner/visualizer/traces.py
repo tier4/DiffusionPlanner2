@@ -24,6 +24,14 @@ from .style import FramePlotOptions, VisualizerStyle
 def _joined_lines(
     lines: Iterable[NDArray[np.generic]],
 ) -> tuple[list[float | None], list[float | None]]:
+    """Join lines into one coordinate list, separated by None.
+
+    Args:
+        lines: Lines `(N, 2)`.
+
+    Returns:
+        The x and y values.
+    """
     x: list[float | None] = []
     y: list[float | None] = []
     for line in lines:
@@ -47,6 +55,21 @@ def _line_trace(
     showlegend: bool = True,
     marker_size: float | None = None,
 ) -> go.Scattergl | None:
+    """Draw lines as one trace.
+
+    Args:
+        lines: Lines `(N, 2)`.
+        name: Legend name.
+        color: Line color.
+        width: Line width.
+        legendgroup: Legend group.
+        dash: Dash style.
+        showlegend: Whether to show a legend entry.
+        marker_size: Marker size; no markers when None.
+
+    Returns:
+        The trace, or None when there is nothing to draw.
+    """
     x, y = _joined_lines(lines)
     if not x:
         return None
@@ -66,13 +89,29 @@ def _line_trace(
 
 
 def _lane_center(lane: NDArray[Any]) -> NDArray[Any]:
-    """Midline of one lane: the lane points hold only the left and right boundaries."""
+    """Compute the midline of one lane from its boundaries.
+
+    Args:
+        lane: Lane points `(V, 4)`.
+
+    Returns:
+        The midline `(V, 2)`.
+    """
     left = lane[:, [LaneIndex.LEFT_X, LaneIndex.LEFT_Y]]
     right = lane[:, [LaneIndex.RIGHT_X, LaneIndex.RIGHT_Y]]
     return (left + right) / 2
 
 
 def _lane_lines(lanes: NDArray[np.generic], kind: str) -> list[NDArray[np.generic]]:
+    """Extract one line from each lane.
+
+    Args:
+        lanes: Lane points `(N, V, 4)`.
+        kind: "center", "left" or "right".
+
+    Returns:
+        One line `(V, 2)` per valid lane.
+    """
     lines: list[NDArray[np.generic]] = []
     for lane in lanes[FrameData.valid_rows(lanes)]:
         if kind == "center":
@@ -89,7 +128,15 @@ def _lane_lines(lanes: NDArray[np.generic], kind: str) -> list[NDArray[np.generi
 def _route_waypoint_traces(
     waypoints: NDArray[np.generic], style: VisualizerStyle
 ) -> list[BaseTraceType]:
-    """Create one line through the route waypoints; all-zero rows lie past the route end."""
+    """Draw the route waypoints as one line; all-zero rows lie past the route end.
+
+    Args:
+        waypoints: Route waypoints `(K, 4)`.
+        style: Colors and sizes.
+
+    Returns:
+        The traces.
+    """
     trace = _line_trace(
         [waypoints[FrameData.valid_rows(waypoints)][:, :2]],
         name="Route",
@@ -106,7 +153,16 @@ def create_lane_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create local-lane and route traces."""
+    """Create local-lane and route traces.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     traces: list[BaseTraceType] = []
     lanes = frame["lanes"]
     center = _line_trace(
@@ -146,6 +202,17 @@ def _create_speed_limit_trace(
     lanes: NDArray[np.generic],
     legendgroup: str,
 ) -> list[BaseTraceType]:
+    """Label the lanes with their speed limits.
+
+    Args:
+        frame: Frame to draw.
+        lane_key: Key of the lane tensor.
+        lanes: Lane points `(N, V, 4)`.
+        legendgroup: Legend group.
+
+    Returns:
+        The traces.
+    """
     speed_key = f"{lane_key}_speed_limit"
     speeds = frame.get(speed_key)
     if speeds is None:
@@ -186,6 +253,17 @@ def _create_traffic_light_traces(
     lanes: NDArray[np.generic],
     legendgroup: str,
 ) -> list[BaseTraceType]:
+    """Mark the current traffic-light states on the lanes.
+
+    Args:
+        frame: Frame to draw.
+        lane_key: Key of the lane tensor.
+        lanes: Lane points `(N, V, 4)`.
+        legendgroup: Legend group.
+
+    Returns:
+        The traces.
+    """
     traffic_key = "lane_traffic_light_past"
     traffic = frame.get(traffic_key)
     if traffic is None:
@@ -239,7 +317,15 @@ def _create_traffic_light_traces(
 def create_map_element_traces(
     frame: FrameData, style: VisualizerStyle
 ) -> list[BaseTraceType]:
-    """Create intersection-area, stop-line, and road-border traces."""
+    """Create intersection-area, stop-line, and road-border traces.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+
+    Returns:
+        The traces.
+    """
     traces: list[BaseTraceType] = []
     intersection_areas = frame["intersection_area"]
     area_lines = []
@@ -286,6 +372,14 @@ def create_map_element_traces(
 
 
 def _pose_lines(array: NDArray[np.generic]) -> list[NDArray[np.generic]]:
+    """Extract the valid positions of trajectories.
+
+    Args:
+        array: One trajectory `(T, D)` or several `(N, T, D)`.
+
+    Returns:
+        One line `(T, 2)` per trajectory.
+    """
     lines: list[NDArray[np.generic]] = []
     if array.ndim == 2:
         valid = FrameData.valid_steps(array)
@@ -308,7 +402,19 @@ def _neighbor_trajectory_trace(
     legendgroup: str = "neighbors",
     dash: str | None = None,
 ) -> go.Scattergl | None:
-    """Create neighbor trajectories with their first-axis index in hover data."""
+    """Create neighbor trajectories with their first-axis index in hover data.
+
+    Args:
+        neighbors: Neighbor trajectories `(N, T, 4)`.
+        name: Legend name.
+        color: Line color.
+        width: Line width.
+        legendgroup: Legend group.
+        dash: Dash style.
+
+    Returns:
+        The trace, or None when there is nothing to draw.
+    """
     x: list[float | None] = []
     y: list[float | None] = []
     neighbor_indices: list[int | None] = []
@@ -344,7 +450,16 @@ def create_agent_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create ego and neighboring-agent history/future traces."""
+    """Create ego and neighboring-agent history/future traces.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     traces: list[BaseTraceType] = []
     if options.show_agent_history:
         ego_past = _line_trace(
@@ -407,7 +522,16 @@ def create_prediction_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create ego and neighbor traces for a sampled `(A, T, 4)` trajectory."""
+    """Create ego and neighbor traces for a sampled trajectory.
+
+    Args:
+        prediction: Sampled trajectories `(A, T, 4)`.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     if not options.show_agent_prediction:
         return []
     traces: list[BaseTraceType] = []
@@ -441,7 +565,17 @@ def create_prediction_footprint_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create ego footprint outlines along a sampled trajectory."""
+    """Create ego footprint outlines along a sampled trajectory.
+
+    Args:
+        frame: Frame to draw.
+        prediction: Sampled trajectories `(A, T, 4)`.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     if not options.show_prediction_footprints or len(prediction) == 0:
         return []
 
@@ -460,7 +594,16 @@ def create_ego_future_footprint_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create ego footprint outlines along the labeled future trajectory."""
+    """Create ego footprint outlines along the labeled future trajectory.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     ego_future = frame.get("ego_agent_future")
     if (
         not options.show_ego_future_footprints
@@ -487,8 +630,19 @@ def _create_ego_trajectory_footprint_traces(
     legendgroup: str,
     color: str,
 ) -> list[BaseTraceType]:
-    """Create sampled ego footprint outlines for one trajectory."""
+    """Create sampled ego footprint outlines for one trajectory.
 
+    Args:
+        frame: Frame to draw.
+        trajectory: Ego trajectory `(T, D)`.
+        stride: Number of steps between footprints.
+        name: Legend name.
+        legendgroup: Legend group.
+        color: Line color.
+
+    Returns:
+        The traces.
+    """
     base_link_to_front, length, width = (
         float(value) for value in frame["ego_shape"][:3]
     )
@@ -544,7 +698,17 @@ def _create_neighbor_boxes(
     agent_labels: NDArray[np.generic],
     style: VisualizerStyle,
 ) -> list[BaseTraceType]:
-    """Create an oriented footprint box for each neighbor's current state."""
+    """Create an oriented footprint box for each neighbor's current state.
+
+    Args:
+        neighbors: Neighbor trajectories `(N, T, 4)`.
+        agent_shapes: Widths and lengths `(N, 2)`.
+        agent_labels: One-hot classes `(N, 3)`.
+        style: Colors and sizes.
+
+    Returns:
+        The traces.
+    """
     valid_indices = np.flatnonzero(FrameData.valid_rows(neighbors))
     valid_neighbors = neighbors[valid_indices]
     if len(valid_neighbors) == 0:
@@ -618,7 +782,16 @@ def create_annotation_traces(
     style: VisualizerStyle,
     options: FramePlotOptions,
 ) -> list[BaseTraceType]:
-    """Create ego footprint and goal-pose traces."""
+    """Create ego footprint and goal-pose traces.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+        options: Layer switches.
+
+    Returns:
+        The traces.
+    """
     traces: list[BaseTraceType] = []
     ego_past = frame["ego_agent_past"]
     current = ego_past[-1]
@@ -682,7 +855,17 @@ def create_frame_traces(
     options: FramePlotOptions,
     prediction: NDArray[np.generic] | None = None,
 ) -> list[BaseTraceType]:
-    """Create all enabled traces for one frame."""
+    """Create all enabled traces for one frame.
+
+    Args:
+        frame: Frame to draw.
+        style: Colors and sizes.
+        options: Layer switches.
+        prediction: Sampled trajectories `(A, T, 4)`, if any.
+
+    Returns:
+        The traces.
+    """
     return [
         *create_map_element_traces(frame, style),
         *create_lane_traces(frame, style, options),
